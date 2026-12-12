@@ -25,10 +25,11 @@ internal sealed class RunCancellation(OpenCodeClient client, string sessionId, s
 #pragma warning restore OPENCODE001 // OpenCodeClient.Experimental, ExperimentalClient, ExperimentalJobListRequest and ExperimentalJobListResponse snapshot ends here.
         var children = new List<string>();
         var shells = new List<string>();
-#pragma warning disable OPENCODE001 // ExperimentalJobListResponse, IJobInfo, JobTime, JobSubagent and JobShell select actionable admission-time descendants.
         if (snapshot is not null)
         {
+#pragma warning disable OPENCODE001 // ExperimentalJobListResponse.Jobs supplies the admission-time descendants.
             foreach (var job in snapshot.Jobs)
+#pragma warning restore OPENCODE001 // Experimental snapshot access ends here.
             {
                 switch (job)
                 {
@@ -41,7 +42,6 @@ internal sealed class RunCancellation(OpenCodeClient client, string sessionId, s
                 }
             }
         }
-#pragma warning restore OPENCODE001 // ExperimentalJobListResponse, IJobInfo, JobTime, JobSubagent and JobShell selection ends here.
         var actions = new List<Task> { AttemptAsync(() => root.InterruptAsync(cancellationToken: CancellationToken.None)) };
         foreach (var childId in children)
         {

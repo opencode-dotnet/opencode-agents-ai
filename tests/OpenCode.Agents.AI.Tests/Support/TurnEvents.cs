@@ -5,7 +5,7 @@ namespace OpenCode.Agents.AI.Tests.Support;
 
 internal static class TurnEvents
 {
-    public static IEvent Connected() => new EventServerConnected { Id = "event_connected", Data = new Dictionary<string, JsonElement>(StringComparer.Ordinal) };
+    public static IEvent Connected(string id = "event_connected") => new EventServerConnected { Id = id, Data = new EventServerConnectedData() };
 
     public static PermissionAsked PermissionAsked(string requestId, string sessionId = FakeOpenCode.SessionId) => new()
     {
@@ -219,7 +219,6 @@ internal static class TurnEvents
         };
     }
 
-#pragma warning disable OPENCODE001 // JobSubagent, JobShell, JobImage, UnknownJobInfo and JobStatus require the SDK's experimental model opt-in.
     public static JobSubagent SubagentJob(string id, string ownerSessionId, string childSessionId, double started, JobStatus status) => new()
     {
         Id = id,
@@ -253,7 +252,6 @@ internal static class TurnEvents
 
     public static UnknownJobInfo UnknownJob(string kind) => new(kind,
         JsonSerializer.SerializeToElement(new Dictionary<string, string>(StringComparer.Ordinal) { ["kind"] = kind }));
-#pragma warning restore OPENCODE001 // JobSubagent, JobShell, JobImage, UnknownJobInfo and JobStatus builder declarations end here.
 
     public static SessionInboxSynthetic QueuedWake(string id, string sessionId) => new()
     {

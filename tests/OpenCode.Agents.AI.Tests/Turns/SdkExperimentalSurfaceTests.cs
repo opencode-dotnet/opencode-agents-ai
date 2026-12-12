@@ -19,10 +19,14 @@ public sealed class SdkExperimentalSurfaceTests
         var start = document.IndexOf("```text", section, StringComparison.Ordinal) + "```text".Length;
         var end = document.IndexOf("```", start, StringComparison.Ordinal);
         var names = document[start..end].Split('\n').Select(line => line.Trim()).Where(line => line.Length != 0).ToArray();
-        await Assert.That(names).IsNotEmpty();
-        await Assert.That(names).Contains("OpenCode.Sdk.OpenCodeClient.Experimental");
-        await Assert.That(names).Contains("OpenCode.Sdk.ExperimentalClient");
-        await Assert.That(names).Contains("OpenCode.Sdk.Models.JobShell");
+        await Assert.That(names).IsEquivalentTo(
+        [
+            "OpenCode.Sdk.OpenCodeClient.Experimental",
+            "OpenCode.Sdk.ExperimentalClient",
+            "OpenCode.Sdk.ExperimentalJobListRequest",
+            "OpenCode.Sdk.ExperimentalJobListResponse",
+            "OpenCode.Sdk.ExperimentalSessionWaitResponse",
+        ], CollectionOrdering.Matching);
 
         var declarations = names.Select(name => Resolve(assembly, name)).ToArray();
         await Assert.That(declarations.Select(declaration => declaration is Type type ? type.FullName : declaration.DeclaringType?.FullName + "." + declaration.Name))

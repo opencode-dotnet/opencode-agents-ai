@@ -54,7 +54,7 @@ public sealed class RunCancellationTests
     public async Task CancelAsync_Should_Not_Use_Completion_Exemptions_To_Skip_Selected_Actions(string status, bool declined)
     {
         ArrangeSweep();
-#pragma warning disable OPENCODE001 // ExperimentalClient, ExperimentalJobListRequest, ExperimentalJobListResponse, JobStatus, JobSubagent and JobShell construct selection regardless of completion status.
+#pragma warning disable OPENCODE001 // The experimental job-list API supplies rows regardless of completion status.
         _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
@@ -66,7 +66,7 @@ public sealed class RunCancellationTests
                     TurnEvents.ShellJob("shell-job", "owner", 100, new JobStatus(status)) with { ShellId = "shell_action" }]
                 };
             });
-#pragma warning restore OPENCODE001 // ExperimentalClient, ExperimentalJobListRequest, ExperimentalJobListResponse, JobStatus, JobSubagent and JobShell construction ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list arrangement ends here.
         if (declined)
         {
             var permissions = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (_, _) => new(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }));
@@ -111,9 +111,7 @@ public sealed class RunCancellationTests
             {
                 _trace.Enqueue("interrupt:child");
                 _fake.Emit(TurnEvents.ExecutionStarted("child"));
-#pragma warning disable OPENCODE001 // JobStatus and JobSubagent arrange work appearing after the cancellation snapshot.
                 _fake.Jobs([TurnEvents.SubagentJob("late", FakeOpenCode.SessionId, "late-child", 102, JobStatus.Running)]);
-#pragma warning restore OPENCODE001 // JobStatus and JobSubagent construction ends here.
                 return InterruptResponse();
             });
         await DeliveredCancellation().CancelAsync();
@@ -202,7 +200,7 @@ public sealed class RunCancellationTests
             _fake.AddShell(id).RemoveAsync(Arg.Any<ShellRemoveRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
                 .Returns(call => RecordAsync("remove:" + id + "@" + call.Arg<ShellRemoveRequest>().Location?.Directory, new ShellRemoveResponse { Status = 204 }, failure, held, releases));
         }
-#pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync, ExperimentalJobListResponse, JobStatus, JobSubagent, JobShell, JobImage and UnknownJobInfo arrange the selected snapshot.
+#pragma warning disable OPENCODE001 // The experimental job-list API supplies the cancellation snapshot.
         _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ => RecordAsync("jobs", new ExperimentalJobListResponse
             {
@@ -213,7 +211,7 @@ public sealed class RunCancellationTests
                     TurnEvents.ImageJob("image", "owner", 100, JobStatus.Running), TurnEvents.UnknownJob("future"),
                     TurnEvents.ShellJob("second-job", "owner", 102, JobStatus.Error) with { ShellId = "second_shell" }],
             }, failure, held, releases));
-#pragma warning restore OPENCODE001 // ExperimentalClient.ListJobsAsync, ExperimentalJobListResponse, JobStatus, JobSubagent, JobShell, JobImage and UnknownJobInfo arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list arrangement ends here.
     }
 
     private RunCancellation DeliveredCancellation()

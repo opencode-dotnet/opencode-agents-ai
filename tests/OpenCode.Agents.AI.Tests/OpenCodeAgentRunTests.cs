@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using NSubstitute;
@@ -14,6 +15,9 @@ namespace OpenCode.Agents.AI.Tests;
 
 public sealed class OpenCodeAgentRunTests
 {
+    private const string NeighbourSessionId = "ses_neighbour";
+    private const string NeighbourChildSessionId = "ses_neighbour_child";
+
     private readonly FakeOpenCode _fake = new();
 
     [Test]
@@ -328,7 +332,7 @@ public sealed class OpenCodeAgentRunTests
         {
             _fake.Session.ReplyToPermissionAsync("checkpoint", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
                 .Returns(_ => { trace.Add("phase:channel"); entered.TrySetResult(true); return new SessionPermissionReplyResponse { Status = 204 }; });
-#pragma warning disable OPENCODE001 // ExperimentalClient, ExperimentalJobListRequest, ExperimentalJobListResponse, JobShell and JobStatus arrange pending shell work.
+#pragma warning disable OPENCODE001 // The experimental job-list API supplies pending shell work.
             _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
@@ -336,7 +340,7 @@ public sealed class OpenCodeAgentRunTests
                     else { trace.Add("jobs"); }
                     return new ExperimentalJobListResponse { Status = 200, Jobs = [TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 100, JobStatus.Running)] };
                 });
-#pragma warning restore OPENCODE001 // ExperimentalClient, ExperimentalJobListRequest, ExperimentalJobListResponse, JobShell and JobStatus arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list arrangement ends here.
         }
         if (phase == "inbox")
         {
@@ -809,23 +813,19 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Surface_The_Bus_Failure_After_The_Text_Before_It()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Surface_The_Bus_Failure_After_The_Text_Before_It(bool overflow)
     {
-        var failure = new OpenCodeTransportException("bus failed");
+        var failure = BusFailure(overflow);
         _fake.OnPrompt(request => FailBeforeTurn(request, failure));
-        await using var agent = new OpenCodeAgent(_fake.Client);
-        var texts = new List<string>();
+        var updates = new List<AgentResponseUpdate>();
 
-        var error = await Assert.ThrowsAsync<OpenCodeTransportException>(async () =>
-        {
-            await foreach (var update in agent.RunStreamingAsync("hello"))
-            {
-                texts.AddRange(update.Contents.OfType<TextContent>().Select(content => content.Text));
-            }
-        });
+        var error = await RunWithFaultingBusAsync(updates);
 
-        await Assert.That(texts).IsEquivalentTo(["a"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(TextChunks(updates)).IsEquivalentTo(["a"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(error).IsSameReferenceAs(failure);
+        await AssertFailedSubscriptionAsync();
     }
 
     [Test]
@@ -895,16 +895,21 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    public async Task RunStreamingAsync_Should_Close_Open_Tool_Calls_Before_A_Bus_Failure()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunStreamingAsync_Should_Close_Open_Tool_Calls_Before_A_Bus_Failure(bool overflow)
     {
-        var failure = new OpenCodeTransportException("bus failed with an open call");
-        _fake.OnPrompt(request => OpenCallBeforeBusEnds(request, () => _fake.FailBus(failure)));
-        await using var agent = new OpenCodeAgent(_fake.Client);
+        var failure = BusFailure(overflow);
+        _fake.OnPrompt(request => OpenCallBeforeBusEnds(request, () => _fake.FailBus(failure),
+            prefix: [TurnEvents.Text("first"), TurnEvents.Text("second")]));
         var updates = new List<AgentResponseUpdate>();
 
-        var error = await Assert.ThrowsAsync<OpenCodeTransportException>(async () => await UpdatesAsync(agent, updates));
+        var error = await RunWithFaultingBusAsync(updates);
 
         await Assert.That(error).IsSameReferenceAs(failure);
+        await Assert.That(TextChunks(updates)).IsEquivalentTo(["first", "second"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(updates.SelectMany(update => update.Contents).OfType<FunctionCallContent>().Select(content => content.CallId))
+            .IsEquivalentTo(["c1"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         var last = updates[^1];
         var result = await Assert.That(last.Contents.Single()).IsTypeOf<FunctionResultContent>();
         await Assert.That(result?.CallId).IsEqualTo("c1");
@@ -912,6 +917,7 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(last.Role).IsEqualTo(ChatRole.Tool);
         await Assert.That(updates.SelectMany(update => update.Contents).OfType<FunctionResultContent>().Select(content => content.CallId))
             .IsEquivalentTo(["c1"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await AssertFailedSubscriptionAsync();
     }
 
     [Test]
@@ -994,8 +1000,8 @@ public sealed class OpenCodeAgentRunTests
                 ? [delivery, TurnEvents.PermissionAsked("per_child", "child"), TurnEvents.Succeeded("child"), originalText, originalEnd]
                 : [delivery, originalText, originalEnd];
         });
-#pragma warning disable OPENCODE001 // JobStatus.Running and ExperimentalClient.WaitForSessionAsync arrange the background entry.
         _fake.Jobs([TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)]);
+#pragma warning disable OPENCODE001 // The experimental idle wait marks entry into background settling.
         _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
@@ -1003,7 +1009,7 @@ public sealed class OpenCodeAgentRunTests
                 if (!declinedBeforeEnd) { _fake.Emit(TurnEvents.PermissionAsked("per_child", "child")); }
                 return new ExperimentalSessionWaitResponse { Status = 204 };
             });
-#pragma warning restore OPENCODE001 // JobStatus.Running and ExperimentalClient.WaitForSessionAsync arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental idle-wait arrangement ends here.
         child.ReplyToPermissionAsync("per_child", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
@@ -1051,13 +1057,11 @@ public sealed class OpenCodeAgentRunTests
         var releases = new List<TaskCompletionSource<bool>>();
         _fake.AddSession("boundary", FakeOpenCode.SessionId);
         _fake.AddSession("newer", FakeOpenCode.SessionId);
-#pragma warning disable OPENCODE001 // JobStatus.Running arranges JobSubagent rows around the admission boundary.
         _fake.Jobs([
             TurnEvents.SubagentJob("old", FakeOpenCode.SessionId, "old_child", 99, JobStatus.Running),
             TurnEvents.SubagentJob("boundary", FakeOpenCode.SessionId, "boundary", 100, JobStatus.Running),
             TurnEvents.SubagentJob("newer", FakeOpenCode.SessionId, "newer", 101, JobStatus.Running),
         ]);
-#pragma warning restore OPENCODE001 // JobStatus.Running and JobSubagent arrangement ends here.
         var trace = new List<string>();
         foreach (var id in new[] { FakeOpenCode.SessionId, "boundary", "newer" })
         {
@@ -1138,7 +1142,7 @@ public sealed class OpenCodeAgentRunTests
         };
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("original"), end]);
         var checks = 0;
-#pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync and JobStatus.Error arrange the later job outcome.
+#pragma warning disable OPENCODE001 // The experimental job-list API supplies the later job outcome.
         _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
@@ -1146,7 +1150,7 @@ public sealed class OpenCodeAgentRunTests
                 if (checks == 1) { _fake.Emit(TurnEvents.PermissionAsked("late", "child")); }
                 return new ExperimentalJobListResponse { Status = 200, Jobs = checks == 1 ? [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Error)] : [] };
             });
-#pragma warning restore OPENCODE001 // ExperimentalClient.ListJobsAsync and JobStatus.Error arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list arrangement ends here.
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
         await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
         {
@@ -1188,6 +1192,52 @@ public sealed class OpenCodeAgentRunTests
 
         await Assert.That(error).IsSameReferenceAs(failure);
         await AssertOriginalOutputAndClosedBusAsync(updates);
+    }
+
+    [Test]
+    public async Task RunStreamingAsync_Should_Answer_A_Pumped_Late_Ask_Before_Surfacing_Overflow()
+    {
+        const string childId = "ses_settling_child";
+        const string askId = "per_settling_overflow";
+        var child = _fake.AddSession(childId, FakeOpenCode.SessionId);
+        var failure = new OpenCodeEventSubscriberOverflowException();
+        // The SDK seam hands events and then its fault to the waiting pump inline during ListInboxAsync.
+        var bus = Channel.CreateUnbounded<IEvent>(new UnboundedChannelOptions { AllowSynchronousContinuations = true });
+        ArrangeSubscriptions(bus, bus);
+        var originalText = TurnEvents.Text("original");
+        var originalEnd = TurnEvents.Succeeded();
+        IEvent? delivery = null;
+        _fake.OnPrompt(prompt =>
+        {
+            delivery = TurnEvents.Delivered(prompt.Id.Value!);
+            return [delivery, originalText, originalEnd];
+        }, admittedAt: 1, events: bus.Writer);
+        _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                bus.Writer.TryWrite(TurnEvents.PermissionAsked(askId, childId));
+                bus.Writer.TryWrite(TurnEvents.Text("unprojected wake"));
+                bus.Writer.TryComplete(failure);
+                return new SessionInboxListResponse { Status = 200, Inbox = [] };
+            });
+        var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => new(reply) });
+        var updates = new List<AgentResponseUpdate>();
+        try
+        {
+            var error = await CaptureRunFailureAsync(agent, updates);
+
+            await Assert.That(error).IsSameReferenceAs(failure);
+            await Assert.That(updates.SelectMany(update => update.Contents).Select(content => content.RawRepresentation))
+                .IsEquivalentTo(new object?[] { delivery, originalText, originalEnd }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await AssertOriginalOutputAndClosedBusAsync(updates);
+            await child.Received(1).ReplyToPermissionAsync(askId, reply, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+            await AssertFailedSubscriptionAsync();
+        }
+        finally
+        {
+            bus.Writer.TryComplete();
+        }
     }
 
     [Test]
@@ -1417,6 +1467,124 @@ public sealed class OpenCodeAgentRunTests
             .IsEquivalentTo(new object?[] { "Tool execution interrupted: shell" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(reads).IsEqualTo(finalRead ? 2 : 1);
         await Assert.That(TextChunks(updates)).IsEmpty();
+    }
+
+    [Test]
+    public async Task RunStreamingAsync_Should_Keep_A_Shared_Clients_Neighbour_Alive_When_A_Delivered_Run_Is_Cancelled()
+    {
+        const string callerChildId = "ses_caller_child";
+        var neighbour = _fake.AddSession(NeighbourSessionId, parentId: null);
+        var callerChild = _fake.AddSession(callerChildId, FakeOpenCode.SessionId);
+        var neighbourChild = _fake.AddSession(NeighbourChildSessionId, NeighbourSessionId);
+        var callerBus = Channel.CreateUnbounded<IEvent>();
+        var neighbourBus = Channel.CreateUnbounded<IEvent>();
+        ArrangeSharedSubscriptions(callerBus, neighbourBus);
+        var callerJob = TurnEvents.SubagentJob("job_caller", FakeOpenCode.SessionId, callerChildId, 2, JobStatus.Running);
+        var neighbourJob = TurnEvents.SubagentJob("job_neighbour", NeighbourSessionId, NeighbourChildSessionId, 2, JobStatus.Running);
+        _fake.Jobs([neighbourJob, callerJob]);
+        _fake.Jobs([callerJob], FakeOpenCode.SessionId);
+        _fake.Jobs([neighbourJob], NeighbourSessionId);
+        using var cancellation = new CancellationTokenSource();
+        await using var agent = new OpenCodeAgent(_fake.Client);
+        var callerSession = await agent.CreateSessionAsync(FakeOpenCode.SessionId);
+        var neighbourSession = await agent.CreateSessionAsync(NeighbourSessionId);
+        await using var callerRun = agent.RunStreamingAsync("caller prompt", callerSession, cancellationToken: cancellation.Token).GetAsyncEnumerator();
+        await using var neighbourRun = agent.RunStreamingAsync("neighbour prompt", neighbourSession).GetAsyncEnumerator();
+        try
+        {
+            await Assert.That(await callerRun.MoveNextAsync()).IsTrue();
+            await Assert.That(callerRun.Current.Contents.Single().RawRepresentation).IsTypeOf<SessionInboxDelivered>();
+            await Assert.That(await neighbourRun.MoveNextAsync()).IsTrue();
+            await Assert.That(neighbourRun.Current.Contents.Single().RawRepresentation).IsTypeOf<SessionInboxDelivered>();
+            await _fake.Session.Received(1).ListRequestsAsync(null, cancellation.Token);
+            await neighbour.Received(1).ListRequestsAsync(null, CancellationToken.None);
+            await Assert.That(_fake.Permissions.ReceivedCalls()).IsEmpty().Because("the cached first marker only admits each subscription");
+
+            foreach (var item in new[] { TurnEvents.Text("neighbour-live", NeighbourSessionId), TurnEvents.Text("caller-live") })
+            {
+                callerBus.Writer.TryWrite(item);
+                neighbourBus.Writer.TryWrite(item);
+            }
+            await Assert.That(await callerRun.MoveNextAsync()).IsTrue();
+            await Assert.That(TextChunks([callerRun.Current])).IsEquivalentTo(["caller-live"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(await neighbourRun.MoveNextAsync()).IsTrue();
+
+            await cancellation.CancelOnWorkerAsync();
+            var error = await CaptureFailureAsync(async () => await callerRun.MoveNextAsync());
+            await AssertRunCancellationAsync(error, cancellation.Token);
+            await _fake.Session.Received(1).CancelInboxAsync(PromptRequest().Id.Value!, null, CancellationToken.None);
+            await callerChild.Received(1).InterruptAsync(null, null, CancellationToken.None);
+            await neighbour.DidNotReceive().CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+            await neighbour.DidNotReceive().InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+            await neighbourChild.DidNotReceive().InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+
+            await CompleteNeighbourAfterRefreshAsync(neighbour, neighbourChild, neighbourRun, neighbourBus.Writer);
+            _fake.Client.Events.Received(2).SubscribeAsync(Arg.Any<EventSubscribeRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        }
+        finally
+        {
+            callerBus.Writer.TryComplete();
+            neighbourBus.Writer.TryComplete();
+        }
+    }
+
+    private void ArrangeSharedSubscriptions(Channel<IEvent> callerBus, Channel<IEvent> neighbourBus)
+    {
+        ArrangeSubscriptions(callerBus, neighbourBus);
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!)], admittedAt: 1, events: callerBus.Writer);
+        _fake.OnPrompt(prompt =>
+        {
+            var delivery = TurnEvents.Delivered(prompt.Id.Value!, NeighbourSessionId);
+            callerBus.Writer.TryWrite(delivery);
+            return [delivery];
+        }, admittedAt: 1, sessionId: NeighbourSessionId, events: neighbourBus.Writer);
+    }
+
+    private void ArrangeSubscriptions(Channel<IEvent> first, Channel<IEvent> second)
+    {
+        var cachedMarker = TurnEvents.Connected();
+        first.Writer.TryWrite(cachedMarker);
+        if (!ReferenceEquals(first, second)) { second.Writer.TryWrite(cachedMarker); }
+        _fake.Client.Events.SubscribeAsync(Arg.Any<EventSubscribeRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(call => first.Reader.ReadAllAsync(call.Arg<CancellationToken>()),
+                call => second.Reader.ReadAllAsync(call.Arg<CancellationToken>()));
+    }
+
+    private async Task CompleteNeighbourAfterRefreshAsync(SessionClient neighbour, SessionClient child,
+        IAsyncEnumerator<AgentResponseUpdate> run, ChannelWriter<IEvent> events)
+    {
+        const string refreshedAsk = "per_reconnect_neighbour";
+        const string lateAsk = "per_late_neighbour_child";
+        _fake.Permissions.ListRequestsAsync(Arg.Any<PermissionRequestListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new PermissionRequestListResponse
+            {
+                Status = 200,
+                Requests = [TurnEvents.PendingPermission(refreshedAsk, NeighbourSessionId)],
+                Location = new LocationPublicRef { Directory = "test-directory" },
+            });
+        var originalEnd = TurnEvents.StoredIdle("idle_neighbour", SessionMessageIdleOutcome.Succeeded);
+        StoredMessages([originalEnd, TurnEvents.StoredAssistant("msg_assistant", [new SessionMessageAssistantText { Text = "neighbour-live-recovered" }]),
+            TurnEvents.StoredUser(PromptRequest(neighbour).Id.Value!)], neighbour);
+        child.ReplyToPermissionAsync(lateAsk, Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                _fake.Jobs([], NeighbourSessionId);
+                return new SessionPermissionReplyResponse { Status = 204 };
+            });
+        events.TryWrite(TurnEvents.Connected("event_replacement"));
+        events.TryWrite(TurnEvents.PermissionAsked(lateAsk, NeighbourChildSessionId));
+        events.TryWrite(TurnEvents.Text("neighbour child wake", NeighbourChildSessionId));
+        events.TryWrite(TurnEvents.Succeeded(NeighbourChildSessionId));
+        events.TryComplete();
+        var updates = new List<AgentResponseUpdate> { run.Current };
+
+        while (await run.MoveNextAsync()) { updates.Add(run.Current); }
+
+        await Assert.That(TextChunks(updates)).IsEquivalentTo(["neighbour-live", "-recovered"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(updates[^1].Contents.Single().RawRepresentation).IsSameReferenceAs(originalEnd);
+        await neighbour.Received(1).ReplyToPermissionAsync(refreshedAsk, Arg.Any<SessionPermissionReplyRequest>(), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+        await child.Received(1).ReplyToPermissionAsync(lateAsk, Arg.Any<SessionPermissionReplyRequest>(), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+        await _fake.Permissions.Received(1).ListRequestsAsync(Arg.Is<PermissionRequestListRequest>(request => request.Location != null && request.Location.Directory == "test-directory"), null, CancellationToken.None);
     }
 
     [Test]
@@ -1722,8 +1890,8 @@ public sealed class OpenCodeAgentRunTests
         });
     }
 
-    private void StoredMessages(IReadOnlyList<ISessionMessageInfo> messages) =>
-        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+    private void StoredMessages(IReadOnlyList<ISessionMessageInfo> messages, SessionClient? session = null) =>
+        (session ?? _fake.Session).ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionMessageListResponse { Status = 200, Messages = messages, Cursor = new ListCursor() });
 
     private IEnumerable<IEvent> FiniteEvents(IEnumerable<IEvent> events)
@@ -1779,8 +1947,8 @@ public sealed class OpenCodeAgentRunTests
         return (CancellationToken)call.GetArguments()[2]!;
     }
 
-    private SessionPromptRequest PromptRequest() =>
-        (SessionPromptRequest)_fake.Session.ReceivedCalls().Single(call => call.GetMethodInfo().Name == nameof(SessionClient.PromptAsync)).GetArguments()[0]!;
+    private SessionPromptRequest PromptRequest(SessionClient? session = null) =>
+        (SessionPromptRequest)(session ?? _fake.Session).ReceivedCalls().Single(call => call.GetMethodInfo().Name == nameof(SessionClient.PromptAsync)).GetArguments()[0]!;
 
     private static async Task<List<AgentResponseUpdate>> UpdatesAsync(OpenCodeAgent agent, List<AgentResponseUpdate>? updates = null)
     {
@@ -1793,9 +1961,10 @@ public sealed class OpenCodeAgentRunTests
         return updates;
     }
 
-    private static IEnumerable<IEvent> OpenCallBeforeBusEnds(SessionPromptRequest request, Action endBus)
+    private static IEnumerable<IEvent> OpenCallBeforeBusEnds(SessionPromptRequest request, Action endBus, IReadOnlyList<IEvent>? prefix = null)
     {
         yield return TurnEvents.Delivered(request.Id.Value!);
+        foreach (var item in prefix ?? []) { yield return item; }
         yield return TurnEvents.ToolStarted("c1", "shell");
         yield return TurnEvents.ToolCalled("c1", new Dictionary<string, JsonElement>(StringComparer.Ordinal));
         endBus();
@@ -1819,6 +1988,23 @@ public sealed class OpenCodeAgentRunTests
         yield return TurnEvents.Delivered(request.Id.Value!);
         yield return TurnEvents.Text("a");
         _fake.FailBus(failure);
+    }
+
+    private static Exception BusFailure(bool overflow) =>
+        overflow ? new OpenCodeEventSubscriberOverflowException() : new OpenCodeTransportException("bus failed");
+
+    private async Task<Exception?> RunWithFaultingBusAsync(List<AgentResponseUpdate> updates)
+    {
+        try { return await CaptureRunFailureAsync(updates); }
+        finally { _fake.EndBus(); }
+    }
+
+    private async Task AssertFailedSubscriptionAsync()
+    {
+        await _fake.Session.Received(1).PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        _fake.Client.Events.Received(1).SubscribeAsync(Arg.Any<EventSubscribeRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        await _fake.Session.DidNotReceive().CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        await _fake.Session.DidNotReceive().InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
 
     private static IEvent OtherSessionForm(string type) => type switch

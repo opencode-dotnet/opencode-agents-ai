@@ -93,15 +93,18 @@ internal sealed class FakeOpenCode
 
     public void OnPrompt(Func<SessionPromptRequest, IEnumerable<IEvent>> turn) => OnPrompt(turn, admittedAt: 1);
 
-    public void OnPrompt(Func<SessionPromptRequest, IEnumerable<IEvent>> turn, double admittedAt)
+    public void OnPrompt(Func<SessionPromptRequest, IEnumerable<IEvent>> turn, double admittedAt,
+        string sessionId = SessionId, ChannelWriter<IEvent>? events = null)
     {
-        Session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+        var session = sessionId == SessionId ? Session : Sessions.GetSessionClient(sessionId);
+        var writer = events ?? _bus.Writer;
+        session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
                 var request = call.Arg<SessionPromptRequest>();
                 foreach (var item in turn(request))
                 {
-                    Emit(item);
+                    writer.TryWrite(item);
                 }
 
                 return new SessionPromptResponse
@@ -110,7 +113,7 @@ internal sealed class FakeOpenCode
                     Prompt = new SessionInboxUser
                     {
                         Id = PromptId(request),
-                        SessionId = SessionId,
+                        SessionId = sessionId,
                         Time = new SessionInboxUserTime { Created = admittedAt },
                         Payload = new SessionInboxUserPayload { Text = request.Text },
                         Delivery = SessionInboxDelivery.Queue,
@@ -129,11 +132,12 @@ internal sealed class FakeOpenCode
         Sessions.GetSessionClient(sessionId).ListRequestsAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionPermissionListResponse { Status = 200, Requests = requests });
 
-#pragma warning disable OPENCODE001 // IJobInfo and ExperimentalClient.ListJobsAsync declare the job snapshot arrangement.
-    public void Jobs(IReadOnlyList<IJobInfo> jobs) =>
-        Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+#pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync, its request and response arrange the job snapshot.
+    public void Jobs(IReadOnlyList<IJobInfo> jobs, string? sessionId = null) =>
+        Experimental.ListJobsAsync(Arg.Is<ExperimentalJobListRequest>(request => sessionId == null
+            || (request.SessionId == sessionId && request.Descendants == true)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new ExperimentalJobListResponse { Status = 200, Jobs = jobs });
-#pragma warning restore OPENCODE001 // IJobInfo and ExperimentalClient.ListJobsAsync arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job snapshot arrangement ends here.
 
     public void Active(IReadOnlyDictionary<string, SessionActive> active) =>
         Sessions.GetActiveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

@@ -26,7 +26,7 @@ public sealed class BackgroundJobsTests
         _fake.AddSession("nested_owner", FakeOpenCode.SessionId);
         _fake.AddSession("child_nested", "nested_owner");
         var queries = new List<(string? SessionId, bool? Descendants, object? Kind, object? Status)>();
-#pragma warning disable OPENCODE001 // JobSubagent, JobStatus and ExperimentalClient.ListJobsAsync arrange the selected snapshots.
+#pragma warning disable OPENCODE001 // The experimental job-list API supplies the selected snapshots.
         var boundary = TurnEvents.SubagentJob("boundary", FakeOpenCode.SessionId, "child_boundary", 100, JobStatus.Cancelled);
         _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(call =>
@@ -44,7 +44,7 @@ public sealed class BackgroundJobsTests
                     ],
                 };
             });
-#pragma warning restore OPENCODE001 // JobSubagent, JobStatus and ExperimentalClient.ListJobsAsync arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list arrangement ends here.
         var responder = Responder(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject });
         if (declined)
         {
@@ -77,7 +77,7 @@ public sealed class BackgroundJobsTests
         var foreign = _fake.AddSession("foreign", parentId: null);
         var jobs = new BackgroundJobs(_fake.Client, FakeOpenCode.SessionId, 100, Responder());
         var cycle = 0;
-#pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync and JobStatus.Running arrange the stage transitions.
+#pragma warning disable OPENCODE001 // The experimental job-list API supplies each stage's snapshot.
         _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
@@ -89,7 +89,7 @@ public sealed class BackgroundJobsTests
                     Jobs = cycle == 1 ? [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)] : [],
                 };
             });
-#pragma warning restore OPENCODE001 // ExperimentalClient.ListJobsAsync and JobStatus.Running arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list arrangement ends here.
         TraceInboxes(FakeOpenCode.SessionId, "child");
         child.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
@@ -178,7 +178,6 @@ public sealed class BackgroundJobsTests
         await responder.RespondAsync(TurnEvents.PendingPermission("decline", "child"), CancellationToken.None);
         await Assert.That(responder.HasRejectedWithoutMessage("child")).IsTrue();
         TraceQueries();
-#pragma warning disable OPENCODE001 // JobSubagent, JobShell, JobImage and JobStatus arrange the retained rows.
         ListJobs(_ => scenario switch
         {
             "nested" => [TurnEvents.SubagentJob("nested", "child", "grandchild", 100, JobStatus.Running)],
@@ -187,7 +186,6 @@ public sealed class BackgroundJobsTests
             "other" => [TurnEvents.SubagentJob("other", FakeOpenCode.SessionId, "other", 100, JobStatus.Running)],
             _ => [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, scenario == "cancelled" ? JobStatus.Cancelled : JobStatus.Running)],
         });
-#pragma warning restore OPENCODE001 // JobSubagent, JobShell, JobImage and JobStatus arrangement ends here.
         TraceInboxes("child");
         if (scenario == "restart")
         {
@@ -234,9 +232,7 @@ public sealed class BackgroundJobsTests
         });
         await responder.RespondAsync(TurnEvents.PendingPermission("decline", "child"), CancellationToken.None);
         TraceInboxes(FakeOpenCode.SessionId, "child");
-#pragma warning disable OPENCODE001 // JobStatus.Running supplies the retained JobSubagent snapshot.
         ListJobs(_ => [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)]);
-#pragma warning restore OPENCODE001 // JobStatus.Running and JobSubagent arrangement ends here.
         _fake.Sessions.GetActiveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             _trace.Add("active");
@@ -276,10 +272,10 @@ public sealed class BackgroundJobsTests
     {
         var child = _fake.AddSession("child", FakeOpenCode.SessionId);
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-#pragma warning disable OPENCODE001 // JobStatus.Running and TaskCompletionSource<ExperimentalSessionWaitResponse> arrange the live decline.
         ListJobs(_ => [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)]);
+#pragma warning disable OPENCODE001 // ExperimentalSessionWaitResponse holds the root idle wait.
         var releases = new List<TaskCompletionSource<ExperimentalSessionWaitResponse>>();
-#pragma warning restore OPENCODE001 // JobStatus.Running and TaskCompletionSource<ExperimentalSessionWaitResponse> arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental wait response declaration ends here.
         HoldIdleWait(entered, releases, trace: false);
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Reject };
         child.ReplyToPermissionAsync("decline", reply, Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
@@ -325,7 +321,6 @@ public sealed class BackgroundJobsTests
     public async Task WaitAsync_Should_Keep_Waiting_After_A_Reject_With_A_Message(string scenario)
     {
         _fake.AddSession("child", FakeOpenCode.SessionId);
-#pragma warning disable OPENCODE001 // JobStatus arranges retained JobSubagent statuses before notification.
         ListJobs(checks =>
             {
                 if (checks == 1)
@@ -336,7 +331,6 @@ public sealed class BackgroundJobsTests
                 var status = scenario == "running" ? JobStatus.Running : JobStatus.Cancelled;
                 return checks == 1 ? [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, status)] : [];
             });
-#pragma warning restore OPENCODE001 // JobStatus and JobSubagent arrangement ends here.
         TraceInboxes(FakeOpenCode.SessionId, "child");
         var rejection = new SessionPermissionReplyRequest { Decision = PermissionReply.Reject, Message = "Continue without this action" };
         var checkpointReply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
@@ -430,11 +424,11 @@ public sealed class BackgroundJobsTests
         var info = await child.GetAsync();
         var querying = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var resolving = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-#pragma warning disable OPENCODE001 // ExperimentalJobListResponse and JobStatus.Running arrange the gated query results.
+#pragma warning disable OPENCODE001 // ExperimentalJobListResponse supplies the gated query results.
         var queries = new List<TaskCompletionSource<ExperimentalJobListResponse>>();
         var pending = new ExperimentalJobListResponse { Status = 200, Jobs = [TurnEvents.ShellJob("job", FakeOpenCode.SessionId, 100, JobStatus.Running)] };
         var quiet = new ExperimentalJobListResponse { Status = 200, Jobs = [] };
-#pragma warning restore OPENCODE001 // ExperimentalJobListResponse and JobStatus.Running arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list response declarations end here.
         var lookups = new List<TaskCompletionSource<SessionResponse>>();
 #pragma warning disable OPENCODE001 // TaskCompletionSource<ExperimentalJobListResponse> holds each actual query response.
         ListJobs(checks =>
@@ -492,7 +486,6 @@ public sealed class BackgroundJobsTests
         _fake.AddSession("child", FakeOpenCode.SessionId);
         _fake.AddSession("foreign", parentId: null);
         var t2 = false;
-#pragma warning disable OPENCODE001 // JobStatus.Running arranges a pending JobSubagent until a qualifying terminal.
         ListJobs(checks =>
             {
                 if (checks == 3 && !t2)
@@ -517,7 +510,6 @@ public sealed class BackgroundJobsTests
                 var quiet = checks == (duringQuery ? 3 : 2);
                 return quiet ? [] : [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)];
             });
-#pragma warning restore OPENCODE001 // JobStatus.Running and JobSubagent arrangement ends here.
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
         var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, async (_, _) =>
         {
@@ -567,10 +559,10 @@ public sealed class BackgroundJobsTests
         TraceQueries();
         if (pending)
         {
-#pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync and JobStatus.Running arrange a retained shell row.
+#pragma warning disable OPENCODE001 // The experimental job-list API supplies the retained shell snapshot.
             _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
                 .Returns(_ => { _trace.Add("jobs"); return new ExperimentalJobListResponse { Status = 200, Jobs = [TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 100, JobStatus.Running)] }; });
-#pragma warning restore OPENCODE001 // ExperimentalClient.ListJobsAsync and JobStatus.Running arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list arrangement ends here.
         }
 
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
@@ -616,7 +608,6 @@ public sealed class BackgroundJobsTests
         child.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<SessionResponse>(new OpenCodeTransportException("ancestry unavailable")));
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
-#pragma warning disable OPENCODE001 // JobStatus.Running arranges the remembered JobSubagent child.
         ListJobs(checks =>
             {
                 if (checks == 1)
@@ -627,7 +618,6 @@ public sealed class BackgroundJobsTests
 
                 return checks == 1 ? [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)] : [];
             });
-#pragma warning restore OPENCODE001 // JobStatus.Running and JobSubagent arrangement ends here.
         var checkpoint = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, async (_, _) =>
         {
             await Assert.That(_trace).IsEquivalentTo(["jobs:1"], CollectionOrdering.Matching);
@@ -860,10 +850,10 @@ public sealed class BackgroundJobsTests
 #pragma warning restore OPENCODE001 // ExperimentalSessionWaitResponse arrangement ends here.
     }
 
-#pragma warning disable OPENCODE001 // IJobInfo and ExperimentalJobListResponse declare the synchronous snapshot arrangement.
     private void ListJobs(Func<int, IReadOnlyList<IJobInfo>> snapshot)
+#pragma warning disable OPENCODE001 // ExperimentalJobListResponse wraps the synchronous snapshot for the asynchronous seam.
         => ListJobs(checks => Task.FromResult(new ExperimentalJobListResponse { Status = 200, Jobs = snapshot(checks) }));
-#pragma warning restore OPENCODE001 // IJobInfo and ExperimentalJobListResponse arrangement ends here.
+#pragma warning restore OPENCODE001 // Experimental job-list response construction ends here.
 
 #pragma warning disable OPENCODE001 // ExperimentalJobListResponse appears in the asynchronous snapshot parameter.
     private void ListJobs(Func<int, Task<ExperimentalJobListResponse>> snapshot)
@@ -926,16 +916,13 @@ public sealed class BackgroundJobsTests
         var jobs = new BackgroundJobs(_fake.Client, FakeOpenCode.SessionId, 100, responder);
         if (phase == "inbox")
         {
-#pragma warning disable OPENCODE001 // JobStatus and JobSubagent arrange the remembered inbox before the waiter starts.
             _fake.Jobs([TurnEvents.SubagentJob("remember", FakeOpenCode.SessionId, "child", 100, JobStatus.Completed)]);
-#pragma warning restore OPENCODE001 // JobStatus and JobSubagent arrangement ends here.
             await Assert.That(await jobs.HasPendingAsync(CancellationToken.None)).IsTrue();
         }
         TraceQueries();
         TraceInboxes("child");
         ArrangeLocationSnapshot([TurnEvents.PendingPermission("lost", "child")]);
         var checks = 0;
-#pragma warning disable OPENCODE001 // JobStatus arranges the event-authorized cycles.
         ListJobs(_ =>
         {
             checks++;
@@ -944,7 +931,6 @@ public sealed class BackgroundJobsTests
             return !settled && phase is not "inbox" and not "active"
                 ? [TurnEvents.ShellJob("pending", FakeOpenCode.SessionId, 100, JobStatus.Running)] : [];
         });
-#pragma warning restore OPENCODE001 // JobStatus arrangement ends here.
         if (phase == "inbox")
         {
             child.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
@@ -983,9 +969,7 @@ public sealed class BackgroundJobsTests
         _fake.AddSession("child", FakeOpenCode.SessionId);
         var responder = Responder(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject });
         await responder.RespondAsync(TurnEvents.PendingPermission("decline", "child"), CancellationToken.None);
-#pragma warning disable OPENCODE001 // JobStatus and JobSubagent arrange the retained declined row.
         ListJobs(_ => [TurnEvents.SubagentJob("retained", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)]);
-#pragma warning restore OPENCODE001 // JobStatus and JobSubagent arrangement ends here.
         TraceInboxes(FakeOpenCode.SessionId, "child");
         TraceActive(() => Active());
         ArrangeLocationSnapshot([]);

@@ -1,6 +1,6 @@
 # Agent Integration Architecture
 
-Date: 2026-11-16
+Date: 2026-12-12
 
 Canonical current rules for the agent contract, session ownership, the harness and orchestration
 boundary, dependencies, and upstream parity. Projects and packaging live in
@@ -79,9 +79,8 @@ The following approved differences delimit this wait:
   recovery path. Wait, inbox and active failures already propagate upstream.
 - **Defensive quiet stream end.** When the event stream ends quietly and the background check is
   quiet, the run returns; OpenCode's CLI throws (`packages/cli/src/run/noninteractive.ts:148–151`
-  at v2.3.0). The SDK 1.1.0 live stream does not end normally: it reconnects or throws, as its
-  `docs/guide/streaming.md` specifies, so a quiet end is defensive only. Reverse this difference
-  when the SDK gives a normal stream end a meaning.
+  at v2.3.0). Ordinary live-bus drops reconnect without ending the subscription, so a quiet end
+  is defensive only. Reverse this difference when the SDK gives a normal stream end a meaning.
 
 ### Accepted message-less declines
 
@@ -98,7 +97,9 @@ or connection inference participates.
 This divergence addresses [upstream issue 54180](https://github.com/anomalyco/opencode/issues/54180):
 an accepted message-less decline normally self-interrupts the child, without reporting to its
 parent, and can leave a retained job row with no later wake. Its reversal trigger is the fix of
-anomalyco/opencode#54180, when upstream reports and settles declined children normally.
+anomalyco/opencode#54180, when upstream reports and settles declined children normally. The
+[SDK streaming guide](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.1.1/docs/guide/streaming.md#L255-L262)
+confirms the retained row and missing parent report at OpenCode v2.4.3.
 
 The record is evidence of our accepted reply, not proof that the child stopped. A closed Location
 can continue the step; restart or a repeated subagent call can resume the child; a decline inside
@@ -133,7 +134,7 @@ answered in returned order through the same ownership and request-id ledger. No 
 or additional location query is made. Root lookup, location-list, callback and reply failures remain
 observable. A prior cached-negative ownership result stays negative. A request can be missed if
 the root, or a child, moved to another location after the child was created
-(`packages/core/src/session/move.ts` moves only that one session).
+(`packages/core/src/session/move.ts` at v2.3.0 moves only that one session).
 
 The shared run-scoped responder attempts each request id once, across snapshot and live events,
 and reconciles serially. Unlike the CLI's concurrent reconciliation and lack of id deduplication,
@@ -150,12 +151,23 @@ can race our list and reply; they do not imply that this adapter evaluates or pe
 
 A failed reply to OpenCode leaves the run as an exception; a reply that the permission request was not found is ignored, because the request is no longer pending; other not-found replies, such as a missing session, still leave the run as an exception. OpenCode's non-interactive client ignores every reply failure; the agent surfaces them because a request whose answer was lost otherwise blocks its session without a trace. The step is reverted if OpenCode starts retrying or reconciling lost replies itself.
 
-## Reconnect recovery
+## Live-event admission and reconnect recovery
 
-The SDK 1.1.0 live bus reconnects without replay or a shared projection cursor
-(`docs/guide/streaming.md:335–366`). A later marker is consumed sequentially after any current
-query, callback or yielded update resumes; it neither resends the prompt nor starts another
-consumer. Its permission pass precedes the original-turn message query.
+The first `server.connected` admits this run's subscription to the SDK client's shared feed
+before the prompt is sent. It can be a cached marker shared with other subscriptions and is
+no guarantee of current connection liveness. It does not trigger reconnect recovery; the
+post-prompt root permission pass still runs.
+
+The [SDK live bus](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.1.1/docs/architecture/client-runtime.md#L626-L710)
+retries ordinary attempt failures indefinitely, including initial failures and HTTP 401.
+The SDK reports those failures through connection state while the subscription stays open.
+Its connection and idle windows govern physical attempts; `NetworkTimeout` does not bound the
+event subscription or the run. The caller owns the run lifetime through its cancellation token.
+
+The live bus reconnects without replay or a shared projection cursor. A later marker signals
+a possible gap and triggers an authoritative refresh. It is consumed sequentially after any
+current query, callback or yielded update resumes. Its permission pass precedes the original-turn
+message query. The run keeps the same subscription and sends no new prompt.
 
 Message recovery walks descending 200-message pages to the exact typed user id, following opaque
 cursors without repeating Order, then reverses the collected suffix without timestamp sorting.
@@ -189,7 +201,7 @@ when no error is present, without background draining. Interrupted stored outcom
 When only a live original terminal arrives after recovery activation, a final projection read
 (without another permission pass) prefers the first stored idle; a found user without idle retains
 the live outcome. Observed Shutdown fails immediately. Unseen Shutdown cannot be reconstructed:
-the pinned server stores no idle for it, so the resumed turn is followed instead
+at OpenCode v2.3.0, the server stores no idle for it, so the resumed turn is followed instead
 (`packages/schema/src/session-message.ts:294–303`, `packages/core/src/session/execution.ts:155–159`).
 
 Background reconnects reconcile permissions and increment the existing generation once. They never
@@ -198,13 +210,27 @@ idle wait. A buffered original live terminal following recovered idle can author
 quietness cycle. Cancellation unwinds sequential refresh calls with their phase token; the finite
 sweep adds no event consumer, permission reply or message query and abandons buffered markers.
 
+### Terminal subscription faults
+
+The SDK queues at most 4,096 selected events per subscriber. Overflow ends that subscription
+with `OpenCodeEventSubscriberOverflowException` and discards its unread SDK backlog. An escaping
+source fault instead preserves the SDK's queued prefix before surfacing the original exception.
+The adapter eagerly transfers yielded events into its own unbounded run queue. An SDK overflow
+cannot discard a prefix already transferred to that queue.
+
+Before the original turn ends, the run emits the mapped prefix in order, closes open calls with
+interrupted tool results, and surfaces the subscription error when it reaches the fault. During
+settling it still processes already pumped owned asks, preserves D1's original-only output, and
+surfaces an observed subscription fault. A terminal subscription fault alone starts no cancellation
+sweep, new subscription, or prompt resend.
+
 ### Reconnect divergence records
 
 Each decision below is under the maintainer's 2026-11-15 delegation, “decide from the two north stars”.
 
 | Record | Difference and reason | Reversal trigger |
 |---|---|---|
-| **R8-0: replacement connections** | Under that delegation, survive/recover the SDK's replacement connection although the pinned CLI's subscription ends on a drop. SDK 1.1.0 reconnects by design; ignoring the gap loses the run. The CLI can win an independent wait/projection race, but does not revive its subscription (`packages/cli/src/run/noninteractive.ts:144–151,242–253`; `packages/client/src/promise/shared-events.ts:46–65`). | The SDK stops reconnecting, or the CLI adopts reconnect. |
+| **R8-0: replacement connections** | Under that delegation, survive/recover the SDK's replacement connection; ignoring the gap loses the run. At OpenCode v2.3.0, the CLI could win an independent wait/projection race, but did not revive its subscription on a drop (`packages/cli/src/run/noninteractive.ts:144–151,242–253`; `packages/client/src/promise/shared-events.ts:46–65`). | The SDK stops reconnecting, or the CLI adopts reconnect. |
 | **R8-a: permission recovery** | Under that delegation, take one root-location pending list filtered through existing ownership, in returned order; CLI reconciles only root at admission. Otherwise an owned same-location child ask can be lost in the gap. Moved-session and cached-negative limits above remain. | Upstream supplies equivalent owned-request replay/reconciliation, or the ownership/snapshot contract is explicitly revised. |
 | **R8-b: per-part delta handoff** | Under that delegation, recover ended parts immediately while only gap-spanning/mid-part keys wait for full ends. New live starts stream normally; the CLI renders text/reasoning at ended boundaries. This preserves MAF cadence without insertion or duplicate content. | The SDK supplies an exact part/delta resume cursor, or an approved MAF replacement-update contract removes per-part suppression. |
 | **R8-d: background wake / extra cycle** | Under that delegation, reconnect authorizes a refreshed generation because a terminal may be lost, unlike the CLI's dropped subscription. Keep the existing terminal drain, including the extra cycle for a buffered original terminal after recovered idle, rather than adding terminal-id deduplication. | Upstream replay/independent background completion covers missed transitions, or an approved completion model removes the redundant cycle. |
@@ -212,11 +238,9 @@ Each decision below is under the maintainer's 2026-11-15 delegation, “decide f
 
 **R8-b known limits (CLI prefix parity, not another divergence):** we compare the provider's final
 text with the deltas we already streamed, not two full values, so when OpenCode uses the provider's
-end text (`packages/core/src/session/runner/publish-llm-event.ts:227`), the rest of a part that spanned
+end text (`packages/core/src/session/runner/publish-llm-event.ts:227` at v2.3.0), the rest of a part that spanned
 the gap can be dropped. A retried step can reuse assistant id and restart ordinals, also silently
 omitting later non-prefix content. No attempt-reset or replacement-update protocol is introduced.
-The SDK's minute-long failed-reconnect bound is SDK behavior; the pinned CLI does not run an
-unlimited reconnect loop for an existing subscription.
 
 ## Cancellation
 
@@ -235,12 +259,15 @@ without status or accepted message-less-decline exemptions. Images and unknown k
 mutation. Shell removals share one root-session location lookup, started only if a shell is selected;
 a failed lookup skips every removal but not the interrupts. Removal addresses `ShellId`, not the job
 registry id, and destroys retained shell output. Interrupt requests omit Resume and do not retry an
-idle no-op. This partially mirrors `packages/cli/src/run/noninteractive.ts:262–275` at v2.3.0.
+idle no-op. This partially mirrors the CLI's interrupts and shell removals at v2.3.0
+(`packages/cli/src/run/noninteractive.ts:262–275`), which remain at
+[v2.4.3](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/cli/src/run/noninteractive.ts#L258-L287).
 
 The cleanup runs in at most four dependent stages: inbox cancel, job snapshot, root-location lookup,
 then shell removal. The interrupts run alongside the lookup. Each stage is bounded only by the SDK's
-inactivity window (`NetworkTimeout`), which restarts on every bit of network progress (SDK 1.1.0
-`docs/guide/requests.md:209–210`). A server that stops responding delays caller cancellation by about
+inactivity window (`NetworkTimeout`), which re-arms with network progress (SDK
+[request guide](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.1.1/docs/guide/requests.md#L240-L249)).
+A server that stops responding delays caller cancellation by about
 four windows; a server that keeps answering slowly has no total bound. This is a known limit, not a
 wall-clock guarantee.
 
@@ -257,14 +284,14 @@ before the sweep, and responder rejection finishes before the sweep; the bus clo
 
 **Admission uncertainty (M3).** `PromptAsync` retains the caller token and arms the sweep only on a
 successful admission response. This differs from the CLI, which checks before sending but does not
-pass its abort signal to the prompt (`noninteractive.ts:214,217–224,261`): the GitHubCopilotAgent
+pass its abort signal to the prompt (`noninteractive.ts:214,217–224,261` at v2.3.0): the GitHubCopilotAgent
 north star passes caller cancellation to its calls. Admission is idempotent and uninterruptible
-upstream (`packages/core/src/session/session.ts:155–167`), so a cancelled request can lose the
+upstream (`packages/core/src/session/session.ts:155–167` at v2.3.0), so a cancelled request can lose the
 response despite admission. Such a prompt receives no sweep. Reverse this divergence when the SDK
 or OpenCode supplies an admission result that survives a cancelled request.
 
 **No cancellation drain.** The sweep ends without following wakes or waiting for quiet, unlike the
-CLI (`noninteractive.ts:165–166,257–258,276–282`). The GitHubCopilotAgent north star returns control
+CLI (`noninteractive.ts:165–166,257–258,276–282` at v2.3.0). The GitHubCopilotAgent north star returns control
 to the caller on cancellation; no second cancellation lifecycle is added. Reverse this divergence
 with an atomic tree-cancellation API or an approved cancellation-drain contract. Images, late jobs,
 later wakes and work whose discovery or mutation failed can survive. Time-based selection can
@@ -308,7 +335,10 @@ invented by this adapter.
 A divergence is the maintainer's decision, recorded in this document with its reason and the
 trigger that reverses it.
 
-### Mirrored behavior at OpenCode v2.3.0
+The SDK 2.1.1 package pins OpenCode v2.4.3. Versioned source references below record observations
+at the versions named.
+
+### Mirrored behavior verified at OpenCode v2.3.0
 
 The limits and approved differences above qualify this list; it is not full CLI parity.
 
@@ -337,10 +367,6 @@ OpenCode.Sdk.ExperimentalClient
 OpenCode.Sdk.ExperimentalJobListRequest
 OpenCode.Sdk.ExperimentalJobListResponse
 OpenCode.Sdk.ExperimentalSessionWaitResponse
-OpenCode.Sdk.Models.IJobInfo
-OpenCode.Sdk.Models.JobTime
-OpenCode.Sdk.Models.JobSubagent
-OpenCode.Sdk.Models.JobShell
 ```
 
 The canonical inventory is embedded directly in the SDK-marker tripwire. The SDK's consumer opt-in
