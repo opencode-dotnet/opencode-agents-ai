@@ -33,8 +33,9 @@
   </PropertyGroup>
   <Import Project="Support/ShippedAssets.targets" />
 
-  <!-- Implicit usings apply only on net6.0+; the net472 leg needs these globally too. -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <PackageReference Include="System.Diagnostics.DiagnosticSource" />
+    <!-- Implicit usings apply only on net6.0+; the net472 leg needs these globally too. -->
     <Using Include="System.Linq" />
   </ItemGroup>
 

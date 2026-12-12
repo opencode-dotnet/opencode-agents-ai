@@ -1,6 +1,6 @@
 # Agent Integration Architecture
 
-Date: 2026-12-12
+Date: 2026-12-13
 
 Canonical current rules for the agent contract, session ownership, the harness and orchestration
 boundary, dependencies, and upstream parity. Projects and packaging live in
@@ -189,9 +189,9 @@ with empty input and was never called, so only its result is recovered, as the l
 A Running tool emits its call from structured Input immediately and remains open for its live
 result. Streaming input strings are never parsed into arguments. Filtered duplicate calls/results
 never reopen a call; only actual completion or failure closes remaining calls with interrupted
-results. Usage of a finished assistant without a stored step error is recovered once with the
-existing rounding and token-field mapping; a failed step's usage is not, because the live path
-maps usage only from an ended step. Unknown
+results. A finished assistant with stored tokens and no step error supplies usage once across
+snapshot/live overlap, with the existing rounding and token-field mapping. The live path maps
+usage only from an ended step. Unknown
 message, content and tool-state carriers remain raw; stored parts and assistants retain their actual
 RawRepresentation. Unknown stored outcomes retain the non-failure default.
 
@@ -241,6 +241,43 @@ text with the deltas we already streamed, not two full values, so when OpenCode 
 end text (`packages/core/src/session/runner/publish-llm-event.ts:227` at v2.3.0), the rest of a part that spanned
 the gap can be dropped. A retried step can reuse assistant id and restart ordinals, also silently
 omitting later non-prefix content. No attempt-reset or replacement-update protocol is introduced.
+
+## Run activity
+
+The adapter captures the caller's current `Activity` once, on the first pull of the run, and
+enriches that same activity throughout the run. Empty text adds no tags. Without a current
+activity there is no enrichment or server-info lookup. The adapter never creates, stops,
+renames or sets the status of an activity. MAF's optional `OpenTelemetryAgent` owns invocation
+spans and its own identity, usage and provider telemetry, including `gen_ai.provider.name`.
+The adapter supplies these OpenCode facts because MAF does not read them from the raw
+representations on individual response contents.
+
+| Tag | Value |
+|---|---|
+| `gen_ai.conversation.id` | Resolved OpenCode session id. |
+| `gen_ai.response.model` | Model id of the latest accepted live step start in the original turn. |
+| `opencode.model.provider_id` | The same step's OpenCode model provider id, verbatim. |
+| `opencode.cost` | Running sum of observed original-turn step costs as an unrounded USD `double`, including numeric zero. |
+| `opencode.server.version` | Version returned by the OpenCode server-info request. |
+
+Cost follows the original turn's emitted `UsageContent`: a live step end supplies its cost,
+and a recovered assistant supplies its stored cost when present. Snapshot/live overlap contributes
+only when it emits usage. Recovered usage without a stored cost adds nothing, even if a later
+raw-only duplicate carries cost. Failed steps, session-wide totals and background settling
+do not contribute. Model and provider come only from live starts after the own-session and
+delivery gates. A step known only through recovery leaves the prior observed model and provider
+unchanged. Missing observations produce no tag.
+
+The first eligible run starts one server-info request per agent after session resolution and
+before starting the event subscription. That run's caller token controls the request. Other
+eligible runs share the task and can wait for it to settle before admission. A failed or
+cancelled lookup caches absence, so later runs do not retry and do not set a version tag. Each
+run checks its own caller cancellation after the lookup and before subscribing.
+
+Prefer a distinct invocation activity per run: sharing an ambient activity can conflate run
+attribution. These tags include the session, model and model-provider identifiers, the observed
+cost and the server version. They do not include paths, URLs, hostname, process id or payloads.
+The observed USD sum is not a billing reconciliation.
 
 ## Cancellation
 

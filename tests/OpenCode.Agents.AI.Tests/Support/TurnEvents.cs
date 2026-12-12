@@ -152,18 +152,54 @@ internal static class TurnEvents
         },
     };
 
-    public static IEvent StepEnded(double input, double output, double reasoning, double cacheRead, double cost) => new SessionStepEnded
+    public static SessionStepStarted StepStarted(ModelRef model, string assistantMessageId, string sessionId = FakeOpenCode.SessionId) => new()
     {
-        Id = "event_step_ended",
+        Id = "event_started_" + assistantMessageId,
         Created = 1,
-        Durable = new SessionStepEndedDurable { AggregateId = FakeOpenCode.SessionId, Seq = 4, Version = 1 },
+        Durable = new SessionStepStartedDurable { AggregateId = sessionId, Seq = 3, Version = 1 },
+        Data = new SessionStepStartedData
+        {
+            SessionId = sessionId,
+            AssistantMessageId = assistantMessageId,
+            Agent = "build",
+            Model = model,
+            Started = 1,
+        },
+    };
+
+    public static IEvent StepEnded(double input, double output, double reasoning, double cacheRead, double cost)
+    {
+        var tokens = new TokenUsageInfo { Input = input, Output = output, Reasoning = reasoning, Cache = new TokenUsageInfoCache { Read = cacheRead, Write = 0 } };
+        return StepEnded(tokens, cost, "msg_assistant") with { Id = "event_step_ended" };
+    }
+
+    public static SessionStepEnded StepEnded(TokenUsageInfo tokens, double cost, string assistantMessageId, string sessionId = FakeOpenCode.SessionId) => new()
+    {
+        Id = "event_ended_" + assistantMessageId,
+        Created = 1,
+        Durable = new SessionStepEndedDurable { AggregateId = sessionId, Seq = 4, Version = 1 },
         Data = new SessionStepEndedData
         {
-            SessionId = FakeOpenCode.SessionId,
-            AssistantMessageId = "msg_assistant",
+            SessionId = sessionId,
+            AssistantMessageId = assistantMessageId,
             Finish = SessionStepEndedDataFinish.Stop,
             Cost = cost,
-            Tokens = new TokenUsageInfo { Input = input, Output = output, Reasoning = reasoning, Cache = new TokenUsageInfoCache { Read = cacheRead, Write = 0 } },
+            Tokens = tokens,
+        },
+    };
+
+    public static SessionStepFailed StepFailed(TokenUsageInfo tokens, double cost, string assistantMessageId, SessionStructuredError error) => new()
+    {
+        Id = "event_failed_" + assistantMessageId,
+        Created = 1,
+        Durable = new SessionStepFailedDurable { AggregateId = FakeOpenCode.SessionId, Seq = 4, Version = 1 },
+        Data = new SessionStepFailedData
+        {
+            SessionId = FakeOpenCode.SessionId,
+            AssistantMessageId = assistantMessageId,
+            Error = error,
+            Cost = cost,
+            Tokens = tokens,
         },
     };
 

@@ -19,10 +19,11 @@
     <InternalsVisibleTo Include="OpenCode.Agents.AI.Tests" />
   </ItemGroup>
 
-  <!-- JSON, async enumeration and channels are inbox on the modern targets. The downlevel
+  <!-- JSON, diagnostics, async enumeration and channels are inbox on the modern targets. The downlevel
        targets declare the bridges directly because the library uses their types directly. -->
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0' Or '$(TargetFramework)' == 'net472'">
     <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
+    <PackageReference Include="System.Diagnostics.DiagnosticSource" />
     <PackageReference Include="System.Text.Json" />
     <PackageReference Include="System.Threading.Channels" />
   </ItemGroup>
