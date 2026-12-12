@@ -174,6 +174,7 @@ internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, do
             Descendants = true,
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
         foreach (var job in response.Jobs)
+#pragma warning restore OPENCODE001
         {
             if (job.Time is not { } time || job.SessionId is not { } owner)
             {
@@ -196,7 +197,6 @@ internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, do
                 pending = true;
             }
         }
-#pragma warning restore OPENCODE001
         if (pending)
         {
             return true;
