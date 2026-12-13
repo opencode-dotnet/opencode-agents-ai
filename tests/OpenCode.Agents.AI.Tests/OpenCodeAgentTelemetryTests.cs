@@ -260,17 +260,28 @@ public sealed class OpenCodeAgentTelemetryTests
     public async Task RunAsync_Should_Preserve_Caller_Cancellation_During_Server_Lookup()
     {
         using var cancellation = new CancellationTokenSource();
-        _fake.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(async call =>
-        {
-            await cancellation.CancelOnWorkerAsync();
-            throw new OperationCanceledException(call.Arg<CancellationToken>());
-        });
+        var lookup = new TaskCompletionSource<ServerInfoResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(lookup.Task);
         _fake.OnPrompt(SuccessfulTurn);
         using var telemetry = new TelemetryCapture();
         await using var agent = new OpenCodeAgent(_fake.Client);
         using var cancelled = telemetry.Start("cancelled");
 
-        var failure = await CaptureFailureAsync(() => agent.RunAsync(Prompt, cancellationToken: cancellation.Token));
+        var run = CaptureFailureAsync(() => agent.RunAsync(Prompt, cancellationToken: cancellation.Token));
+        Exception? failure;
+        try
+        {
+            await Assert.That(LookupTokens()).IsEquivalentTo([cancellation.Token], CollectionOrdering.Matching);
+            await Assert.That(run.IsCompleted).IsFalse();
+            await Assert.That(_fake.Client.Events.ReceivedCalls()).IsEmpty();
+            await Assert.That(_fake.Session.ReceivedCalls()).IsEmpty();
+        }
+        finally
+        {
+            await cancellation.CancelOnWorkerAsync();
+            lookup.TrySetCanceled(cancellation.Token);
+            failure = await run;
+        }
 
         await Assert.That(LookupTokens()).IsEquivalentTo([cancellation.Token], CollectionOrdering.Matching);
         var error = await Assert.That(failure).IsTypeOf<OperationCanceledException>();
