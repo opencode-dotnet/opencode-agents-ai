@@ -17,10 +17,19 @@ public sealed class OpenCodeAgentTelemetryTests
     private const string Caller = "caller";
     private const string FirstCaller = "first";
     private const string SecondCaller = "second";
+    private const double StepACost = .01;
+    private const double StepBCost = .02;
+    private const double ExcludedCost = .05;
     private const double SuccessfulTurnCost = .03;
+    private const long SuccessfulTurnInputs = 30;
+    private const long SuccessfulTurnOutputs = 7;
+    private const long ExpectedInputA = 10;
+    private const long ExpectedInputB = 20;
+    private const long ExpectedOutputA = 3;
     private const string StepA = "msg_a";
     private const string StepB = "msg_b";
     private const string ServerVersion = FakeOpenCode.DefaultServerVersion;
+    private const string OtherVersion = "2.4.3";
 
     private static readonly ModelRef ModelA = new() { Id = "model_a", ProviderId = "provider_a" };
     private static readonly ModelRef ModelB = new() { Id = "model_b", ProviderId = "provider_b" };
@@ -56,8 +65,8 @@ public sealed class OpenCodeAgentTelemetryTests
         await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(
             [.. callerTags, .. ExpectedTags(model: ModelB, cost: SuccessfulTurnCost, sessionId: sessionId)], CollectionOrdering.Matching);
         await Assert.That(response.Text).IsEqualTo(Answer);
-        await Assert.That(response.Usage?.InputTokenCount).IsEqualTo(30L);
-        await Assert.That(response.Usage?.OutputTokenCount).IsEqualTo(7L);
+        await Assert.That(response.Usage?.InputTokenCount).IsEqualTo(SuccessfulTurnInputs);
+        await Assert.That(response.Usage?.OutputTokenCount).IsEqualTo(SuccessfulTurnOutputs);
         await Assert.That(activity.OperationName).IsEqualTo(Caller);
         await Assert.That(activity.Status).IsEqualTo(ActivityStatusCode.Unset);
         await Assert.That(activity.Duration).IsEqualTo(TimeSpan.Zero);
@@ -67,9 +76,9 @@ public sealed class OpenCodeAgentTelemetryTests
     public async Task RunStreamingAsync_Should_Keep_The_Captured_Activity_Between_Pulls()
     {
         var startA = TurnEvents.StepStarted(ModelA, StepA);
-        var endA = TurnEvents.StepEnded(TokensA, .01, StepA);
+        var endA = TurnEvents.StepEnded(TokensA, StepACost, StepA);
         var startB = TurnEvents.StepStarted(ModelB, StepB);
-        var endB = TurnEvents.StepEnded(TokensB, .02, StepB);
+        var endB = TurnEvents.StepEnded(TokensB, StepBCost, StepB);
         var text = TurnEvents.Text(Answer, assistantMessageId: StepA);
         var terminal = TurnEvents.Succeeded();
         IEvent? delivery = null;
@@ -96,7 +105,7 @@ public sealed class OpenCodeAgentTelemetryTests
         await Assert.That(child.TagObjects.ToArray()).IsEmpty();
         await Assert.That(caller.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
         object?[] expectedRaw = [delivery, startA, text, endA, startB, endB, terminal];
-        long?[] expectedInputs = [10, 20];
+        long?[] expectedInputs = [ExpectedInputA, ExpectedInputB];
         await Assert.That(contents.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedRaw, CollectionOrdering.Matching);
         await Assert.That(contents.OfType<UsageContent>().Select(item => item.Details.InputTokenCount)).IsEquivalentTo(expectedInputs, CollectionOrdering.Matching);
     }
@@ -186,8 +195,8 @@ public sealed class OpenCodeAgentTelemetryTests
         string[] texts = [one.Text, two.Text];
         long?[] inputs = [one.Usage?.InputTokenCount, two.Usage?.InputTokenCount];
         long?[] outputs = [one.Usage?.OutputTokenCount, two.Usage?.OutputTokenCount];
-        long?[] expectedInputs = [30, 30];
-        long?[] expectedOutputs = [7, 7];
+        long?[] expectedInputs = [SuccessfulTurnInputs, SuccessfulTurnInputs];
+        long?[] expectedOutputs = [SuccessfulTurnOutputs, SuccessfulTurnOutputs];
         await Assert.That(texts).IsEquivalentTo([Answer, Answer], CollectionOrdering.Matching);
         await Assert.That(inputs).IsEquivalentTo(expectedInputs, CollectionOrdering.Matching);
         await Assert.That(outputs).IsEquivalentTo(expectedOutputs, CollectionOrdering.Matching);
@@ -284,6 +293,52 @@ public sealed class OpenCodeAgentTelemetryTests
     }
 
     [Test]
+    public async Task RunAsync_Should_Tag_The_Waiting_Caller_When_The_Lookup_Succeeds_After_Owner_Cancellation()
+    {
+        const string ownerId = "ses_owner";
+        var ownerClient = _fake.AddSession(ownerId, parentId: null);
+        var lookup = new TaskCompletionSource<ServerInfoResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(lookup.Task);
+        _fake.OnPrompt(request => FinishBus(SuccessfulTurn(request)));
+        using var cancellation = new CancellationTokenSource();
+        using var telemetry = new TelemetryCapture();
+        await using var agent = new OpenCodeAgent(_fake.Client);
+        var ownerSession = await agent.CreateSessionAsync(ownerId);
+        var waitingSession = await agent.CreateSessionAsync(FakeOpenCode.SessionId);
+
+        using var ownerActivity = telemetry.Start(FirstCaller);
+        var owner = CaptureFailureAsync(() => agent.RunAsync(Prompt, ownerSession, cancellationToken: cancellation.Token));
+        using var waitingActivity = telemetry.Start(SecondCaller);
+        var waiting = agent.RunAsync(Prompt, waitingSession);
+        try
+        {
+            await Assert.That(owner.IsCompleted).IsFalse();
+            await Assert.That(waiting.IsCompleted).IsFalse();
+            await Assert.That(ownerActivity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(version: null, sessionId: ownerId), CollectionOrdering.Matching);
+            await Assert.That(waitingActivity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(version: null), CollectionOrdering.Matching);
+            await Assert.That(LookupTokens()).IsEquivalentTo([cancellation.Token], CollectionOrdering.Matching);
+            await Assert.That(_fake.Client.Events.ReceivedCalls()).IsEmpty();
+            await Assert.That(ownerClient.ReceivedCalls()).IsEmpty();
+            await Assert.That(_fake.Session.ReceivedCalls()).IsEmpty();
+        }
+        finally
+        {
+            await cancellation.CancelOnWorkerAsync();
+            lookup.SetResult(FakeOpenCode.ServerInfo(OtherVersion));
+            await Task.WhenAll(owner, waiting);
+        }
+
+        var error = await Assert.That(await owner).IsTypeOf<OperationCanceledException>();
+        await Assert.That(error?.CancellationToken).IsEqualTo(cancellation.Token);
+        await Assert.That(ownerClient.ReceivedCalls()).IsEmpty();
+        await Assert.That(ownerActivity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(version: null, sessionId: ownerId), CollectionOrdering.Matching);
+        await Assert.That((await waiting).Text).IsEqualTo(Answer);
+        await Assert.That(LookupTokens()).IsEquivalentTo([cancellation.Token], CollectionOrdering.Matching);
+        await Assert.That(waitingActivity.TagObjects.ToArray()).IsEquivalentTo(
+            ExpectedTags(OtherVersion, ModelB, SuccessfulTurnCost), CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task RunAsync_Should_Preserve_Caller_Cancellation_During_Server_Lookup()
     {
         using var cancellation = new CancellationTokenSource();
@@ -374,7 +429,7 @@ public sealed class OpenCodeAgentTelemetryTests
         await Assert.That(atDelivery).IsEquivalentTo(ExpectedTags(), CollectionOrdering.Matching);
         await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
         IEnumerable<object?> expectedRaw = original;
-        (long?, long?)[] expectedUsage = [(10, 3), (20, 4)];
+        (long?, long?)[] expectedUsage = [(ExpectedInputA, ExpectedOutputA), (ExpectedInputB, 4)];
         await Assert.That(contents.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedRaw, CollectionOrdering.Matching);
         await Assert.That(contents.OfType<UsageContent>().Select(item => (item.Details.InputTokenCount, item.Details.OutputTokenCount)))
             .IsEquivalentTo(expectedUsage, CollectionOrdering.Matching);
@@ -397,12 +452,12 @@ public sealed class OpenCodeAgentTelemetryTests
         var assistant = TurnEvents.StoredAssistant(row == "d" ? "msg_failed_stored" : StepA, row == "d" ? [] : [storedText], TokensA,
             row == "d" ? SessionMessageAssistantFinish.Error : SessionMessageAssistantFinish.Stop) with
         {
-            Cost = row == "d" ? .05 : expectedCost,
+            Cost = row == "d" ? ExcludedCost : expectedCost,
             Error = row == "d" ? stepError : null,
         };
         var start = TurnEvents.StepStarted(ModelA, StepA);
-        var end = TurnEvents.StepEnded(TokensA, row == "a" ? .01 : .02, StepA);
-        var failed = TurnEvents.StepFailed(TokensA, .05, "msg_failed_live", stepError);
+        var end = TurnEvents.StepEnded(TokensA, row == "a" ? StepACost : StepBCost, StepA);
+        var failed = TurnEvents.StepFailed(TokensA, ExcludedCost, "msg_failed_live", stepError);
         var terminal = row == "e" ? TurnEvents.Failed(failedMessage) : TurnEvents.Succeeded();
         var marker = TurnEvents.Connected("event_reconnect");
         var idle = TurnEvents.StoredIdle("idle_original", SessionMessageIdleOutcome.Succeeded);
@@ -448,7 +503,7 @@ public sealed class OpenCodeAgentTelemetryTests
             "d" or "e" => [],
             _ => [assistant],
         };
-        (long?, long?, long?, long?)[] expectedUsage = row is "d" or "e" ? [] : [(10, 3, 1, 2)];
+        (long?, long?, long?, long?)[] expectedUsage = row is "d" or "e" ? [] : [(ExpectedInputA, ExpectedOutputA, 1, 2)];
         UsageContent[] usage = [.. contents.OfType<UsageContent>()];
         await Assert.That(usage.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedSource, CollectionOrdering.Matching);
         await Assert.That(usage.Select(item => (item.Details.InputTokenCount, item.Details.OutputTokenCount, item.Details.ReasoningTokenCount, item.Details.CachedInputTokenCount)))
@@ -465,7 +520,7 @@ public sealed class OpenCodeAgentTelemetryTests
     {
         using var telemetry = new TelemetryCapture();
         await using var agent = new OpenCodeAgent(_fake.Client);
-        foreach (var cost in new[] { .01, .02 })
+        foreach (var cost in new[] { StepACost, StepBCost })
         {
             _fake.OnPrompt(request => [Delivery(request), TurnEvents.StepEnded(TokensA, cost, StepA), TurnEvents.Succeeded()]);
             using var activity = telemetry.Start("cost");
@@ -481,11 +536,10 @@ public sealed class OpenCodeAgentTelemetryTests
     [Test]
     public async Task RunAsync_Should_Not_Share_Server_Version_Between_Agents()
     {
-        const string otherVersion = "2.4.3";
         _fake.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(FakeOpenCode.ServerInfo(ServerVersion), FakeOpenCode.ServerInfo(otherVersion));
+            .Returns(FakeOpenCode.ServerInfo(ServerVersion), FakeOpenCode.ServerInfo(OtherVersion));
         using var telemetry = new TelemetryCapture();
-        foreach (var version in new[] { ServerVersion, otherVersion })
+        foreach (var version in new[] { ServerVersion, OtherVersion })
         {
             using var activity = telemetry.Start("agent");
             await using var agent = new OpenCodeAgent(_fake.Client);
@@ -511,16 +565,16 @@ public sealed class OpenCodeAgentTelemetryTests
         Delivery(request, sessionId),
         TurnEvents.StepStarted(ModelA, StepA, sessionId),
         TurnEvents.Text(Answer, sessionId, StepA),
-        TurnEvents.StepEnded(TokensA, .01, StepA, sessionId),
+        TurnEvents.StepEnded(TokensA, StepACost, StepA, sessionId),
         TurnEvents.StepStarted(ModelB, StepB, sessionId),
-        TurnEvents.StepEnded(TokensB, .02, StepB, sessionId),
+        TurnEvents.StepEnded(TokensB, StepBCost, StepB, sessionId),
         TurnEvents.Succeeded(sessionId),
     ];
 
     private static IEvent[] IgnoredStep(string id, string sessionId) =>
     [
         TurnEvents.StepStarted(new ModelRef { Id = id, ProviderId = "ignored_provider" }, id, sessionId),
-        TurnEvents.StepEnded(TokensB, .05, id, sessionId),
+        TurnEvents.StepEnded(TokensB, ExcludedCost, id, sessionId),
     ];
 
     private static List<KeyValuePair<string, object?>> ExpectedTags(string? version = ServerVersion,

@@ -191,9 +191,9 @@ result. Streaming input strings are never parsed into arguments. Filtered duplic
 never reopen a call; only actual completion or failure closes remaining calls with interrupted
 results. A finished assistant with stored tokens and no step error supplies usage once across
 snapshot/live overlap, with the existing rounding and token-field mapping. The live path maps
-usage only from an ended step. Unknown
-message, content and tool-state carriers remain raw; stored parts and assistants retain their actual
-RawRepresentation. Unknown stored outcomes retain the non-failure default.
+usage only from an ended step. Unknown message, content and tool-state carriers remain raw;
+stored parts and assistants retain their actual `RawRepresentation`. Unknown stored outcomes
+retain the non-failure default.
 
 A recovered first idle ends original reading after its content and raw end update. A stored failed
 idle throws its error, or `Session error: the turn failed while the event stream was reconnecting`
@@ -273,10 +273,12 @@ no tag.
 The first eligible run starts one server-info request per agent after session resolution and
 before starting the event subscription. That run's caller token controls the request. With
 an attached session, a nonempty run with a current activity can supply an already-cancelled
-token. A failed or cancelled lookup caches absence, so later runs do not retry and do not set
-a version tag. Other eligible runs share the task and can wait for it to settle even after
-their own cancellation. The adapter sets no deadline for this wait. Each run checks its own
-caller cancellation after the lookup and before subscribing.
+token. The lookup result determines what the agent caches. A successful lookup supplies the
+version to other eligible runs even if the first caller has cancelled. A failed or cancelled
+lookup caches absence, so later runs do not retry or set a version tag. Other eligible runs
+share the task and can wait for it to settle even after their own cancellation. The adapter
+sets no deadline for this wait. Each run checks its own caller cancellation after the lookup,
+before setting the version tag or subscribing.
 
 Prefer a distinct invocation activity per run: sharing an ambient activity can conflate run
 attribution. These tags include the session, model and model-provider identifiers, the observed
