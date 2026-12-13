@@ -106,6 +106,11 @@ ignores that specific error. Other reply failures surface to the caller.
 A busy session queues your prompt. The SDK retries ordinary event-stream disconnects, so give
 each run a cancellation token. A network inactivity timeout is not a run deadline.
 
+While you pause iteration or a permission callback waits, the run buffers events without
+a fixed limit, including events from other sessions. Keep reading the stream, make callbacks
+honor cancellation and dispose the enumerator when you stop. Cancellation cannot force a
+paused caller to resume.
+
 After OpenCode acknowledges the prompt, cancellation tries to remove it from the queue.
 Once the agent observes delivery, it also tries to interrupt the session and clean up child
 sessions and shells. It interrupts child sessions and removes shells for jobs in the session
@@ -114,7 +119,7 @@ client's turn. Cleanup can outlast the deadline, and a lost acknowledgement can 
 
 After a reconnect during the original turn, the agent reads stored messages without resending
 the prompt. If you inspect `RawRepresentation`, the same stored item can appear more than once.
-A terminal stream error, including overflow, fails the run. Normal completion waits for
+An observed terminal stream error, including overflow, fails the run. Normal completion waits for
 background work, but only the original turn contributes response content.
 
 ### Trace each invocation
