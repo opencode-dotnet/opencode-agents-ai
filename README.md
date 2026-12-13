@@ -3,23 +3,153 @@
 > **Unofficial.** This project is not affiliated with or endorsed by the
 > [opencode](https://opencode.ai) team.
 
-`opencode-agents-ai` is a Microsoft Agent Framework (MAF) provider for
-[OpenCode](https://github.com/anomalyco/opencode). Its `OpenCodeAgent` derives from MAF's `AIAgent`
-and makes one OpenCode coding session one MAF agent, so it can be a node in MAF workflows. It is a
-thin library adapter over the published OpenCode .NET SDK, intended for the NuGet package
-`OpenCodeDotNet.Agents.AI`, not a framework. The integration boundary is described in
-[`docs/architecture/agent-integration.md`](docs/architecture/agent-integration.md).
+Use an [OpenCode](https://github.com/anomalyco/opencode) coding session as a node in your
+Microsoft Agent Framework (MAF) workflow. `OpenCodeAgent` derives from MAF's `AIAgent` and
+uses the published OpenCode .NET SDK. Your graph decides which agent runs next. OpenCode
+manages the conversation history and runs the tools.
 
-## Status
+## Use the provider from source
 
-**Pre-release bootstrap. Nothing is installable yet, and no package is published.**
+`OpenCodeDotNet.Agents.AI` is not published yet. Use the .NET SDK selected by this repository's
+`global.json`. For a .NET 10 console app in a folder next to `opencode-agents-ai`, add this
+project reference to the app's project file:
 
-[`docs/ROADMAP.md`](docs/ROADMAP.md) has the current state and what comes next. Usage arrives with
-the first version.
+```xml
+<ItemGroup>
+  <ProjectReference Include="../opencode-agents-ai/src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
+</ItemGroup>
+```
+
+Connect to a running OpenCode server with a configured model. Replace the example endpoint.
+To choose the repository for a new session, set `OpenCodeAgentOptions.Directory` to its path
+on the server and pass the options to the agent as shown under **Answer permission requests**.
+If you omit `Directory`, the new session uses the server process's working directory.
+For a CLI server, put its password in the app's `OPENCODE_PASSWORD` environment variable.
+This example gives the agent ownership of the client, so disposing the agent disposes the client.
+
+```csharp
+using System;
+using System.Threading;
+using OpenCode.Agents.AI;
+using OpenCode.Sdk;
+
+var client = new OpenCodeClient(new OpenCodeClientOptions
+{
+    Endpoint = new Uri("http://127.0.0.1:4096"),
+    Password = Environment.GetEnvironmentVariable("OPENCODE_PASSWORD"),
+});
+await using var agent = new OpenCodeAgent(client, ownsClient: true);
+var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+var response = await agent.RunAsync("Summarize this repository.", session,
+    cancellationToken: deadline.Token);
+Console.WriteLine(response.Text);
+var savedSessionId = session.SessionId!;
+```
+
+### Continue a conversation
+
+Keep a separate session for each conversation. When a loop returns to a role, pass its
+`session` and only the new input. Each run combines the input messages' text into one prompt.
+With no input text, it sends nothing. Use `RunStreamingAsync` to read updates as they arrive.
+
+The first nonempty run creates the OpenCode session. Save its ID to resume the conversation
+later on the same server. For example, after the code above:
+
+```csharp
+var resumed = await agent.CreateSessionAsync(savedSessionId);
+using var nextDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+var followUp = await agent.RunAsync("Which file should I read first?", resumed,
+    cancellationToken: nextDeadline.Token);
+Console.WriteLine(followUp.Text);
+```
+
+### Answer permission requests
+
+Without a callback, the agent rejects permission requests with an explanation. To choose
+the reply in your app, add `using OpenCode.Sdk.Models;` and replace the agent construction
+above. This callback declines every request it receives. To approve an action once, return
+a reply with `Decision = PermissionReply.Once`.
+
+```csharp
+var options = new OpenCodeAgentOptions
+{
+    OnPermissionRequest = (request, token) =>
+    {
+        token.ThrowIfCancellationRequested();
+        return System.Threading.Tasks.ValueTask.FromResult(new SessionPermissionReplyRequest
+        {
+            Decision = PermissionReply.Reject,
+            Message = "This review must not change the workspace.",
+        });
+    },
+};
+await using var agent = new OpenCodeAgent(client, options, ownsClient: true);
+```
+
+After OpenCode accepts the prompt, the agent lists pending requests for the root session
+only. It can miss a child request made before the event subscription started. The callback
+handles requests the agent observes for the root and its descendants, at most once per
+request ID per run. A child can ask after the original turn ends, while the agent waits for
+background work. The agent forwards your reply unchanged.
+If your callback throws, the agent tries to reject the request with an explanation and
+reports the callback error. If the rejection also fails, it reports both errors.
+
+In OpenCode 2.4.3, a rejection also settles pending requests in the same session with the
+same source message ID. Two missing IDs match. A request from another message can still
+need a reply. If OpenCode reports that the permission request is already gone, the agent
+ignores that specific error. Other reply failures surface to the caller.
+
+### Set a deadline and plan for reconnects
+
+A busy session queues your prompt. The SDK retries ordinary event-stream disconnects, so give
+each run a cancellation token. A network inactivity timeout is not a run deadline.
+
+After OpenCode acknowledges the prompt, cancellation tries to remove it from the queue.
+Once the agent observes delivery, it also tries to interrupt the session and clean up child
+sessions and shells. It interrupts child sessions and removes shells for jobs in the session
+tree that started at or after prompt admission. A session interrupt can affect another
+client's turn. Cleanup can outlast the deadline, and a lost acknowledgement can leave work running.
+
+After a reconnect during the original turn, the agent reads stored messages without resending
+the prompt. If you inspect `RawRepresentation`, the same stored item can appear more than once.
+A terminal stream error, including overflow, fails the run. Normal completion waits for
+background work, but only the original turn contributes response content.
+
+### Trace each invocation
+
+Use a distinct `Activity` for each invocation. Sharing one can mix tags from different turns.
+The agent captures `Activity.Current` once, on the first pull for streaming. It creates no
+activity. With no current activity or no input text, it adds no tags and skips the server-info
+request.
+
+| Tag | What it records |
+|---|---|
+| `gen_ai.conversation.id` | Resolved OpenCode session ID. |
+| `gen_ai.response.model` | Model ID from the latest live step start observed for this turn. |
+| `opencode.model.provider_id` | Provider ID from that same step. |
+| `opencode.cost` | Unrounded USD sum of available costs for this turn's emitted usage, including recovered usage and zero. It excludes background work and is not a billing total. |
+| `opencode.server.version` | Version from a successful server-info lookup, shared across runs of this agent. |
+
+Missing observations produce no tag. The first eligible run supplies the token for the one
+lookup per agent. A failed or cancelled lookup leaves the version unavailable. A successful
+lookup remains usable even if the first caller cancels. Other callers can wait for the result
+after cancellation. After the lookup, each run checks its own token before setting the version
+tag or subscribing.
+
+### Not supported
+
+- The provider ignores `AgentRunOptions`, including `ResponseFormat`.
+- Forms and questions do not become MAF interactions. The agent does not answer or cancel
+  them. A form can block work even after you cancel your wait.
+- Reconnect recovery cannot guarantee complete text or reasoning. A turn can continue while
+  some output is missing.
 
 ## Developing
 
-Building the repository needs the .NET SDK that `global.json` selects.
+See [Agent integration](docs/architecture/agent-integration.md) for the boundary between
+MAF and OpenCode.
 
 Before a pull request opens, run the local check that
 [`docs/engineering/quality-gates.md`](docs/engineering/quality-gates.md) describes; it has the
@@ -31,7 +161,7 @@ its canon; [`GLOSSARY.md`](GLOSSARY.md) defines the terms this repository uses.
 See [Contributing](.github/CONTRIBUTING.md) for issues, review and pull requests. CI checks Release
 builds and the test module on Windows, Linux and macOS, with net472 on Windows; these checks do
 not prove package publication. [Quality gates](docs/engineering/quality-gates.md#continuous-integration)
-own the CI contract, and the [roadmap](docs/ROADMAP.md) records hosted verification and protection status.
+own the CI contract, and the [roadmap](docs/ROADMAP.md) records current status and next steps.
 
 ## License
 

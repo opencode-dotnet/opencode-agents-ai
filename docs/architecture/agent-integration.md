@@ -145,9 +145,13 @@ including message-less Rejects. The no-handler Reject carries feedback. Callback
 also carries feedback so it does not cause an unreported shutdown decline; remove that special
 feedback only when upstream no longer turns message-less cleanup declines into that outcome.
 
-Upstream v2.3.0 `packages/core/src/permission.ts:317–335,340–362` settles same-session sibling
-requests on Reject and reevaluates pending requests after Always saves a rule. These server rules
-can race our list and reply; they do not imply that this adapter evaluates or persists rules.
+In OpenCode v2.4.3, Reject settles other pending requests only in the same session with
+equal `source?.messageID` values, including two absent values
+(`packages/core/src/permission.ts:352-353`, `packages/core/test/permission.test.ts:740-756`).
+In v2.3.0 the filter matched only the session; Always reevaluated pending requests after
+saving a rule (`packages/core/src/permission.ts:317-335,340-362`). Server settlement can
+race our list and reply. The adapter tracks replies by request ID. It neither treats a
+Reject as an answer to every request in the session nor evaluates or persists rules.
 
 A failed reply to OpenCode leaves the run as an exception; a reply that the permission request was not found is ignored, because the request is no longer pending; other not-found replies, such as a missing session, still leave the run as an exception. OpenCode's non-interactive client ignores every reply failure; the agent surfaces them because a request whose answer was lost otherwise blocks its session without a trace. The step is reverted if OpenCode starts retrying or reconciling lost replies itself.
 
