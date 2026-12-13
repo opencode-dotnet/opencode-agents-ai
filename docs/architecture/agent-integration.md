@@ -260,19 +260,23 @@ representations on individual response contents.
 | `opencode.cost` | Running sum of observed original-turn step costs as an unrounded USD `double`, including numeric zero. |
 | `opencode.server.version` | Version returned by the OpenCode server-info request. |
 
-Cost follows the original turn's emitted `UsageContent`: a live step end supplies its cost,
-and a recovered assistant supplies its stored cost when present. Snapshot/live overlap contributes
-only when it emits usage. Recovered usage without a stored cost adds nothing, even if a later
-raw-only duplicate carries cost. Failed steps, session-wide totals and background settling
-do not contribute. Model and provider come only from live starts after the own-session and
-delivery gates. A step known only through recovery leaves the prior observed model and provider
-unchanged. Missing observations produce no tag.
+Cost follows the original turn's emitted `UsageContent`. A live `SessionStepEnded` that emits
+usage contributes its cost regardless of finish reason. `SessionStepFailed` and recovered
+assistants with a stored error emit no usage and contribute no cost. Recovered usage contributes
+the stored cost when present. Snapshot/live overlap contributes only when it emits usage.
+Recovered usage without a stored cost adds nothing, even if a later raw-only duplicate carries
+cost. Session-wide totals and background settling do not contribute. Model and provider come
+only from live starts after the own-session and delivery gates. A step known only through
+recovery leaves the prior observed model and provider unchanged. Missing observations produce
+no tag.
 
 The first eligible run starts one server-info request per agent after session resolution and
-before starting the event subscription. That run's caller token controls the request. Other
-eligible runs share the task and can wait for it to settle before admission. A failed or
-cancelled lookup caches absence, so later runs do not retry and do not set a version tag. Each
-run checks its own caller cancellation after the lookup and before subscribing.
+before starting the event subscription. That run's caller token controls the request. With
+an attached session, a nonempty run with a current activity can supply an already-cancelled
+token. A failed or cancelled lookup caches absence, so later runs do not retry and do not set
+a version tag. Other eligible runs share the task and can wait for it to settle even after
+their own cancellation. The adapter sets no deadline for this wait. Each run checks its own
+caller cancellation after the lookup and before subscribing.
 
 Prefer a distinct invocation activity per run: sharing an ambient activity can conflate run
 attribution. These tags include the session, model and model-provider identifiers, the observed

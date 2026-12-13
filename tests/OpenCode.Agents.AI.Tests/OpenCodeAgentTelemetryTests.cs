@@ -15,6 +15,9 @@ public sealed class OpenCodeAgentTelemetryTests
     private const string Prompt = "hello";
     private const string Answer = "answer";
     private const string Caller = "caller";
+    private const string FirstCaller = "first";
+    private const string SecondCaller = "second";
+    private const double SuccessfulTurnCost = .03;
     private const string StepA = "msg_a";
     private const string StepB = "msg_b";
     private const string ServerVersion = FakeOpenCode.DefaultServerVersion;
@@ -51,7 +54,7 @@ public sealed class OpenCodeAgentTelemetryTests
 
         await Assert.That(atAdmission).IsEquivalentTo([.. callerTags, .. ExpectedTags(sessionId: sessionId)], CollectionOrdering.Matching);
         await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(
-            [.. callerTags, .. ExpectedTags(model: ModelB, cost: .03, sessionId: sessionId)], CollectionOrdering.Matching);
+            [.. callerTags, .. ExpectedTags(model: ModelB, cost: SuccessfulTurnCost, sessionId: sessionId)], CollectionOrdering.Matching);
         await Assert.That(response.Text).IsEqualTo(Answer);
         await Assert.That(response.Usage?.InputTokenCount).IsEqualTo(30L);
         await Assert.That(response.Usage?.OutputTokenCount).IsEqualTo(7L);
@@ -91,7 +94,7 @@ public sealed class OpenCodeAgentTelemetryTests
         while (await run.MoveNextAsync()) { contents.AddRange(run.Current.Contents); }
 
         await Assert.That(child.TagObjects.ToArray()).IsEmpty();
-        await Assert.That(caller.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: .03), CollectionOrdering.Matching);
+        await Assert.That(caller.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
         object?[] expectedRaw = [delivery, startA, text, endA, startB, endB, terminal];
         long?[] expectedInputs = [10, 20];
         await Assert.That(contents.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedRaw, CollectionOrdering.Matching);
@@ -111,7 +114,7 @@ public sealed class OpenCodeAgentTelemetryTests
         var contents = await ReadContentsAsync(deferred);
 
         await Assert.That(creation.TagObjects.ToArray()).IsEmpty();
-        await Assert.That(enumeration.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: .03), CollectionOrdering.Matching);
+        await Assert.That(enumeration.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
         await Assert.That(contents.OfType<TextContent>().Select(item => item.Text)).IsEquivalentTo([Answer], CollectionOrdering.Matching);
     }
 
@@ -142,7 +145,7 @@ public sealed class OpenCodeAgentTelemetryTests
         await agent.RunAsync(Prompt);
 
         await _fake.Server.Received(1).GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
-        await Assert.That(eligible.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: .03), CollectionOrdering.Matching);
+        await Assert.That(eligible.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
     }
 
     [Test]
@@ -168,14 +171,14 @@ public sealed class OpenCodeAgentTelemetryTests
         using var telemetry = new TelemetryCapture();
         await using var agent = new OpenCodeAgent(_fake.Client);
 
-        using var first = telemetry.Start("first");
+        using var first = telemetry.Start(FirstCaller);
         var one = await agent.RunAsync(Prompt);
         _fake.Emit(TurnEvents.Connected());
-        using var second = telemetry.Start("second");
+        using var second = telemetry.Start(SecondCaller);
         var two = await agent.RunAsync(Prompt);
 
         await _fake.Server.Received(1).GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
-        var expected = ExpectedTags(failure is null ? ServerVersion : null, ModelB, .03);
+        var expected = ExpectedTags(failure is null ? ServerVersion : null, ModelB, SuccessfulTurnCost);
         foreach (var activity in new[] { first, second })
         {
             await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(expected, CollectionOrdering.Matching);
@@ -215,27 +218,43 @@ public sealed class OpenCodeAgentTelemetryTests
 
         await _fake.Server.Received(1).GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
         await Assert.That(final.Text).IsEqualTo(Answer);
-        await Assert.That(nonempty.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: .03), CollectionOrdering.Matching);
+        await Assert.That(nonempty.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
     }
 
     [Test]
-    public async Task RunAsync_Should_Share_The_Only_InFlight_Server_Lookup()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Share_The_Only_InFlight_Server_Lookup(bool reenter)
     {
         var release = new TaskCompletionSource<ServerInfoResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _fake.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(release.Task);
         using var firstToken = new CancellationTokenSource();
         using var secondToken = new CancellationTokenSource();
         using var telemetry = new TelemetryCapture();
         await using var agent = new OpenCodeAgent(_fake.Client);
         var firstSession = await agent.CreateSessionAsync(FakeOpenCode.SessionId);
         var secondSession = await agent.CreateSessionAsync(FakeOpenCode.SessionId);
-        using var first = telemetry.Start("first");
+        using var second = telemetry.Start(SecondCaller);
+        using var first = telemetry.Start(FirstCaller);
+        var two = Task.FromResult<Exception?>(null);
+        var startDuringLookup = reenter;
+        _fake.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(release.Task).AndDoes(_ =>
+            {
+                if (!startDuringLookup) { return; }
+                startDuringLookup = false;
+                StartSecond();
+            });
         var one = CaptureFailureAsync(() => agent.RunAsync(Prompt, firstSession, cancellationToken: firstToken.Token));
-        using var second = telemetry.Start("second");
-        var two = CaptureFailureAsync(() => agent.RunAsync(Prompt, secondSession, cancellationToken: secondToken.Token));
+        if (!reenter) { StartSecond(); }
+        using var checks = Assert.Multiple();
         Exception?[] errors;
         try
         {
+            await Assert.That(one.IsCompleted).IsFalse();
+            await Assert.That(two.IsCompleted).IsFalse();
+            await Assert.That(first.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(version: null), CollectionOrdering.Matching);
+            await Assert.That(second.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(version: null), CollectionOrdering.Matching);
+            await Assert.That(_fake.Session.ReceivedCalls()).IsEmpty();
             await Assert.That(LookupTokens()).IsEquivalentTo([firstToken.Token], CollectionOrdering.Matching);
             await Assert.That(_fake.Client.Events.ReceivedCalls()).IsEmpty();
         }
@@ -254,6 +273,14 @@ public sealed class OpenCodeAgentTelemetryTests
         await Assert.That(secondError?.CancellationToken).IsEqualTo(secondToken.Token);
         await Assert.That(_fake.Client.Events.ReceivedCalls()).IsEmpty();
         await Assert.That(_fake.Session.ReceivedCalls()).IsEmpty();
+
+        void StartSecond()
+        {
+            var prior = Activity.Current;
+            Activity.Current = second;
+            try { two = CaptureFailureAsync(() => agent.RunAsync(Prompt, secondSession, cancellationToken: secondToken.Token)); }
+            finally { Activity.Current = prior; }
+        }
     }
 
     [Test]
@@ -295,7 +322,7 @@ public sealed class OpenCodeAgentTelemetryTests
 
         await Assert.That(response.Text).IsEqualTo(Answer);
         await Assert.That(LookupTokens()).IsEquivalentTo([cancellation.Token], CollectionOrdering.Matching);
-        await Assert.That(later.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(version: null, model: ModelB, cost: .03), CollectionOrdering.Matching);
+        await Assert.That(later.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(version: null, model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
     }
 
     [Test]
@@ -345,7 +372,7 @@ public sealed class OpenCodeAgentTelemetryTests
         while (await run.MoveNextAsync()) { contents.AddRange(run.Current.Contents); }
 
         await Assert.That(atDelivery).IsEquivalentTo(ExpectedTags(), CollectionOrdering.Matching);
-        await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: .03), CollectionOrdering.Matching);
+        await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
         IEnumerable<object?> expectedRaw = original;
         (long?, long?)[] expectedUsage = [(10, 3), (20, 4)];
         await Assert.That(contents.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedRaw, CollectionOrdering.Matching);

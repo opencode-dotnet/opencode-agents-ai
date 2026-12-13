@@ -195,12 +195,27 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         return _client.Sessions.GetSessionClient(session.SessionId);
     }
 
-    private Task<string?> GetServerVersionAsync(CancellationToken cancellationToken)
+    private async Task<string?> GetServerVersionAsync(CancellationToken cancellationToken)
     {
+        TaskCompletionSource<string?>? owner = null;
+        Task<string?> shared;
         lock (_serverVersionLock)
         {
-            return _serverVersion ??= ReadServerVersionAsync(cancellationToken);
+            if (_serverVersion is null)
+            {
+                // Publish first so a synchronous callback from the SDK can re-enter and share this lookup.
+                owner = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _serverVersion = owner.Task;
+            }
+            shared = _serverVersion;
         }
+
+        if (owner is not null)
+        {
+            var version = await ReadServerVersionAsync(cancellationToken).ConfigureAwait(false);
+            owner.SetResult(version);
+        }
+        return await shared.ConfigureAwait(false);
     }
 
     private async Task<string?> ReadServerVersionAsync(CancellationToken cancellationToken)
