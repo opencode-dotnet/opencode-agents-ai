@@ -13,11 +13,6 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
 
     private readonly Dictionary<string, bool> _owned = new(StringComparer.Ordinal) { [sessionId] = true };
     private readonly HashSet<string> _answered = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _rejectedWithoutMessage = new(StringComparer.Ordinal);
-
-    public bool HasRejectedWithoutMessage(string requestSessionId) => _rejectedWithoutMessage.Contains(requestSessionId);
-
-    public bool OnExecutionStarted(string startedSessionId) => _rejectedWithoutMessage.Remove(startedSessionId);
 
     public async ValueTask ReconcileAsync(CancellationToken cancellationToken)
     {
@@ -119,11 +114,6 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
             var status = response.Status.ToString(CultureInfo.InvariantCulture);
             throw new OpenCodeApiException($"The permission reply for request '{request.Id}' failed with HTTP {status} ({response.Error?.Tag ?? "untyped"}).",
                 response.Status, response.Error, response.RawBody);
-        }
-
-        if (!response.IsError && reply.Decision == PermissionReply.Reject && (!reply.Message.IsSet || string.IsNullOrEmpty(reply.Message.Value)))
-        {
-            _rejectedWithoutMessage.Add(request.SessionId);
         }
     }
 }

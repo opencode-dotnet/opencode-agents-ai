@@ -592,17 +592,17 @@ public sealed class PermissionResponderTests
     }
 
     [Test]
-    [Arguments("absent", "reject", "success", true)]
-    [Arguments("null", "reject", "success", true)]
-    [Arguments("empty", "reject", "success", true)]
-    [Arguments("space", "reject", "success", false)]
-    [Arguments("feedback", "reject", "success", false)]
-    [Arguments("absent", "once", "success", false)]
-    [Arguments("absent", "always", "success", false)]
-    [Arguments("absent", "reject", "not-found", false)]
-    [Arguments("absent", "reject", "transport", false)]
-    [Arguments("absent", "reject", "cleanup", false)]
-    public async Task RespondAsync_Should_Record_Only_Accepted_Message_Less_Rejects(string message, string decision, string outcome, bool recorded)
+    [Arguments("absent", "reject", "success")]
+    [Arguments("null", "reject", "success")]
+    [Arguments("empty", "reject", "success")]
+    [Arguments("space", "reject", "success")]
+    [Arguments("feedback", "reject", "success")]
+    [Arguments("absent", "once", "success")]
+    [Arguments("absent", "always", "success")]
+    [Arguments("absent", "reject", "not-found")]
+    [Arguments("absent", "reject", "transport")]
+    [Arguments("absent", "reject", "cleanup")]
+    public async Task RespondAsync_Should_Settle_The_Child_Ask_Once_And_Preserve_Caller_Feedback(string message, string decision, string outcome)
     {
         var child = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
         var reply = Reply(message) with
@@ -623,12 +623,9 @@ public sealed class PermissionResponderTests
 
         var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId,
             (_, _) => outcome == "cleanup" ? throw failure : new(reply));
-        await Assert.That(responder.HasRejectedWithoutMessage("ses_child")).IsFalse();
         var error = await CaptureFailureAsync(() => responder.RespondAsync(Request("per_child", "ses_child"), CancellationToken.None).AsTask());
+        await responder.RespondAsync(Request("per_child", "ses_child"), CancellationToken.None);
 
-        await Assert.That(responder.HasRejectedWithoutMessage("ses_child")).IsEqualTo(recorded);
-        await Assert.That(responder.HasRejectedWithoutMessage(FakeOpenCode.SessionId)).IsFalse();
-        await Assert.That(responder.HasRejectedWithoutMessage("ses_other")).IsFalse();
         await Assert.That(ReplyIds(child)).IsEquivalentTo(["per_child"], CollectionOrdering.Matching);
         if (outcome == "cleanup")
         {

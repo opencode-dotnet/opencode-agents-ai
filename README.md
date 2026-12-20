@@ -98,10 +98,14 @@ background work. The agent forwards your reply unchanged.
 If your callback throws, the agent tries to reject the request with an explanation and
 reports the callback error. If the rejection also fails, it reports both errors.
 
-In OpenCode 2.4.3, a rejection also settles pending requests in the same session with the
+In OpenCode 2.6.6, a rejection also settles pending requests in the same session with the
 same source message ID. Two missing IDs match. A request from another message can still
 need a reply. If OpenCode reports that the permission request is already gone, the agent
 ignores that specific error. Other reply failures surface to the caller.
+
+When a rejection without feedback stops a child, OpenCode tries to notify its parent. The
+child can stop before that notification arrives. The agent keeps waiting while the child's
+job is listed, even if it is marked cancelled. Delivery can fail or wait for a server restart.
 
 ### Set a deadline and plan for reconnects
 

@@ -1,6 +1,6 @@
 # Agent Integration Architecture
 
-Date: 2026-12-13
+Date: 2026-12-20
 
 Canonical current rules for the agent contract, session ownership, the harness and orchestration
 boundary, dependencies, and upstream parity. Projects and packaging live in
@@ -82,38 +82,27 @@ The following approved differences delimit this wait:
   at v2.3.0). Ordinary live-bus drops reconnect without ending the subscription, so a quiet end
   is defensive only. Reverse this difference when the SDK gives a normal stream end a meaning.
 
-### Accepted message-less declines
+### Declined child work
 
-A selected subagent row no longer holds the pending-job check when this run received a successful
-reply envelope for a message-less Reject to its `ChildSessionId`, regardless of the job status.
-Absent, null and empty messages qualify; whitespace is feedback. Typed not-found replies,
-unsuccessful replies, messaged Rejects and another client's decisions do not create this per-run
-record. Owner and child inboxes and owned active work still count. A drained
-`session.execution.started` for that session clears its record in either the original or background
-phase. Clearing a record in the background phase authorizes exactly one recheck, including when
-the start arrives during a quietness check. No original-turn terminal history, status inspection
-or connection inference participates.
+Every selected row counts while listed, even a cancelled subagent whose permission request
+this run rejected without feedback. A successful reply does not prove settlement. An execution
+start does not authorize another check.
 
-This divergence addresses [upstream issue 54180](https://github.com/anomalyco/opencode/issues/54180):
-an accepted message-less decline normally self-interrupts the child, without reporting to its
-parent, and can leave a retained job row with no later wake. Its reversal trigger is the fix of
-anomalyco/opencode#54180, when upstream reports and settles declined children normally. The
-[SDK streaming guide](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.1.1/docs/guide/streaming.md#L255-L262)
-confirms the retained row and missing parent report at OpenCode v2.4.3.
+OpenCode v2.4.3 could retain the row without reporting to the parent
+([upstream issue 54180](https://github.com/anomalyco/opencode/issues/54180)). At v2.6.6 a
+decline that stops the step records a [user interruption](https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/core/src/session/runner/step.ts#L419-L427).
+The server [settles the child and attempts delivery](https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/core/src/session/execution.ts#L301-L341)
+instead of retaining the execution for restart. The [upstream regression](https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/core/test/session-execution.test.ts#L394-L445)
+checks the parent's cancellation notice, empty pending jobs and released claim. This removes
+the reason to discount a declined child's row.
 
-The record is evidence of our accepted reply, not proof that the child stopped. A closed Location
-can continue the step; restart or a repeated subagent call can resume the child; a decline inside
-an image job can leave its parent's step alone; and a stream failure can lead to a later report.
-Observed starts clear the record, but continuations without an observed start and reports arriving
-after quietness can outlive the run. That imprecision is accepted under the original-only output
-boundary above; the next run's root reconciliation is not a descendant permission snapshot.
-
-A non-declined child's terminal can precede job-row settlement. The event-authorized recheck can
-still see Running with no later job event. A later qualifying terminal or caller cancellation may
-then be required, as in the CLI. Retained error rows, failed image notifications, restart notices
-without a wake and stuck inboxes have similar liveness limits. This is a residual limitation, not
-a status-polling or forced-acknowledgment policy. Successful job-to-inbox-to-active handoffs do not
-establish an atomic cross-endpoint snapshot for every error, revert or recovery branch.
+A child's terminal can precede job settlement and [parent notification](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.2.0/docs/guide/streaming.md#L284-L288).
+Delivery can fail or wait for a restart. A wake arriving after the final quiet check can outlive
+the run. A recheck can also find a listed row with no later job event. A later qualifying
+terminal, reconnect or caller cancellation may then be required. Retained error rows, failed
+image notifications, restart notices without a wake and stuck inboxes have similar liveness
+limits. The waiter does not poll or force acknowledgments. Successful job-to-inbox-to-active
+handoffs do not establish an atomic snapshot across endpoints.
 
 ## Permission requests
 
@@ -145,9 +134,9 @@ including message-less Rejects. The no-handler Reject carries feedback. Callback
 also carries feedback so it does not cause an unreported shutdown decline; remove that special
 feedback only when upstream no longer turns message-less cleanup declines into that outcome.
 
-In OpenCode v2.4.3, Reject settles other pending requests only in the same session with
+In OpenCode v2.6.6, Reject settles other pending requests only in the same session with
 equal `source?.messageID` values, including two absent values
-(`packages/core/src/permission.ts:352-353`, `packages/core/test/permission.test.ts:740-756`).
+(`packages/core/src/permission.ts:412-413`, `packages/core/test/permission.test.ts:948`).
 In v2.3.0 the filter matched only the session; Always reevaluated pending requests after
 saving a rule (`packages/core/src/permission.ts:317-335,340-362`). Server settlement can
 race our list and reply. The adapter tracks replies by request ID. It neither treats a
@@ -162,7 +151,7 @@ before the prompt is sent. It can be a cached marker shared with other subscript
 no guarantee of current connection liveness. It does not trigger reconnect recovery; the
 post-prompt root permission pass still runs.
 
-The [SDK live bus](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.1.1/docs/architecture/client-runtime.md#L626-L710)
+The [SDK live bus](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.2.0/docs/architecture/client-runtime.md#L674-L710)
 retries ordinary attempt failures indefinitely, including initial failures and HTTP 401.
 The SDK reports those failures through connection state while the subscription stays open.
 Its connection and idle windows govern physical attempts; `NetworkTimeout` does not bound the
@@ -209,8 +198,8 @@ at OpenCode v2.3.0, the server stores no idle for it, so the resumed turn is fol
 (`packages/schema/src/session-message.ts:294–303`, `packages/core/src/session/execution.ts:155–159`).
 
 Background reconnects reconcile permissions and increment the existing generation once. They never
-project messages or wake output, clear declines merely on connection, poll, or start a concurrent
-idle wait. A buffered original live terminal following recovered idle can authorize one extra
+project messages or wake output, poll, or start a concurrent idle wait. A buffered original
+live terminal following recovered idle can authorize one extra
 quietness cycle. Cancellation unwinds sequential refresh calls with their phase token; the finite
 sweep adds no event consumer, permission reply or message query and abandons buffered markers.
 
@@ -302,7 +291,7 @@ update. Before observed delivery, its sole action is cancelling that exact promp
 observed delivery it awaits that inbox cancellation, then one descendant-job snapshot, then starts
 and awaits all selected mutations concurrently: the root interrupt, each selected subagent child's
 interrupt, and each selected shell's removal. Selection uses `Time.Started >= Prompt.Time.Created`,
-without status or accepted message-less-decline exemptions. Images and unknown kinds receive no
+regardless of status or permission replies. Images and unknown kinds receive no
 mutation. Shell removals share one root-session location lookup, started only if a shell is selected;
 a failed lookup skips every removal but not the interrupts. Removal addresses `ShellId`, not the job
 registry id, and destroys retained shell output. Interrupt requests omit Resume and do not retry an
@@ -313,7 +302,7 @@ idle no-op. This partially mirrors the CLI's interrupts and shell removals at v2
 The cleanup runs in at most four dependent stages: inbox cancel, job snapshot, root-location lookup,
 then shell removal. The interrupts run alongside the lookup. Each stage is bounded only by the SDK's
 inactivity window (`NetworkTimeout`), which re-arms with network progress (SDK
-[request guide](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.1.1/docs/guide/requests.md#L240-L249)).
+[request guide](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.2.0/docs/guide/requests.md#L247-L255)).
 A server that stops responding delays caller cancellation by about
 four windows; a server that keeps answering slowly has no total bound. This is a known limit, not a
 wall-clock guarantee.
@@ -382,7 +371,7 @@ invented by this adapter.
 A divergence is the maintainer's decision, recorded in this document with its reason and the
 trigger that reverses it.
 
-The SDK 2.1.1 package pins OpenCode v2.4.3. Versioned source references below record observations
+The SDK 2.2.0 package pins OpenCode v2.6.6. Versioned source references below record observations
 at the versions named.
 
 ### Mirrored behavior verified at OpenCode v2.3.0

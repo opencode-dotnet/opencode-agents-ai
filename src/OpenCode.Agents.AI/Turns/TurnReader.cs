@@ -61,7 +61,6 @@ internal sealed class TurnReader(TurnEventMapper mapper, PermissionResponder per
         {
             await permissions.RespondAsync(asked, cancellationToken).ConfigureAwait(false);
         }
-        else if (current is SessionExecutionStarted started) { permissions.OnExecutionStarted(started.Data.SessionId); }
 
         if (current.Type == "server.connected")
         {

@@ -132,10 +132,6 @@ internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, do
             {
                 await permissions.RespondAsync(asked, cancellationToken).ConfigureAwait(false);
             }
-            else if (current is SessionExecutionStarted started && permissions.OnExecutionStarted(started.Data.SessionId))
-            {
-                _terminalGeneration++;
-            }
 
             if (current is ISessionScopedEvent scoped && TurnOutcome.EndsTurn(current)
                 && (_remembered.Contains(scoped.SessionId) || await permissions.OwnsAsync(scoped.SessionId, cancellationToken).ConfigureAwait(false)))
@@ -186,15 +182,11 @@ internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, do
                 continue;
             }
 
+            pending = true;
             Remember(owner);
             if (job is JobSubagent subagent)
             {
                 Remember(subagent.ChildSessionId);
-                pending |= !permissions.HasRejectedWithoutMessage(subagent.ChildSessionId);
-            }
-            else
-            {
-                pending = true;
             }
         }
         if (pending)

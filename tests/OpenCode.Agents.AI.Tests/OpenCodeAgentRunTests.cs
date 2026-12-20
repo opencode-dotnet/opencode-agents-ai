@@ -1028,8 +1028,12 @@ public sealed class OpenCodeAgentRunTests
         try
         {
             await Assert.That(await Task.WhenAny(entered.Task, outcome)).IsSameReferenceAs(entered.Task);
-            if (declinedBeforeEnd) { _fake.EndBus(); }
-            await Assert.That(await outcome).IsNull();
+            if (declinedBeforeEnd)
+            {
+                _fake.EndBus();
+                await Assert.That((await outcome)?.Message).IsEqualTo(BackgroundJobs.PendingWorkEofMessage);
+            }
+            else { await Assert.That(await outcome).IsNull(); }
         }
         finally
         {
@@ -1057,11 +1061,9 @@ public sealed class OpenCodeAgentRunTests
         var releases = new List<TaskCompletionSource<bool>>();
         _fake.AddSession("boundary", FakeOpenCode.SessionId);
         _fake.AddSession("newer", FakeOpenCode.SessionId);
-        _fake.Jobs([
-            TurnEvents.SubagentJob("old", FakeOpenCode.SessionId, "old_child", 99, JobStatus.Running),
-            TurnEvents.SubagentJob("boundary", FakeOpenCode.SessionId, "boundary", 100, JobStatus.Running),
-            TurnEvents.SubagentJob("newer", FakeOpenCode.SessionId, "newer", 101, JobStatus.Running),
-        ]);
+        var old = TurnEvents.SubagentJob("old", FakeOpenCode.SessionId, "old_child", 99, JobStatus.Running);
+        var boundary = TurnEvents.SubagentJob("boundary", FakeOpenCode.SessionId, "boundary", 100, JobStatus.Running);
+        var newer = TurnEvents.SubagentJob("newer", FakeOpenCode.SessionId, "newer", 101, JobStatus.Running);
         var trace = new List<string>();
         foreach (var id in new[] { FakeOpenCode.SessionId, "boundary", "newer" })
         {
@@ -1075,13 +1077,21 @@ public sealed class OpenCodeAgentRunTests
             restarted ? TurnEvents.ExecutionStarted("boundary") : TurnEvents.Succeeded("boundary"),
             TurnEvents.Text("original"), TurnEvents.Succeeded(),
         ], admittedAt: 100);
-        if (restarted)
-        {
-#pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync arranges the restarted child's retained row.
-            _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-                .Returns(_ => { _fake.Emit(TurnEvents.PermissionAsked("checkpoint")); return new ExperimentalJobListResponse { Status = 200, Jobs = [TurnEvents.SubagentJob("boundary", FakeOpenCode.SessionId, "boundary", 100, JobStatus.Running)] }; });
+        var checks = 0;
+#pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync arranges the retained or settled child rows.
+        _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (++checks == 1)
+                {
+                    _fake.Emit(restarted ? TurnEvents.PermissionAsked("checkpoint") : TurnEvents.Succeeded("newer"));
+                    return new ExperimentalJobListResponse { Status = 200, Jobs = restarted ? [boundary] : [old, boundary, newer] };
+                }
+
+                _fake.EndBus();
+                return new ExperimentalJobListResponse { Status = 200, Jobs = [old] };
+            });
 #pragma warning restore OPENCODE001 // ExperimentalClient.ListJobsAsync arrangement ends here.
-        }
         await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
         {
             OnPermissionRequest = async (request, _) =>
@@ -1092,7 +1102,6 @@ public sealed class OpenCodeAgentRunTests
                     releases.Add(release);
                     entered.TrySetResult(true);
                     await release.Task;
-                    if (!restarted) { _fake.EndBus(); }
                     return new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
                 }
                 if (request.Id == "checkpoint") { _fake.EndBus(); }
@@ -1109,11 +1118,13 @@ public sealed class OpenCodeAgentRunTests
             if (restarted)
             {
                 await Assert.That((await result)?.Message).IsEqualTo(BackgroundJobs.PendingWorkEofMessage);
+                await Assert.That(trace).IsEmpty();
                 await _fake.Session.Received(1).ReplyToPermissionAsync("checkpoint", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Once), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
             }
             else
             {
                 await Assert.That(await result).IsNull();
+                await Assert.That(checks).IsEqualTo(2);
                 await Assert.That(trace).IsEquivalentTo([FakeOpenCode.SessionId, "boundary", "newer"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
             }
         }

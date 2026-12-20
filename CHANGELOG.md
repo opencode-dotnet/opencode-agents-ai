@@ -7,8 +7,11 @@ Each released version links straight to its GitHub Release tag.
 
 - Added `OpenCodeAgent` for Microsoft Agent Framework workflows, with regular and streaming
   runs, session reuse and resume by ID, a permission callback and tags on the caller's activity.
-- Updated `OpenCodeDotNet.Sdk` to 2.1.1, which pins OpenCode 2.4.3. The SDK retries ordinary
+- Updated `OpenCodeDotNet.Sdk` to 2.2.0, which pins OpenCode 2.6.6. The SDK retries ordinary
   live-event connection failures until the subscription ends; callers own the run's deadline.
+  It also masks sensitive ticket, secret and authorization values in affected models' `ToString()` output.
+- The agent waits for listed child jobs even after rejecting a permission request without feedback.
+  OpenCode now treats a turn stopped by that rejection as a user interruption and tries to notify the parent.
 - Updated the downlevel `System.Text.Json` pin to 10.0.16 to address
   [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
   [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89).

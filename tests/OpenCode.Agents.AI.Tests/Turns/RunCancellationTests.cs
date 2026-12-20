@@ -51,7 +51,7 @@ public sealed class RunCancellationTests
     [Arguments("error", false)]
     [Arguments("cancelled", false)]
     [Arguments("running", true)]
-    public async Task CancelAsync_Should_Not_Use_Completion_Exemptions_To_Skip_Selected_Actions(string status, bool declined)
+    public async Task CancelAsync_Should_Not_Skip_Selected_Actions_After_Termination_Or_Decline(string status, bool declined)
     {
         ArrangeSweep();
 #pragma warning disable OPENCODE001 // The experimental job-list API supplies rows regardless of completion status.
@@ -71,7 +71,9 @@ public sealed class RunCancellationTests
         {
             var permissions = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (_, _) => new(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }));
             await permissions.RespondAsync(TurnEvents.PermissionAsked("declined", "child"), CancellationToken.None);
-            await Assert.That(permissions.HasRejectedWithoutMessage("child")).IsTrue();
+            await _fake.Sessions.GetSessionClient("child").Received(1).ReplyToPermissionAsync("declined",
+                Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet),
+                OpenCodeRequestOptions.NoThrow, CancellationToken.None);
         }
 
         await DeliveredCancellation().CancelAsync();

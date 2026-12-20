@@ -53,7 +53,8 @@ public sealed class BackgroundJobsTests
 
         TraceInboxes(FakeOpenCode.SessionId, "old_child", "child_boundary", "nested_owner", "child_nested");
         var jobs = new BackgroundJobs(_fake.Client, FakeOpenCode.SessionId, 100, responder);
-        await Assert.That(await jobs.HasPendingAsync(CancellationToken.None)).IsEqualTo(!declined);
+        await Assert.That(await jobs.HasPendingAsync(CancellationToken.None)).IsTrue();
+        await Assert.That(_trace).IsEmpty();
         await Assert.That(queries.Count).IsEqualTo(1);
         var query = queries[0];
         await Assert.That(query.SessionId).IsEqualTo(FakeOpenCode.SessionId);
@@ -65,7 +66,7 @@ public sealed class BackgroundJobsTests
         await Assert.That(await jobs.HasPendingAsync(CancellationToken.None)).IsFalse();
 
         string[] expected = declined
-            ? ["inbox:ses_test", "inbox:child_boundary", "inbox:ses_test", "inbox:child_boundary"]
+            ? ["inbox:ses_test", "inbox:child_boundary"]
             : ["inbox:ses_test", "inbox:child_boundary", "inbox:nested_owner", "inbox:child_nested"];
         await Assert.That(_trace).IsEquivalentTo(expected, CollectionOrdering.Matching);
     }
@@ -167,7 +168,7 @@ public sealed class BackgroundJobsTests
     [Arguments("other")]
     [Arguments("restart")]
     [Arguments("root-start")]
-    public async Task WaitAsync_Should_Exclude_A_Child_After_This_Runs_Accepted_Message_Less_Reject(string scenario)
+    public async Task WaitAsync_Should_Keep_Listed_Work_Pending_After_A_Message_Less_Reject(string scenario)
     {
         var child = _fake.AddSession("child", FakeOpenCode.SessionId);
         _fake.AddSession("grandchild", "child");
@@ -176,7 +177,6 @@ public sealed class BackgroundJobsTests
         var once = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
         var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) => new(request.Id == "decline" ? decline : once));
         await responder.RespondAsync(TurnEvents.PendingPermission("decline", "child"), CancellationToken.None);
-        await Assert.That(responder.HasRejectedWithoutMessage("child")).IsTrue();
         TraceQueries();
         ListJobs(_ => scenario switch
         {
@@ -202,77 +202,40 @@ public sealed class BackgroundJobsTests
         var jobs = new BackgroundJobs(_fake.Client, FakeOpenCode.SessionId, 100, responder);
         var error = await WaitOutcomeAsync(jobs);
 
-        if (scenario is "running" or "cancelled" or "root-start")
-        {
-            await Assert.That(error).IsNull();
-            await Assert.That(_trace).IsEquivalentTo(["jobs:1", "inbox:ses_test", "inbox:child", "active"], CollectionOrdering.Matching);
-        }
-        else
-        {
-            await Assert.That(error?.Message).IsEqualTo(BackgroundJobs.PendingWorkEofMessage);
-        }
-
-        await Assert.That(responder.HasRejectedWithoutMessage("child")).IsEqualTo(scenario != "restart");
+        await Assert.That(error?.Message).IsEqualTo(BackgroundJobs.PendingWorkEofMessage);
+        await Assert.That(_trace).IsEquivalentTo(["jobs:1"], CollectionOrdering.Matching);
         await child.Received(1).ReplyToPermissionAsync("decline", decline, OpenCodeRequestOptions.NoThrow, CancellationToken.None);
         await _fake.Session.Received(1).ReplyToPermissionAsync("checkpoint", once, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
     }
 
     [Test]
-    public async Task WaitAsync_Should_Recheck_When_A_Start_Clears_A_Decline_During_The_Check()
+    public async Task WaitAsync_Should_Not_Treat_A_Child_Start_As_A_Terminal_After_Reject()
     {
         _fake.AddSession("child", FakeOpenCode.SessionId);
-        var checking = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var snapshots = new List<TaskCompletionSource<SessionActiveResponse>>();
-        var decline = new SessionPermissionReplyRequest { Decision = PermissionReply.Reject };
-        var once = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
-        {
-            if (request.Id == "checkpoint") { _fake.EndBus(); }
-            return new(request.Id == "decline" ? decline : once);
-        });
+        var events = Channel.CreateUnbounded<IEvent>();
+        events.Writer.TryWrite(TurnEvents.Connected());
+        var responder = Responder(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject });
         await responder.RespondAsync(TurnEvents.PendingPermission("decline", "child"), CancellationToken.None);
-        TraceInboxes(FakeOpenCode.SessionId, "child");
-        ListJobs(_ => [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)]);
-        _fake.Sessions.GetActiveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        TraceQueries();
+        ListJobs(_ =>
         {
-            _trace.Add("active");
-            var result = new TaskCompletionSource<SessionActiveResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-            snapshots.Add(result);
-            checking.TrySetResult(true);
-            return result.Task;
+            events.Writer.TryWrite(TurnEvents.ExecutionStarted("child"));
+            events.Writer.TryComplete();
+            return [];
         });
-        await using var pump = EventPump.Start(_fake.Client.Events, CancellationToken.None);
         var jobs = new BackgroundJobs(_fake.Client, FakeOpenCode.SessionId, 100, responder);
-        var outcome = WaitOutcomeAsync(jobs, pump.Reader, CancellationToken.None);
-        try
-        {
-            await Assert.That(await Task.WhenAny(checking.Task, outcome)).IsSameReferenceAs(checking.Task);
-            await Assert.That(responder.HasRejectedWithoutMessage("child")).IsTrue();
-            _fake.Emit(TurnEvents.ExecutionStarted("child"));
-            await Assert.That(await pump.Reader.WaitToReadAsync()).IsTrue();
-            _fake.Emit(TurnEvents.PermissionAsked("checkpoint"));
-            foreach (var snapshot in snapshots) { snapshot.TrySetResult(new SessionActiveResponse { Status = 200, Active = Active() }); }
-            var error = await outcome;
-            await Assert.That(_trace).IsEquivalentTo(["jobs:1", "inbox:ses_test", "inbox:child", "active", "jobs:2"], CollectionOrdering.Matching);
-            await Assert.That(error?.Message).IsEqualTo(BackgroundJobs.PendingWorkEofMessage);
-            await Assert.That(responder.HasRejectedWithoutMessage("child")).IsFalse();
-        }
-        finally
-        {
-            foreach (var snapshot in snapshots) { snapshot.TrySetResult(new SessionActiveResponse { Status = 200, Active = Active() }); }
-            _fake.EndBus();
-            await outcome;
-        }
 
-        await _fake.Session.Received(1).ReplyToPermissionAsync("checkpoint", once, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+        await Assert.That(await WaitOutcomeAsync(jobs, events.Reader, CancellationToken.None)).IsNull();
+        await Assert.That(_trace).IsEquivalentTo(["jobs:1", "inbox:ses_test", "active"], CollectionOrdering.Matching);
     }
 
     [Test]
-    public async Task WaitAsync_Should_Exclude_A_Live_Decline_Without_A_Later_Status_Event()
+    public async Task WaitAsync_Should_Recheck_A_Live_Decline_Until_The_Job_Disappears()
     {
         var child = _fake.AddSession("child", FakeOpenCode.SessionId);
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        ListJobs(_ => [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)]);
+        ListJobs(check => check == 1 ? [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Cancelled)] : []);
+        TraceInboxes(FakeOpenCode.SessionId, "child");
 #pragma warning disable OPENCODE001 // ExperimentalSessionWaitResponse holds the root idle wait.
         var releases = new List<TaskCompletionSource<ExperimentalSessionWaitResponse>>();
 #pragma warning restore OPENCODE001 // Experimental wait response declaration ends here.
@@ -280,7 +243,7 @@ public sealed class BackgroundJobsTests
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Reject };
         child.ReplyToPermissionAsync("decline", reply, Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
-            _fake.Emit(TurnEvents.Succeeded("child"));
+            _fake.Emit(TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User, "child"));
             _fake.Emit(TurnEvents.PermissionAsked("checkpoint"));
             return new SessionPermissionReplyResponse { Status = 204 };
         });
@@ -309,9 +272,86 @@ public sealed class BackgroundJobsTests
             await outcome;
         }
 
-        await Assert.That(responder.HasRejectedWithoutMessage("child")).IsTrue();
         await child.Received(1).ReplyToPermissionAsync("decline", reply, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
-        await Assert.That(_trace).IsEquivalentTo(["jobs:1", "jobs:2"], CollectionOrdering.Matching);
+        await Assert.That(_trace).IsEquivalentTo(["jobs:1", "jobs:2", "inbox:ses_test", "inbox:child"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(1)]
+    [Arguments(2)]
+    [Arguments(3)]
+    [Arguments(4)]
+    [Arguments(5)]
+    [Arguments(6)]
+    public async Task RunAsync_Should_Follow_A_Decline_From_The_Job_Through_The_Parent_Wake(int lastStage)
+    {
+        var child = _fake.AddSession("child", FakeOpenCode.SessionId);
+        var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Reject };
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.PermissionAsked("decline", "child"),
+            TurnEvents.Text("original"), TurnEvents.Succeeded()], admittedAt: 100);
+        var stage = 0;
+        ListJobs(check =>
+        {
+            stage = check;
+            if (check != 1) { return []; }
+            Advance(TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User, "child"));
+            return [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Cancelled)];
+        });
+        TraceInboxes("child");
+        _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            _trace.Add("inbox:parent");
+            if (stage == 4) { Advance(TurnEvents.Succeeded("child")); }
+            return new SessionInboxListResponse { Status = 200, Inbox = stage == 4 ? [TurnEvents.QueuedWake("notice", FakeOpenCode.SessionId)] : [] };
+        });
+        ArrangeLocationSnapshot([TurnEvents.PendingPermission("decline", "child")]);
+        TraceActive(() =>
+        {
+            if (stage == 2) { Advance(TurnEvents.Connected()); }
+            if (stage == 3) { Advance(TurnEvents.Succeeded("child")); }
+            if (stage is 2 or 3) { return Active("child"); }
+            if (stage == 5)
+            {
+                _fake.Emit(TurnEvents.Text("wake output"));
+                Advance(TurnEvents.Failed("wake failure"));
+                return Active(FakeOpenCode.SessionId);
+            }
+            if (stage == 6) { _fake.EndBus(); }
+            return Active();
+        });
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => new(reply) });
+
+        // Cut the feed before each wake in turn: an early return must fail even if a buffered
+        // terminal would otherwise force a recheck and conceal a missed pending signal.
+        if (lastStage < 6)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
+            await Assert.That(error?.Message).IsEqualTo(BackgroundJobs.PendingWorkEofMessage);
+        }
+        else
+        {
+            var response = await agent.RunAsync("hello");
+            await Assert.That(response.Text).IsEqualTo("original");
+        }
+
+        string[][] stages = [
+            ["jobs:1"],
+            ["jobs:2", "inbox:parent", "inbox:child", "active"],
+            ["get-root-location", "location-list", "jobs:3", "inbox:parent", "inbox:child", "active"],
+            ["jobs:4", "inbox:parent"],
+            ["jobs:5", "inbox:parent", "inbox:child", "active"],
+            ["jobs:6", "inbox:parent", "inbox:child", "active"],
+        ];
+        await Assert.That(_trace).IsEquivalentTo(stages.Take(lastStage).SelectMany(items => items), CollectionOrdering.Matching);
+        await child.Received(1).ReplyToPermissionAsync("decline", reply, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+        if (lastStage >= 3) { await AssertLocationSnapshotAsync(); }
+        await _fake.Session.DidNotReceive().ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+
+        void Advance(IEvent wake)
+        {
+            if (stage == lastStage) { _fake.EndBus(); }
+            else { _fake.Emit(wake); }
+        }
     }
 
     [Test]
@@ -359,7 +399,6 @@ public sealed class BackgroundJobsTests
         var error = await WaitOutcomeAsync(new BackgroundJobs(_fake.Client, FakeOpenCode.SessionId, 100, responder));
 
         await Assert.That(error).IsNull();
-        await Assert.That(responder.HasRejectedWithoutMessage("child")).IsFalse();
         await Assert.That(_trace).IsEquivalentTo(["jobs:1", "jobs:2", "inbox:ses_test", "inbox:child"], CollectionOrdering.Matching);
         await _fake.Session.Received(1).ReplyToPermissionAsync("checkpoint", checkpointReply, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         if (scenario != "external")
@@ -964,12 +1003,12 @@ public sealed class BackgroundJobsTests
     }
 
     [Test]
-    public async Task WaitAsync_Should_Not_Replay_Output_Or_Clear_Declines_On_A_Reconnect()
+    public async Task WaitAsync_Should_Recheck_A_Declined_Child_On_Reconnect_Without_Replaying_Output()
     {
         _fake.AddSession("child", FakeOpenCode.SessionId);
         var responder = Responder(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject });
         await responder.RespondAsync(TurnEvents.PendingPermission("decline", "child"), CancellationToken.None);
-        ListJobs(_ => [TurnEvents.SubagentJob("retained", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)]);
+        ListJobs(check => check == 1 ? [TurnEvents.SubagentJob("retained", FakeOpenCode.SessionId, "child", 100, JobStatus.Cancelled)] : []);
         TraceInboxes(FakeOpenCode.SessionId, "child");
         TraceActive(() => Active());
         ArrangeLocationSnapshot([]);
@@ -983,9 +1022,8 @@ public sealed class BackgroundJobsTests
         var error = await WaitOutcomeAsync(new BackgroundJobs(_fake.Client, FakeOpenCode.SessionId, 100, responder), events.Reader, CancellationToken.None);
 
         await Assert.That(error).IsNull();
-        await Assert.That(responder.HasRejectedWithoutMessage("child")).IsTrue();
         await AssertLocationSnapshotAsync();
-        await Assert.That(_trace).IsEquivalentTo(["get-root-location", "location-list", "jobs:1", "inbox:ses_test", "inbox:child", "active",
+        await Assert.That(_trace).IsEquivalentTo(["get-root-location", "location-list", "jobs:1",
             "jobs:2", "inbox:ses_test", "inbox:child", "active"], CollectionOrdering.Matching);
         await _fake.Session.DidNotReceive().ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
