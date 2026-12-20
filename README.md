@@ -95,8 +95,10 @@ only. It can miss a child request made before the event subscription started. Th
 handles requests the agent observes for the root and its descendants, at most once per
 request ID per run. A child can ask after the original turn ends, while the agent waits for
 background work. The agent forwards your reply unchanged.
-If your callback throws, the agent tries to reject the request with an explanation and
-reports the callback error. If the rejection also fails, it reports both errors.
+If your callback throws, is cancelled or returns no reply, the agent tries once to reject
+the request without feedback, even after cancellation. It reports the callback error first
+and includes the rejection error if that attempt also fails. With no callback configured,
+the agent still rejects with an explanation so OpenCode can continue without the action.
 
 In OpenCode 2.6.6, a rejection also settles pending requests in the same session with the
 same source message ID. Two missing IDs match. A request from another message can still

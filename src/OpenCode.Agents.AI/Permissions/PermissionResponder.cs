@@ -9,7 +9,6 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
     Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest)
 {
     public const string NoHandlerMessage = "No permission handler is configured, so the request was rejected. Continue without this action.";
-    public const string HandlerFailedMessage = "The permission handler failed, so this request was rejected.";
 
     private readonly Dictionary<string, bool> _owned = new(StringComparer.Ordinal) { [sessionId] = true };
     private readonly HashSet<string> _answered = new(StringComparer.Ordinal);
@@ -89,7 +88,7 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
                 try
                 {
                     // Settlement must still be attempted after the caller cancels the callback.
-                    await ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject, Message = HandlerFailedMessage }, CancellationToken.None).ConfigureAwait(false);
+                    await ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception rejectionError)
                 {

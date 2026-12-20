@@ -181,6 +181,8 @@ public sealed class OpenCodeAgentRunTests
             var expected = new List<string> { "callback", "reject-enter", "reject-exit", "cancel-inbox:" + PromptRequest().Id.Value };
             if (phase != "snapshot") { expected.AddRange(["jobs", "interrupt"]); }
             await Assert.That(trace).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await _fake.Session.Received(1).ReplyToPermissionAsync("cancel",
+                Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
             await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
         }
         finally { foreach (var release in releases) { release.TrySetResult(true); } await cancellation.CancelOnWorkerAsync(); await result; }
@@ -519,7 +521,7 @@ public sealed class OpenCodeAgentRunTests
 
         await Assert.That(error).IsSameReferenceAs(failure);
         await _fake.Session.Received(1).ReplyToPermissionAsync("per_failed",
-            Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && reply.Message.Value == PermissionResponder.HandlerFailedMessage), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
+            Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
         await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
     }
 

@@ -12,6 +12,8 @@ Each released version links straight to its GitHub Release tag.
   It also masks sensitive ticket, secret and authorization values in affected models' `ToString()` output.
 - The agent waits for listed child jobs even after rejecting a permission request without feedback.
   OpenCode now treats a turn stopped by that rejection as a user interruption and tries to notify the parent.
+- If a permission callback fails, the agent rejects without sending feedback to the model.
+  With no callback configured, it still sends an explanation.
 - Updated the downlevel `System.Text.Json` pin to 10.0.16 to address
   [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
   [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89).

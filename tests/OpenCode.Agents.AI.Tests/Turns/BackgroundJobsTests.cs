@@ -839,7 +839,7 @@ public sealed class BackgroundJobsTests
             await Assert.That(aggregate.InnerExceptions[1]).IsSameReferenceAs(cleanup);
         }
 
-        await _fake.Session.Received(1).ReplyToPermissionAsync("failure", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Message.Value == PermissionResponder.HandlerFailedMessage), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
+        await _fake.Session.Received(1).ReplyToPermissionAsync("failure", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
     }
 
 #pragma warning disable OPENCODE001 // ExperimentalSessionWaitResponse appears in the cancellable gate parameter declaration.

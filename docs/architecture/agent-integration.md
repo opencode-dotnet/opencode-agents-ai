@@ -130,9 +130,17 @@ and reconciles serially. Unlike the CLI's concurrent reconciliation and lack of 
 this avoids concurrent or repeated caller side effects and preserves sequential responder state.
 Reverse these differences with an explicitly revised callback/idempotency/concurrency contract or
 upstream semantics that make them unnecessary. Caller replies are passed through unchanged,
-including message-less Rejects. The no-handler Reject carries feedback. Callback-failure cleanup
-also carries feedback so it does not cause an unreported shutdown decline; remove that special
-feedback only when upstream no longer turns message-less cleanup declines into that outcome.
+including message-less Rejects. The no-handler Reject carries feedback so the model can
+continue without the action.
+
+If a callback throws, is cancelled or returns no reply, the responder awaits one Reject with
+`Message` omitted and `CancellationToken.None`. It propagates the original exception, including
+when the request was already gone, or an aggregate with the callback error first and the
+rejection error second if cleanup fails. A message would turn the decline into
+[model feedback](https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/core/src/permission.ts#L405-L425).
+The shutdown workaround is no longer needed: OpenCode v2.6.6 records a
+[user interruption without restarting the turn](https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/core/test/session-permission-decline.test.ts#L274-L300)
+when a decline stops it.
 
 In OpenCode v2.6.6, Reject settles other pending requests only in the same session with
 equal `source?.messageID` values, including two absent values
