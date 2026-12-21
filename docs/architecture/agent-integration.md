@@ -17,7 +17,7 @@ another would duplicate their responsibilities
 ## Session ownership
 
 One `OpenCodeAgent` drives OpenCode sessions. The MAF agent session holds only the OpenCode session
-reference; OpenCode stays the source of truth for conversation state, so this package does not
+reference, beside the `StateBag` that MAF itself keeps there; OpenCode stays the source of truth for conversation state, so this package does not
 keep a second conversation state.
 
 ## Harness and orchestration boundary

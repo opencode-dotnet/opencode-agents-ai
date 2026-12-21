@@ -55,8 +55,8 @@ alone, and the pull request passes the full gate:
    `BannedSymbols.txt`. A move to another feature band is an explicit change under
    `../architecture/platform-and-packaging.md`, not a refresh.
 2. **Product dependencies** - MAF and the OpenCode .NET SDK, once they are taken. The CHANGELOG
-   names every raised product dependency and the security fixes it carries. When MAF moves, compare
-   Microsoft's GitHub Copilot provider with `../architecture/feature-parity.md` and update its rows.
+   names every raised product dependency and the security fixes it carries. When MAF moves,
+   `../architecture/feature-parity.md` is updated first.
 3. **Analyzers** - the analyzer packages and Slopwatch. Every new diagnostic or Slopwatch finding
    is decided per rule under the analyzer policy in `quality-gates.md`, never by a blanket
    suppression. The NetAnalyzers diagnostics that class 1 brings are decided the

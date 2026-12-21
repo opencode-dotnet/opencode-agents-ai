@@ -10,8 +10,7 @@ queue is this repository's GitHub Issues.
 **Microsoft Agent Framework, adapted to OpenCode: what Microsoft's GitHub Copilot provider does for
 Copilot, this package does for OpenCode, with the same features and through the same abstractions.**
 `docs/VISION.md` owns this sentence, and `docs/architecture/feature-parity.md` lists what is still
-missing. A design, a plan and a brief for delegated work repeat the sentence word for word and name
-the rows they serve.
+missing. Every design, plan and brief starts from both.
 
 The package is a thin library adapter: it consumes MAF packages and the published OpenCode .NET SDK
 package `OpenCodeDotNet.Sdk`, never that SDK's source or internals. The integration boundary lives in

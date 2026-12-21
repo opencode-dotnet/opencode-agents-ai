@@ -11,6 +11,7 @@ maintenance.
 |---|---|---|
 | Agent entry point | `AGENTS.md` | Universal operating rules and task-to-canon routing only |
 | Vision | `docs/VISION.md` | What the product is, who it is for and when it is done; only the maintainer changes it |
+| Feature state | `docs/architecture/feature-parity.md` | Each feature of the reference provider, its state and its proof |
 | Current architecture | `docs/architecture/` | Normative current technical decisions |
 | Current engineering practice | `docs/engineering/` | Normative current authoring, quality, workflow, and documentation rules |
 | Decision rationale | `docs/adr/` | Accepted decision context, trade-offs, consequences, and reversal triggers |

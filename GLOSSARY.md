@@ -72,8 +72,9 @@ _Avoid_: tool (when ambiguous; OpenCode has tools of its own), MCP tool
 Text from the consuming application that is added to OpenCode's own system prompt.
 _Avoid_: prompt (the input of one turn), system prompt (OpenCode owns it)
 
-**Attachment**:
+**Message attachment**:
 Content beside a message's text that reaches the model with the prompt; in MAF, a `DataContent`.
+_Avoid_: attachment (when ambiguous; the OpenCode .NET SDK uses it for a terminal connection)
 
 **Permission request**:
 A question that OpenCode raises during a turn about whether an action may proceed; the caller answers it.
@@ -82,10 +83,6 @@ _Avoid_: approval, tool approval (MAF's approval content, which this product doe
 **Form**:
 A structured question that OpenCode raises for the user, answered or cancelled by a client.
 _Avoid_: permission request (which asks whether an action may proceed)
-
-**Background job**:
-A subagent or a shell that a turn starts and that can outlive that turn.
-_Avoid_: background run
 
 **Response update**:
 An MAF `AgentResponseUpdate`.
