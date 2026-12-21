@@ -1,7 +1,7 @@
 {
-  "version": 1,
-  "createdAt": "2026-11-06T10:05:55.5522047+00:00",
-  "updatedAt": "2026-11-06T10:05:55.5522051+00:00",
-  "description": "Initial baseline created by 'slopwatch init' on 2026-11-06 10:05:55 UTC",
+  "version": 2,
+  "createdAt": "2026-12-21T21:15:11.9337214+00:00",
+  "updatedAt": "2026-12-21T21:15:11.9337217+00:00",
+  "description": "Initial baseline created by 'slopwatch init' on 2026-12-21 21:15:11 UTC",
   "entries": []
 }
