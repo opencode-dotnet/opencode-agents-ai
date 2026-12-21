@@ -1,6 +1,6 @@
 # Roadmap
 
-Date: 2026-11-14
+Date: 2026-12-22
 
 Operational state: what exists today, what is queued next, what is still open, and what is known to
 be incomplete. This file is a summary and shrinks as work lands. `../AGENTS.md` routes to the
@@ -25,11 +25,10 @@ next.
    the analyzer wall, the format gates, Slopwatch and package validation.
 4. **CI** - done: the CI workflow with its `CI result` check, dependency review, contribution files,
    and the merge queue and branch protection on `master` (`engineering/workflow.md`).
-5. **First version** - `OpenCodeAgent`, non-streaming and streaming, with reconnect, and its
-   tests; the review-loop example app: a workflow with a deterministic .NET executor between two
-   OpenCode agents, with checkpoints. Its last step is one recorded proof run against a real
-   OpenCode server.
-6. **Own use** - one real loop run with the product: implement, gate, review, fix-up.
+5. **First version** - `OpenCodeAgent` with the features of Microsoft's GitHub Copilot provider.
+   [Feature parity](architecture/feature-parity.md) lists each one and its proof.
+6. **One small example** - two OpenCode agents and a .NET step in a MAF workflow, short enough to
+   read in five minutes.
 
 ## Later
 

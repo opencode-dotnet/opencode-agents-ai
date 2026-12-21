@@ -7,10 +7,14 @@ queue is this repository's GitHub Issues.
 
 ## Purpose
 
-Build `opencode-agents-ai`, a Microsoft Agent Framework (MAF) provider for OpenCode that makes one
-OpenCode coding session one MAF `AIAgent`, so it can be a node in MAF workflows. It is a thin
-library adapter: it consumes MAF packages and the published OpenCode .NET SDK package
-`OpenCodeDotNet.Sdk`, never that SDK's source or internals. The integration boundary lives in
+**Microsoft Agent Framework, adapted to OpenCode: what Microsoft's GitHub Copilot provider does for
+Copilot, this package does for OpenCode, with the same features and through the same abstractions.**
+`docs/VISION.md` owns this sentence, and `docs/architecture/feature-parity.md` lists what is still
+missing. A design, a plan and a brief for delegated work repeat the sentence word for word and name
+the rows they serve.
+
+The package is a thin library adapter: it consumes MAF packages and the published OpenCode .NET SDK
+package `OpenCodeDotNet.Sdk`, never that SDK's source or internals. The integration boundary lives in
 `docs/architecture/agent-integration.md`.
 
 ## Universal Rules
@@ -51,6 +55,7 @@ decision exists.
 
 | Task | Read first |
 |---|---|
+| What to build next, whether something belongs here, or any design, plan or brief | `docs/VISION.md` and `docs/architecture/feature-parity.md` |
 | Agent contract, session ownership, orchestration boundary, or upstream parity | `docs/architecture/agent-integration.md` plus relevant ADRs |
 | Projects, packages, dependencies, versioning, NuGet packaging, release boundaries, or licensing | `docs/architecture/platform-and-packaging.md` plus relevant ADRs; a dependency refresh also follows `docs/engineering/workflow.md` |
 | Hand-written code structure, signatures, DI composition, or layout | `docs/engineering/coding-style.md` |
@@ -64,6 +69,7 @@ decision exists.
 
 ## Authority
 
+- `docs/VISION.md` says what the product is and when it is done. Only the maintainer changes it.
 - `docs/architecture/` and `docs/engineering/` own current normative project rules.
 - `docs/adr/` records accepted decision context, trade-offs, consequences, and reversal triggers.
 - `docs/ROADMAP.md` is operational and expected to change and shrink as work lands.

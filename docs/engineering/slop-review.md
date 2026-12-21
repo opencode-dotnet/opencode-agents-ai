@@ -184,6 +184,9 @@ The preferred order is the code fix, then a narrow per-rule arbitration that nam
 
 ## How review uses this
 
+- A review of a design, a plan or a feature first compares it with `../VISION.md` and
+  `../architecture/feature-parity.md`: which rows it serves, and which row it leaves out without
+  saying so.
 - Every review also answers "what can be deleted?". A finding that asks for one more guard or test
   names the realistic failure it prevents.
 - A reviewer judges independently before reading the pull request description, cites catalog IDs
