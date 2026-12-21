@@ -19,6 +19,7 @@
     <PackageVersion Include="TUnit" Version="1.75.0" />
     <PackageVersion Include="Verify.TUnit" Version="33.3.3" />
     <!-- downlevel targets (netstandard2.0 / net472) -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="Polyfill" Version="11.4.5" />
     <PackageVersion Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" />
   </ItemGroup>
