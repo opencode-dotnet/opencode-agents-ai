@@ -17,7 +17,7 @@ another would duplicate their responsibilities
 ## Session ownership
 
 One `OpenCodeAgent` drives OpenCode sessions. The MAF agent session holds only the OpenCode session
-reference; OpenCode stays the source of truth for conversation state, so this package does not
+reference, beside the `StateBag` that MAF itself keeps there; OpenCode stays the source of truth for conversation state, so this package does not
 keep a second conversation state.
 
 ## Harness and orchestration boundary
@@ -71,7 +71,7 @@ Hand-written behaviour follows the first-party behaviour at the pinned versions.
 contract, that is MAF's first-party external-runtime providers: `GitHubCopilotAgent` in
 `Microsoft.Agents.AI.GitHub.Copilot`. For session behaviour, it is OpenCode's first-party clients.
 These are the behaviour consumers of each runtime already meet, rather than a second contract
-invented by this adapter.
+invented by this adapter. `feature-parity.md` lists the provider's features and the proof for each.
 
 A divergence is the maintainer's decision, recorded in this document with its reason and the
 trigger that reverses it.

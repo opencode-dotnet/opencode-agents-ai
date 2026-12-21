@@ -1,6 +1,6 @@
 # Deviation Protocol
 
-Date: 2026-11-06
+Date: 2026-12-22
 
 > *"No plan survives first contact with the enemy."* — Helmuth von Moltke
 
@@ -49,7 +49,9 @@ contradicting it is level 2, and the mechanism is never swapped without the main
 
 ### Level 3 — Locked-decision challenge
 
-New evidence contradicts a normative architecture or engineering decision, or an ADR.
+New evidence contradicts the vision, a normative architecture or engineering decision, or an ADR. A
+feature that `../architecture/feature-parity.md` lists and a design or plan leaves out is this level
+too: leaving it out in silence is the deviation.
 **Stop the slice.**
 Bring the evidence to the maintainer; the decision is re-litigated in a research/grill
 pass — from mechanisms and sources, per the working agreements. The outcome is either a

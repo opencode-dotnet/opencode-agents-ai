@@ -19,6 +19,14 @@ _Avoid_: OpenCode .NET SDK (when referring to the toolchain), .NET runtime (when
 The orchestration runtime for agents and workflows.
 _Avoid_: the framework (when referring to this product)
 
+**Provider**:
+This package: it makes OpenCode available to MAF as an `AIAgent`.
+_Avoid_: provider (when referring to a service that runs models; say model provider)
+
+**Reference provider**:
+Microsoft's MAF provider for GitHub Copilot, whose features this package offers for OpenCode.
+_Avoid_: template, upstream (upstream is OpenCode)
+
 **Agent**:
 An MAF `AIAgent`.
 _Avoid_: agent (when referring to an OpenCode subagent or an OpenCode agent profile)
@@ -26,6 +34,11 @@ _Avoid_: agent (when referring to an OpenCode subagent or an OpenCode agent prof
 **OpenCode agent**:
 This product's `AIAgent` over OpenCode sessions.
 _Avoid_: agent (when referring to an OpenCode subagent or an OpenCode agent profile)
+
+**Agent profile**:
+A named persona configured in OpenCode, such as `build`, that an OpenCode session uses. The OpenCode
+.NET SDK calls it an Agent.
+_Avoid_: agent (when ambiguous), OpenCode agent (which is this product's `AIAgent`)
 
 **Agent session**:
 An MAF `AgentSession` holding the reference to an OpenCode session.
@@ -51,9 +64,25 @@ _Avoid_: run (when ambiguous), agent run (when referring to a workflow execution
 The work that one prompt starts in an OpenCode session; it ends when it succeeds, fails or is interrupted.
 _Avoid_: execution, run (when referring to the OpenCode side)
 
+**Application tool**:
+A function of the consuming application that the model may call during a turn; in MAF, an `AIFunction`.
+_Avoid_: tool (when ambiguous; OpenCode has tools of its own), MCP tool
+
+**Instructions**:
+Text from the consuming application that is added to OpenCode's own system prompt.
+_Avoid_: prompt (the input of one turn), system prompt (OpenCode owns it)
+
+**Message attachment**:
+Content beside a message's text that reaches the model with the prompt; in MAF, a `DataContent`.
+_Avoid_: attachment (when ambiguous; the OpenCode .NET SDK uses it for a terminal connection)
+
 **Permission request**:
 A question that OpenCode raises during a turn about whether an action may proceed; the caller answers it.
 _Avoid_: approval, tool approval (MAF's approval content, which this product does not use)
+
+**Form**:
+A structured question that OpenCode raises for the user, answered or cancelled by a client.
+_Avoid_: permission request (which asks whether an action may proceed)
 
 **Response update**:
 An MAF `AgentResponseUpdate`.
@@ -76,5 +105,5 @@ Persisted MAF workflow state used to restore a workflow execution.
 _Avoid_: OpenCode session (when referring to a workflow checkpoint)
 
 **OpenCode server process**:
-A running OpenCode API service that hosts OpenCode instances.
-_Avoid_: server (when ambiguous), OpenCode instance (when referring to the process)
+A running `opencode serve` process, which can serve many directories and clients at once.
+_Avoid_: server (when ambiguous)
