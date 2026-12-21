@@ -10,10 +10,10 @@ You need Git, PowerShell (`pwsh`) and the .NET SDK selected by [`global.json`](.
 Follow the [README's source-development route](../README.md#developing). Bootstrap tests require no
 OpenCode server, model provider, Bun, submodule or container.
 
-Start at [`AGENTS.md`](../AGENTS.md) for the canon relevant to your change. Add tests for behavior
-and keep affected documentation current in the same change. The
-[testing style](../docs/engineering/testing-style.md) defines test placement, real-process ownership
-and cleanup; the [coding style](../docs/engineering/coding-style.md) defines implementation shape.
+Start at [`AGENTS.md`](../AGENTS.md) for the canon relevant to your change. Prove a behavior
+change, and keep affected documentation current in the same change. The
+[testing style](../docs/engineering/testing-style.md) says when the proof stays as a test, and defines
+test placement, real-process ownership and cleanup; the [coding style](../docs/engineering/coding-style.md) defines implementation shape.
 
 ## Submit a pull request
 
@@ -25,7 +25,9 @@ and cleanup; the [coding style](../docs/engineering/coding-style.md) defines imp
    failures or hide warnings to get green checks. List any suppression changes explicitly.
 4. Use [Conventional Commits](https://www.conventionalcommits.org/). Neither commits nor pull request
    bodies carry AI-attribution trailers, co-author lines or session links.
-5. Address review feedback and report the checks you actually ran, with SDK, OS and test counts.
+5. In the pull request, name each new test and the defect that only it catches, or write "none" and how
+   the change was proven.
+6. Address review feedback and report the checks you actually ran, with SDK, OS and test counts.
    Build, test and package evidence are separate claims.
 
 The [workflow policy](../docs/engineering/workflow.md#commits-and-ci) owns approval and delivery:
