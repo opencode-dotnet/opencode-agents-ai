@@ -25,8 +25,10 @@ The last test for a distinct failure in one of these always stays:
 
 - the public API and the contract of `AIAgent`;
 - secrets and the user's own machine;
-- permission replies: nothing runs that the caller did not allow;
-- the end of a run, cancellation and the release of resources;
+- permission replies: nothing runs that the caller did not allow, and no other session's request is
+  answered;
+- a run's own content and its end, never another prompt's, and cancellation and the release of
+  resources;
 - rare data that the server can send, such as an unknown event.
 
 Keep a test that alone catches a product regression, whichever folder it lives in. Test a helper
