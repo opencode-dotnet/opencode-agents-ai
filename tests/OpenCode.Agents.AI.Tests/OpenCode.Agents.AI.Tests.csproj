@@ -30,6 +30,8 @@
   <!-- Implicit usings apply only on net6.0+; the net472 leg needs these globally too. -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
     <Using Include="System.Linq" />
+    <!-- The test packages bring 10.0.10 on net472, which has known vulnerabilities (CVE-2026-128145). -->
+    <PackageReference Include="System.Text.Json"/>
   </ItemGroup>
 
 </Project>
