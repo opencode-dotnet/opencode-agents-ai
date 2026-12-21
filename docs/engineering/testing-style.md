@@ -1,6 +1,6 @@
 # Testing Style — authoring tests
 
-Date: 2026-11-06
+Date: 2026-12-22
 
 Binding authorship style for every test in this repository. `quality-gates.md` owns the
 current assurance posture and completion gates; operational build-out state belongs in
@@ -8,7 +8,14 @@ current assurance posture and completion gates; operational build-out state belo
 applies `coding-style.md` to test code - test infrastructure is code and follows every rule
 there.
 
-## 1. Test infrastructure is a first-class citizen
+## 1. A test protects the product
+
+A test protects product behaviour or a failure that happened. If nobody can name what would
+break unnoticed without it, do not write it, and delete it where it exists.
+
+Keep a test that catches a product regression, whichever folder it lives in. Test a helper directly
+only if it can silently give a wrong result, such as a gate that could pass without checking
+anything, or has done so before. Otherwise the tests that use the helper fail when it breaks.
 
 Test setup is designed, reviewed, and refactored like product code — never accumulated
 as copy-paste arrange blocks. The canonical shape is a scenario, context, and builder,
@@ -44,8 +51,9 @@ sized to need:
   and fixtures used by several slices stay in the test project's root `Support/` and `Fixtures/`.
   Embedded fixtures retain their `Fixtures.` resource-name prefix through explicit `LogicalName`
   metadata. There is no separate test-support project and no shared test library.
-- The mirror rule also applies to test infrastructure: `Support/X.cs` is tested in
-  `Support/XTests.cs`. A subject with several test files keeps those files beside the subject.
+- Where a test helper earns its own test (above), the mirror rule applies: `Support/X.cs` is
+  tested in `Support/XTests.cs`. A subject with several test files keeps those files beside the
+  subject.
 
 ## 2. Filesystem rule
 
@@ -198,8 +206,8 @@ service; a fixture that cannot own its server fails.
   failure (§6). A platform-gated leg is not a skip: it asserts the arm the platform can reach,
   names the branch it took, and both branches assert.
 - Retrying, widening a bound for, or quarantining a flaky test. A flaky test is fixed at its root
-  cause; a test is deleted only with evidence that its subject is gone or that another test proves
-  the same thing.
+  cause; a test is deleted only with evidence that its subject is gone, that another test proves
+  the same thing, or that it protects nothing §1 names.
 - A second filesystem fake, a resurrected retired helper, or infrastructure kept "just
   in case" — deleted code is recoverable from git.
 - Testing library internals (MAF, the OpenCode .NET SDK, TUnit itself, the BCL)
