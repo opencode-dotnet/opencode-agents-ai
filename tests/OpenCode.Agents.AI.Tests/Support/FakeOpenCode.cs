@@ -139,7 +139,7 @@ internal sealed class FakeOpenCode
                 }
 
                 // The run reads the stored messages only after this answer.
-                StoredTurn(PromptId(request), sessionId, sent);
+                StoreTurn(PromptId(request), sessionId, sent);
                 return Admission(request, admittedAt, sessionId);
             });
     }
@@ -169,17 +169,20 @@ internal sealed class FakeOpenCode
         },
     };
 
+    /// <summary>Stores the prompt's turn as ended, without content.</summary>
+    public void StoredTurn(string promptId) => StoreTurn(promptId, SessionId, []);
+
     /// <summary>
     /// Stores the prompt's turn as ended, with the text and the reasoning that its events carry: a server never stores a turn's end
     /// without them. The end is always a success; a test that needs another one lists its own messages.
     /// </summary>
-    public void StoredTurn(string promptId, string sessionId = SessionId, List<IEvent>? sent = null)
+    private void StoreTurn(string promptId, string sessionId, List<IEvent> sent)
     {
-        var delivery = sent?.FindIndex(item => item is SessionInboxDelivered delivered && delivered.Data.InboxId == promptId) ?? -1;
+        var delivery = sent.FindIndex(item => item is SessionInboxDelivered delivered && delivered.Data.InboxId == promptId);
         _stored[sessionId] =
         [
             TurnEvents.StoredIdle("idle_stored", SessionMessageIdleOutcome.Succeeded),
-            .. TurnEvents.StoredAssistants((sent ?? []).Skip(delivery + 1), sessionId).Reverse(),
+            .. TurnEvents.StoredAssistants(sent.Skip(delivery + 1), sessionId).Reverse(),
             TurnEvents.StoredUser(promptId),
         ];
     }

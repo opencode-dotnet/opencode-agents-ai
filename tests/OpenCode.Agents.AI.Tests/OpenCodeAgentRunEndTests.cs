@@ -90,7 +90,7 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
-    [Arguments("before the first read")]
+    [Arguments("at once")]
     [Arguments("during the first read")]
     [Arguments("never")]
     public async Task RunAsync_Should_Return_The_Answer_When_Only_An_Earlier_Turn_Failed(string turnArrives)
@@ -98,7 +98,7 @@ public sealed class OpenCodeAgentRunEndTests
         var late = Channel.CreateUnbounded<IEvent>();
         _fake.Emit(TurnEvents.Failed("earlier turn"));
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()],
-            admittedAt: 1, events: turnArrives == "before the first read" ? null : late.Writer);
+            admittedAt: 1, events: turnArrives == "at once" ? null : late.Writer);
         if (turnArrives == "during the first read") { ReleaseDuringTheFirstRead(late.Reader); }
         await using var agent = Agent();
 
@@ -112,7 +112,8 @@ public sealed class OpenCodeAgentRunEndTests
     {
         var late = Channel.CreateUnbounded<IEvent>();
         _fake.Emit(TurnEvents.Failed("earlier turn"));
-        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded(), TurnEvents.PermissionAsked("last")], admittedAt: 1, events: late.Writer);
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded(), TurnEvents.Enqueued("notice"), TurnEvents.Delivered("notice"),
+            TurnEvents.Succeeded(), TurnEvents.PermissionAsked("last")], admittedAt: 1, events: late.Writer);
         ReleaseDuringTheFirstRead(late.Reader);
         // The second check goes on once the run has taken the late events.
         var waits = 0;
@@ -125,9 +126,10 @@ public sealed class OpenCodeAgentRunEndTests
         var reads = 0;
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
-            ISessionMessageInfo[] first = [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(PromptId())];
+            ISessionMessageInfo[] first = [TurnEvents.StoredIdle("idle_notice", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredNotice("notice"),
+                TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(PromptId())];
             // A whole turn ran while the second read was on its way, and the job that it started brings the answer.
-            ISessionMessageInfo[] second = [TurnEvents.StoredIdle("idle_second", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredNotice("notice"), .. first];
+            ISessionMessageInfo[] second = [TurnEvents.StoredIdle("idle_second", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredNotice("notice_second"), .. first];
             return Page(++reads switch
             {
                 1 => first,
