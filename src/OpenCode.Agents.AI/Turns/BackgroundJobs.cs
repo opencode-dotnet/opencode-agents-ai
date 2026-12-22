@@ -13,6 +13,7 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
 
     /// <summary>The run's session, and every session that owned or was one of its jobs.</summary>
     private readonly HashSet<string> _sessions = new(StringComparer.Ordinal) { prompt.SessionId };
+    private readonly HashSet<string> _subagents = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     private Task? _idle;
     private Task? _grace;
@@ -22,6 +23,9 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     private bool _quiet;
 
     internal enum Work { None, Queued, Running }
+
+    /// <summary>The sessions of the subagents that the run's prompt started or continued, also after they reported.</summary>
+    public IReadOnlyCollection<string> Subagents => _subagents;
 
     /// <summary>Asks for a check, because work of this run may have ended.</summary>
     public void RequestCheck()
@@ -47,7 +51,7 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     {
         if (job.SessionId is not { } owner || !_sessions.Contains(owner)) { return; }
         // A subagent that has reported works again when its own background work ends, and no job names it then.
-        if (job is JobSubagent subagent && subagent.Time.Started >= prompt.AdmittedAt) { _sessions.Add(subagent.ChildSessionId); }
+        if (job is JobSubagent subagent && subagent.Time.Started >= prompt.AdmittedAt) { Follow(subagent); }
         // A job that was cancelled quietly sends no notice, so nothing else tells that it is gone.
         if (job.Status == JobStatus.Cancelled && !turnIsOpen) { RequestCheck(); }
     }
@@ -168,8 +172,14 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
             if (job.Status != JobStatus.Cancelled) { left = Work.Running; }
             else if (left == Work.None) { left = Work.Queued; }
             _sessions.Add(owner);
-            if (job is JobSubagent subagent) { _sessions.Add(subagent.ChildSessionId); }
+            if (job is JobSubagent subagent) { Follow(subagent); }
         }
         return left;
+    }
+
+    private void Follow(JobSubagent job)
+    {
+        _sessions.Add(job.ChildSessionId);
+        _subagents.Add(job.ChildSessionId);
     }
 }

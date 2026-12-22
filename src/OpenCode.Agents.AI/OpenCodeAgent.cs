@@ -191,7 +191,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         finally
         {
             // The caller cancelled or stopped reading, or the run failed on this side: nothing of it may go on unattended.
-            if (!reader.Finished) { await new RunCancellation(_client, prompt, StopLimit, _logger).CancelAsync(reader.Delivered).ConfigureAwait(false); }
+            if (!reader.Finished) { await new RunCancellation(_client, prompt, StopLimit, _logger).CancelAsync(reader.Delivered, jobs.Subagents).ConfigureAwait(false); }
         }
     }
 
@@ -217,7 +217,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException or OpenCodeApiException { Status: >= 500 })
         {
             // The server can have taken the prompt although its answer was lost, also behind a gateway. Its stored message then has the time.
-            await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), StopLimit, _logger).CancelAsync(delivered: false).ConfigureAwait(false); // As above.
+            await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), StopLimit, _logger).CancelAsync(delivered: false, []).ConfigureAwait(false); // As above.
             cancellationToken.ThrowIfCancellationRequested();
             throw;
         }

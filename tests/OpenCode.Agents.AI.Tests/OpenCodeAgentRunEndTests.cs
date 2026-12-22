@@ -122,6 +122,28 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
+    public async Task RunStreamingAsync_Should_Stop_A_Subagent_That_No_Job_List_Names()
+    {
+        var job = TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "ses_child", 2, JobStatus.Completed);
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.JobUpdated(job), TurnEvents.Text("first")]);
+        _fake.Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal) { ["ses_child"] = new() { Type = "running" } });
+        var child = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
+        child.InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            _fake.Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal));
+            return new SessionInterruptResponse { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } };
+        });
+        await using var agent = Agent();
+
+        await foreach (var update in agent.RunStreamingAsync("hello"))
+        {
+            if (update.Text == "first") { break; }
+        }
+
+        await child.Received(1).InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     public async Task RunAsync_Should_Keep_The_Order_When_A_Notice_Was_Queued_While_The_Connection_Was_Down()
     {
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer", assistantMessageId: "msg_answer"), TurnEvents.Succeeded(), TurnEvents.Connected()]);
