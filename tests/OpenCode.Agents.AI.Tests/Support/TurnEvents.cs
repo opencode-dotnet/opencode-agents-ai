@@ -134,6 +134,21 @@ internal static class TurnEvents
             Time = new SessionMessageAssistantTime { Created = 1 },
         };
 
+    /// <summary>The messages in which a server has stored the text and the reasoning of these events, oldest first.</summary>
+    public static IEnumerable<SessionMessageAssistant> StoredAssistants(IReadOnlyList<IEvent> sent, string sessionId) => sent
+        .Select((string? Id, bool Reasoning, long Ordinal, string Delta) (item) => item switch
+        {
+            SessionTextDelta { Data: var data } when data.SessionId == sessionId => (data.AssistantMessageId, false, data.Ordinal, data.Delta),
+            SessionReasoningDelta { Data: var data } when data.SessionId == sessionId => (data.AssistantMessageId, true, data.Ordinal, data.Delta),
+            _ => default,
+        })
+        .Where(delta => delta.Id is not null)
+        .GroupBy(delta => delta.Id, StringComparer.Ordinal)
+        .Select(message => StoredAssistant(message.Key!, [.. message.GroupBy(delta => (delta.Reasoning, delta.Ordinal), delta => delta.Delta)
+            .Select(ISessionMessageAssistantContent (part) => part.Key.Reasoning
+                ? new SessionMessageAssistantReasoning { Text = string.Concat(part) }
+                : new SessionMessageAssistantText { Text = string.Concat(part) })]));
+
     public static SessionMessageIdle StoredIdle(string id, SessionMessageIdleOutcome outcome, SessionStructuredError? error = null) => new()
     {
         Id = id,

@@ -16,7 +16,7 @@ internal sealed class FakeOpenCode
     public const string SessionId = "ses_test";
 
     private readonly Channel<IEvent> _bus = Channel.CreateUnbounded<IEvent>();
-    private readonly Dictionary<string, string> _prompts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<ISessionMessageInfo>> _stored = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<FormInfo>> _forms = new(StringComparer.Ordinal);
     private IReadOnlyList<FormInfo> _locationForms = [];
     private readonly Channel<(EventConnectionState State, TaskCompletionSource<bool> Seen)> _connection = Channel.CreateUnbounded<(EventConnectionState, TaskCompletionSource<bool>)>();
@@ -131,12 +131,14 @@ internal sealed class FakeOpenCode
             .Returns(call =>
             {
                 var request = call.Arg<SessionPromptRequest>();
-                StoredTurn(PromptId(request), sessionId);
+                var sent = new List<IEvent>();
                 foreach (var item in turn(request))
                 {
+                    sent.Add(item);
                     writer.TryWrite(item);
                 }
 
+                StoredTurn(PromptId(request), sessionId, sent);
                 return Admission(request, admittedAt, sessionId);
             });
     }
@@ -166,14 +168,18 @@ internal sealed class FakeOpenCode
         },
     };
 
-    /// <summary>Stores a prompt whose turn ended without content, so a run's read of the stored messages adds nothing.</summary>
-    public void StoredTurn(string promptId, string sessionId = SessionId) => _prompts[sessionId] = promptId;
+    /// <summary>Stores the prompt's ended turn with the text of its events, because a server stores a text before it sends its end.</summary>
+    public void StoredTurn(string promptId, string sessionId = SessionId, IReadOnlyList<IEvent>? sent = null) => _stored[sessionId] =
+    [
+        TurnEvents.StoredIdle("idle_stored", SessionMessageIdleOutcome.Succeeded),
+        .. TurnEvents.StoredAssistants(sent ?? [], sessionId).Reverse(),
+        TurnEvents.StoredUser(promptId),
+    ];
 
     private SessionMessageListResponse StoredMessages(string sessionId) => new()
     {
         Status = 200,
-        Messages = _prompts.TryGetValue(sessionId, out var promptId)
-            ? [TurnEvents.StoredIdle("idle_stored", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(promptId)] : [],
+        Messages = _stored.GetValueOrDefault(sessionId, []),
         Cursor = new ListCursor(),
     };
 

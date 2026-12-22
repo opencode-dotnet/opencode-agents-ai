@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using NSubstitute;
 using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Tests.Support;
@@ -89,9 +90,17 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Return_The_Answer_When_Only_An_Earlier_Turn_Failed()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Return_The_Answer_When_Only_An_Earlier_Turn_Failed(bool streamIsBehind)
     {
-        _fake.OnPrompt(prompt => [TurnEvents.Failed("earlier turn"), TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        var late = Channel.CreateUnbounded<IEvent>();
+        _fake.Emit(TurnEvents.Failed("earlier turn"));
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()],
+            admittedAt: 1, events: streamIsBehind ? late.Writer : null);
+        // The run reads the stored messages before the stream has brought it any event of its own turn.
+        _fake.Session.When(session => session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(_ => { while (late.Reader.TryRead(out var item)) { _fake.Emit(item); } });
         await using var agent = Agent();
 
         var response = await agent.RunAsync("hello");
