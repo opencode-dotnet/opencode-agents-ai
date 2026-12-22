@@ -1,0 +1,206 @@
+using NSubstitute;
+using OpenCode.Agents.AI.Forms;
+using OpenCode.Agents.AI.Tests.Support;
+using OpenCode.Sdk;
+using OpenCode.Sdk.Models;
+using TUnit.Assertions.Enums;
+
+namespace OpenCode.Agents.AI.Tests;
+
+/// <summary>A run never waits for something that cannot come, and never ends before its answer.</summary>
+public sealed class OpenCodeAgentRunEndTests
+{
+    private readonly FakeOpenCode _fake = new();
+
+    [Test]
+    [Arguments("failed", "Session error: no such agent")]
+    [Arguments("interrupted", "Session error: the session was interrupted before it took the prompt.")]
+    [Arguments("missed", "Session error: no such agent")]
+    public async Task RunAsync_Should_Throw_And_Take_The_Prompt_Back_When_The_Session_Stops_Before_It(string end, string expected)
+    {
+        QueuedInbox();
+        var error = new SessionStructuredError { Type = "agent", Message = "no such agent" };
+        if (end == "missed") { Stored([TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed, error)]); }
+        _fake.OnPrompt(_ => end switch
+        {
+            "failed" => [TurnEvents.Failed("no such agent")],
+            "interrupted" => [TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User)],
+            _ => [TurnEvents.Connected()],
+        });
+        if (end != "missed") { Stored([]); }
+        await using var agent = Agent(TimeSpan.Zero);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
+
+        await Assert.That(failure?.Message).IsEqualTo(expected);
+        await _fake.Session.Received(1).CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        await _fake.Session.DidNotReceive().InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Return_The_Answer_When_Only_An_Earlier_Turn_Failed()
+    {
+        _fake.OnPrompt(prompt => [TurnEvents.Failed("earlier turn"), TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        await using var agent = Agent();
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("answer");
+    }
+
+    [Test]
+    [Arguments("event", FakeOpenCode.SessionId)]
+    [Arguments("event", "ses_child")]
+    [Arguments("admission", FakeOpenCode.SessionId)]
+    [Arguments("reconnect", "ses_child")]
+    public async Task RunAsync_Should_Cancel_A_Question_With_Feedback_And_Go_On(string source, string sessionId)
+    {
+        _fake.AddSession("ses_child", FakeOpenCode.SessionId);
+        var form = TurnEvents.Form("form_question", question: true, sessionId);
+        if (source == "admission") { _fake.PendingForm(form); }
+        if (source == "reconnect") { _fake.PendingLocationForm(form); }
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), .. source switch
+        {
+            "event" => [TurnEvents.FormCreated(form)],
+            "reconnect" => [TurnEvents.Connected()],
+            _ => Array.Empty<IEvent>(),
+        }, TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        await using var agent = Agent();
+
+        await agent.RunAsync("hello");
+
+        await _fake.Sessions.GetSessionClient(sessionId).Received(1).CancelFormAsync("form_question",
+            Arg.Is<SessionFormCancelRequest>(request => request.Message == FormResponder.QuestionCancelledMessage), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Cancel_Any_Other_Form_And_Fail_The_Run()
+    {
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.FormCreated(TurnEvents.Form("form_login", question: false))]);
+        await using var agent = Agent();
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
+
+        await Assert.That(failure?.Message).IsEqualTo("Session error: cancelled a request for input that this run cannot answer: Which one?");
+        await _fake.Session.Received(1).CancelFormAsync("form_login", null, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+        await _fake.Session.Received(1).InterruptAsync(null, null, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Wait_For_A_Turn_That_The_Final_Read_Finds_Open()
+    {
+        var reads = 0;
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()]);
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            ISessionMessageInfo[] original = [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(PromptId())];
+            if (++reads == 1)
+            {
+                _fake.Emit(TurnEvents.Succeeded());
+                return Page([TurnEvents.StoredNotice("notice"), .. original]);
+            }
+            return Page([TurnEvents.StoredIdle("idle_late", SessionMessageIdleOutcome.Succeeded),
+                TurnEvents.StoredAssistant("late", [new SessionMessageAssistantText { Text = "late answer" }]), TurnEvents.StoredNotice("notice"), .. original]);
+        });
+        await using var agent = Agent();
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("late answer");
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Not_Wait_For_A_Queued_Item_That_Starts_No_Turn()
+    {
+        QueuedInbox();
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        await using var agent = Agent(TimeSpan.Zero);
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("answer");
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Follow_A_Queued_Item_Whose_Turn_Starts()
+    {
+        var queries = 0;
+        _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (++queries > 1) { return new SessionInboxListResponse { Status = 200, Inbox = [] }; }
+            EmitAll(TurnEvents.Enqueued("notice"), TurnEvents.Delivered("notice"), TurnEvents.Text("late answer"), TurnEvents.Succeeded());
+            return new SessionInboxListResponse { Status = 200, Inbox = [TurnEvents.QueuedWake("notice", FakeOpenCode.SessionId)] };
+        });
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()]);
+        await using var agent = Agent();
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("late answer");
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Report_The_First_Failure_When_A_Later_Query_Fails_Too()
+    {
+#pragma warning disable OPENCODE001 // The SDK marks its job list as experimental.
+        _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<ExperimentalJobListResponse>(new OpenCodeTransportException("later failure")));
+#pragma warning restore OPENCODE001
+        _fake.OnPrompt(prompt =>
+        {
+            Stored([TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed, new SessionStructuredError { Type = "model", Message = "original failure" }),
+                TurnEvents.StoredUser(prompt.Id.Value!)]);
+            return [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Connected()];
+        });
+        await using var agent = Agent();
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
+
+        await Assert.That(failure?.Message).IsEqualTo("Session error: original failure");
+    }
+
+    [Test]
+    public async Task RunStreamingAsync_Should_Skip_Another_Prompts_Buffered_Events_When_The_Stored_Turn_Is_Already_Open()
+    {
+        _fake.OnPrompt(prompt =>
+        {
+            var user = TurnEvents.StoredUser(prompt.Id.Value!) with { Time = new SessionMessageUserTime { Created = 10 } };
+            var reads = 0;
+            _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+                .Returns(_ => Page(++reads == 1 ? [user] : [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), user]));
+            return [TurnEvents.Connected(),
+                (SessionTextDelta)TurnEvents.Text("another prompt's text", assistantMessageId: "msg_other") with { Created = 8 },
+                (SessionExecutionFailed)TurnEvents.Failed("another prompt's failure") with { Created = 9 },
+                (SessionInboxDelivered)TurnEvents.Delivered(prompt.Id.Value!) with { Created = 10 },
+                TurnEvents.TextStarted() with { Created = 11 },
+                (SessionTextDelta)TurnEvents.Text("answer") with { Created = 11 },
+                (SessionExecutionSucceeded)TurnEvents.Succeeded() with { Created = 12 }];
+        });
+        await using var agent = Agent();
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Messages.Select(message => message.Text).Where(text => text.Length != 0)).IsEquivalentTo(["answer"], CollectionOrdering.Matching);
+    }
+
+    /// <summary>Without a grace of its own, a test that waits for one fails by its time limit.</summary>
+    private OpenCodeAgent Agent(TimeSpan? inboxGrace = null) => new(_fake.Client) { InboxGrace = inboxGrace ?? TimeSpan.FromHours(1) };
+
+    private void QueuedInbox() =>
+        _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionInboxListResponse { Status = 200, Inbox = [TurnEvents.QueuedWake("queued", FakeOpenCode.SessionId)] });
+
+    private void Stored(IReadOnlyList<ISessionMessageInfo> newestFirst) =>
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Page(newestFirst));
+
+    private static SessionMessageListResponse Page(IReadOnlyList<ISessionMessageInfo> newestFirst) =>
+        new() { Status = 200, Messages = newestFirst, Cursor = new ListCursor() };
+
+    private void EmitAll(params IEvent[] events)
+    {
+        foreach (var current in events) { _fake.Emit(current); }
+    }
+
+    private string PromptId() => _fake.Session.ReceivedCalls().Select(call => call.GetArguments()[0]).OfType<SessionPromptRequest>().Single().Id.Value!;
+}

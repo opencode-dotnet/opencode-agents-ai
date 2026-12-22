@@ -6,6 +6,7 @@ namespace OpenCode.Agents.AI.Turns;
 internal static class TurnOutcome
 {
     private const string ShutdownMessage = "Session error: the OpenCode server is shutting down";
+    private const string InterruptedMessage = "Session error: the session was interrupted before it took the prompt.";
 
     public static bool EndsTurn(IEvent @event) =>
         @event.Type is "session.execution.succeeded" or "session.execution.failed" or "session.execution.interrupted";
@@ -26,6 +27,13 @@ internal static class TurnOutcome
             new InvalidOperationException(ShutdownMessage),
         _ => null,
     };
+
+    /// <summary>A session that stops before it takes the prompt leaves it queued until something else wakes the session.</summary>
+    public static Exception? FailureBeforeDelivery(IEvent turnEnd) =>
+        Failure(turnEnd) ?? (turnEnd.Type == "session.execution.interrupted" ? new InvalidOperationException(InterruptedMessage) : null);
+
+    public static Exception? FailureBeforeDelivery(SessionMessageIdle end) =>
+        Failure(end) ?? (end.Outcome == SessionMessageIdleOutcome.Interrupted ? new InvalidOperationException(InterruptedMessage) : null);
 
     private static string? ReadString(JsonElement payload, params string[] path)
     {

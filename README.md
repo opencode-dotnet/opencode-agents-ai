@@ -90,49 +90,48 @@ var options = new OpenCodeAgentOptions
 await using var agent = new OpenCodeAgent(client, options, ownsClient: true);
 ```
 
-After OpenCode accepts the prompt, the agent lists pending requests for the root session
-only. It can miss a child request made before the event subscription started. The callback
-handles requests the agent observes for the root and its descendants, at most once per
-request ID per run. A child can ask while the agent waits for background work. The agent forwards
-your reply unchanged.
-If your callback throws, is cancelled or returns no reply, the agent tries once to reject
-the request without feedback, even after cancellation. It reports the callback error first
-and includes the rejection error if that attempt also fails. With no callback configured,
-the agent still rejects with an explanation so OpenCode can continue without the action.
+The callback gets the requests of the session and of its subagents, one after the other and each
+request once. Your reply goes to OpenCode unchanged. A rejection without a message stops the turn;
+with a message the model continues without the action. If your callback throws, is cancelled or
+returns no reply, the agent rejects the request and the run throws your exception.
 
-In OpenCode 2.6.6, a rejection also settles pending requests in the same session with the
-same source message ID. Two missing IDs match. A request from another message can still
-need a reply. If OpenCode reports that the permission request is already gone, the agent
-ignores that specific error. Other reply failures surface to the caller.
+### Questions and forms
 
-When a rejection without feedback stops a child, OpenCode tries to notify its parent. The
-child can stop before that notification arrives. The agent keeps waiting while the child's
-job is listed, even if it is marked cancelled. Delivery can fail or wait for a server restart.
+When the agent asks the user a question, the run cancels it with an explanation and the model goes
+on without an answer. Any other request for input, such as a sign-in form, is cancelled and fails
+the run. An MCP server's own form can belong to no session; the run leaves it to other clients and
+waits for it.
+
+### Usage and cost
+
+`response.Usage` counts cached input and cache writes as input, and reasoning as output. Each
+message in which a model step ended has the step's cost in dollars:
+
+```csharp
+var cost = response.Messages.Sum(message => message.AdditionalProperties?["Cost"] as double? ?? 0);
+```
+
+The cost of subagents is not included.
 
 ### Set a deadline and plan for reconnects
 
 A busy session queues your prompt, and background work can take long, so give each run a
 cancellation token. A network inactivity timeout is not a run deadline.
 
-If the server goes away, the SDK reconnects. After six failed attempts in a row (about 5 to 15
-seconds after a drop) the run ends with an `InvalidOperationException`. The turn may still finish
-on the server, and you can continue the session when the server is back. If the network fails
-without closing the connection, the SDK needs up to 45 seconds to notice.
+When you cancel, stop reading the stream, or your callback fails, the run stops its work on the
+server: the prompt if it is still queued, otherwise the turn and the subagents and shells that it
+started. That takes at most ten seconds. It can also stop a turn that another client started in the
+same session in the meantime.
 
-While you pause iteration or a permission callback waits, the run buffers events without
-a fixed limit, including events from other sessions. Keep reading the stream, make callbacks
-honor cancellation and dispose the enumerator when you stop. Cancellation cannot force a
-paused caller to resume.
+If the server goes away, the SDK reconnects and the run goes on with the stored messages. After six
+failed attempts in a row (about 5 to 15 seconds after a drop) the run ends with an
+`InvalidOperationException`, and you can continue the session when the server is back. If the network
+fails without closing the connection, the SDK needs up to 45 seconds to notice. A managed OpenCode
+service resumes a turn that its restart interrupted. A plain `opencode serve` does not, and the run
+then waits until you cancel it.
 
-After OpenCode acknowledges the prompt, cancellation tries to remove it from the queue.
-Once the agent observes delivery, it also tries to interrupt the session and clean up child
-sessions and shells. It interrupts child sessions and removes shells for jobs in the session
-tree that started at or after prompt admission. A session interrupt can affect another
-client's turn. Cleanup can outlast the deadline, and a lost acknowledgement can leave work running.
-
-After a reconnect, the agent reads stored messages without resending the prompt. If you inspect
-`RawRepresentation`, the same stored item can appear more than once. An observed terminal stream
-error, including overflow, fails the run.
+While you pause iteration or a permission callback waits, the run buffers events without a limit, so
+keep reading.
 
 ### Get the answer after background work
 
@@ -145,28 +144,18 @@ shells, such as a development server that the agent started, and does not stop t
 
 Use a distinct `Activity` for each invocation. Sharing one can mix tags from different turns.
 The agent captures `Activity.Current` once, on the first pull for streaming. It creates no
-activity. With no current activity or no input text, it adds no tags and skips the server-info
-request.
+activity. With no current activity or no input text, it adds no tags.
 
 | Tag | What it records |
 |---|---|
 | `gen_ai.conversation.id` | Resolved OpenCode session ID. |
-| `gen_ai.response.model` | Model ID from the latest live step start observed for this run. |
-| `opencode.model.provider_id` | Provider ID from that same step. |
-| `opencode.cost` | Unrounded USD sum of available costs for this run's emitted usage, including recovered usage, answers after background work and zero. It excludes subagent sessions and is not a billing total. |
-| `opencode.server.version` | Version from a successful server-info lookup, shared across runs of this agent. |
-
-Missing observations produce no tag. The first eligible run supplies the token for the one
-lookup per agent. A failed or cancelled lookup leaves the version unavailable. A successful
-lookup remains usable even if the first caller cancels. Other callers can wait for the result
-after cancellation. After the lookup, each run checks its own token before setting the version
-tag or subscribing.
+| `gen_ai.response.model` | Model ID of the latest step in the response. |
+| `opencode.model.provider_id` | Provider ID of that model. |
+| `opencode.cost` | Sum of the step costs of the response in dollars, without subagents. It is not a bill. |
 
 ### Not supported
 
 - The provider ignores `AgentRunOptions`, including `ResponseFormat`.
-- Forms and questions do not become MAF interactions. The agent does not answer or cancel
-  them. A form can block work even after you cancel your wait.
 - Reconnect recovery cannot guarantee complete text or reasoning. A turn can continue while
   some output is missing.
 

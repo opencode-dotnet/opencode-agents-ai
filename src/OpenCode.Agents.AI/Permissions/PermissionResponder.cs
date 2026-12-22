@@ -1,16 +1,15 @@
-using System.Globalization;
 using System.Runtime.ExceptionServices;
+using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.Permissions;
 
-internal sealed class PermissionResponder(SessionsClient sessions, string sessionId,
+internal sealed class PermissionResponder(SessionsClient sessions, string sessionId, SessionOwnership ownership,
     Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest)
 {
     public const string NoHandlerMessage = "No permission handler is configured, so the request was rejected. Continue without this action.";
 
-    private readonly Dictionary<string, bool> _owned = new(StringComparer.Ordinal) { [sessionId] = true };
     private readonly HashSet<string> _answered = new(StringComparer.Ordinal);
 
     public async ValueTask ReconcileAsync(CancellationToken cancellationToken)
@@ -22,38 +21,14 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
         }
     }
 
-    public async ValueTask ReconcileLocationAsync(PermissionsClient pending, CancellationToken cancellationToken)
+    public async ValueTask ReconcileLocationAsync(PermissionsClient pending, LocationSelector location, CancellationToken cancellationToken)
     {
-        var root = await sessions.GetSessionClient(sessionId).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-        var response = await pending.ListRequestsAsync(new PermissionRequestListRequest
-        {
-            Location = new LocationSelector { Directory = root.Session.Location.Directory },
-        }, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var response = await pending.ListRequestsAsync(new PermissionRequestListRequest { Location = location },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         foreach (var request in response.Requests)
         {
             await RespondAsync(request, cancellationToken).ConfigureAwait(false);
         }
-    }
-
-    public async ValueTask<bool> OwnsAsync(string requestSessionId, CancellationToken cancellationToken)
-    {
-        if (_owned.TryGetValue(requestSessionId, out var owned))
-        {
-            return owned;
-        }
-
-        try
-        {
-            var response = await sessions.GetSessionClient(requestSessionId).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-            owned = response.Session.ParentId is { } parentId && await OwnsAsync(parentId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OpenCodeException)
-        {
-            owned = false;
-        }
-
-        _owned[requestSessionId] = owned;
-        return owned;
     }
 
     public ValueTask RespondAsync(PermissionAsked asked, CancellationToken cancellationToken) => RespondAsync(new PermissionRequest
@@ -70,7 +45,7 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
 
     public async ValueTask RespondAsync(PermissionRequest request, CancellationToken cancellationToken)
     {
-        if (!await OwnsAsync(request.SessionId, cancellationToken).ConfigureAwait(false) || !_answered.Add(request.Id))
+        if (!await ownership.OwnsAsync(request.SessionId, cancellationToken).ConfigureAwait(false) || !_answered.Add(request.Id))
         {
             return;
         }
@@ -107,12 +82,6 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
     {
         var response = await sessions.GetSessionClient(request.SessionId)
             .ReplyToPermissionAsync(request.Id, reply, OpenCodeRequestOptions.NoThrow, cancellationToken).ConfigureAwait(false);
-        // A not-found reply means the request is no longer pending.
-        if (response.IsError && response.Error is not PermissionNotFoundError)
-        {
-            var status = response.Status.ToString(CultureInfo.InvariantCulture);
-            throw new OpenCodeApiException($"The permission reply for request '{request.Id}' failed with HTTP {status} ({response.Error?.Tag ?? "untyped"}).",
-                response.Status, response.Error, response.RawBody);
-        }
+        response.EnsureSettled($"permission reply for request '{request.Id}'");
     }
 }

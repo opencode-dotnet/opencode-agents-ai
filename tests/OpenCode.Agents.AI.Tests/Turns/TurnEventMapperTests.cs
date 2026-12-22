@@ -18,9 +18,9 @@ public sealed class TurnEventMapperTests
         var started = (SessionToolInputStarted)TurnEvents.ToolStarted("c1", "shell");
         var called = TurnEvents.ToolCalled("c1", new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["command"] = JsonSerializer.SerializeToElement("ls") });
 
-        var startUpdate = _mapper.Map(started)!;
+        var startUpdate = _mapper.Map(started);
         _mapper.Map(started with { Data = started.Data with { AssistantMessageId = "msg_other", Name = "read" } });
-        var update = _mapper.Map(called)!;
+        var update = _mapper.Map(called);
 
         await Assert.That(startUpdate.Contents.Single().GetType()).IsEqualTo(typeof(AIContent));
         await Assert.That(startUpdate.Contents.Single().RawRepresentation).IsSameReferenceAs(started);
@@ -41,7 +41,7 @@ public sealed class TurnEventMapperTests
     {
         var called = TurnEvents.ToolCalled("c1", new Dictionary<string, JsonElement>(StringComparer.Ordinal));
 
-        var update = _mapper.Map(called)!;
+        var update = _mapper.Map(called);
 
         var content = (await Assert.That(update.Contents.Single()).IsTypeOf<FunctionCallContent>())!; // The type assertion proves this is non-null.
         await Assert.That(content.CallId).IsEqualTo("c1");
@@ -53,20 +53,21 @@ public sealed class TurnEventMapperTests
     public async Task Map_Should_Return_A_Function_Result_With_The_Tools_Text_When_It_Succeeds()
     {
         var succeeded = (SessionToolSuccess)TurnEvents.ToolSucceeded("c1", "ok");
-        var single = await Assert.That(_mapper.Map(succeeded)!.Contents.Single()).IsTypeOf<FunctionResultContent>();
+        var single = await Assert.That(_mapper.Map(succeeded).Contents.Single()).IsTypeOf<FunctionResultContent>();
         await Assert.That(single?.Result).IsEqualTo("ok");
         succeeded = succeeded with
         {
             Data = succeeded.Data with
             {
+                Id = "c2",
                 Content = [new ToolTextContent { Text = "ok" }, new ToolFileContent { Uri = "file:///result.txt", Mime = "text/plain" }, new ToolTextContent { Text = "\"done\"\n" }],
             },
         };
 
-        var update = _mapper.Map(succeeded)!;
+        var update = _mapper.Map(succeeded);
 
         var content = (await Assert.That(update.Contents.Single()).IsTypeOf<FunctionResultContent>())!; // The type assertion proves this is non-null.
-        await Assert.That(content.CallId).IsEqualTo("c1");
+        await Assert.That(content.CallId).IsEqualTo("c2");
         await Assert.That(content.Result).IsEqualTo("ok\n\"done\"\n");
         await Assert.That(content.RawRepresentation).IsSameReferenceAs(succeeded);
         await Assert.That(update.Role).IsEqualTo(ChatRole.Tool);
@@ -78,7 +79,7 @@ public sealed class TurnEventMapperTests
     {
         var failed = TurnEvents.ToolFailed("c1", "command failed");
 
-        var update = _mapper.Map(failed)!;
+        var update = _mapper.Map(failed);
 
         var content = (await Assert.That(update.Contents.Single()).IsTypeOf<FunctionResultContent>())!; // The type assertion proves this is non-null.
         await Assert.That(content.CallId).IsEqualTo("c1");
@@ -88,20 +89,24 @@ public sealed class TurnEventMapperTests
     }
 
     [Test]
-    public async Task Map_Should_Round_Step_Usage_Into_Usage_Content()
+    public async Task Map_Should_Count_Cached_Input_And_Reasoning_In_The_Usage()
     {
-        var ended = TurnEvents.StepEnded(10.6, 4.4, 2.5, 3.5, 0.01);
+        var tokens = new TokenUsageInfo { Input = 10.6, Output = 4.4, Reasoning = 2.5, Cache = new TokenUsageInfoCache { Read = 3.5, Write = 7 } };
+        var ended = TurnEvents.StepEnded(tokens, 0.25, "msg_assistant") with { Created = 1_700_000_000_123 };
 
-        var update = _mapper.Map(ended)!;
+        var update = _mapper.Map(ended);
 
         var content = (await Assert.That(update.Contents.Single()).IsTypeOf<UsageContent>())!; // The type assertion proves this is non-null.
-        await Assert.That(content.Details.InputTokenCount).IsEqualTo(11);
-        await Assert.That(content.Details.OutputTokenCount).IsEqualTo(4);
+        await Assert.That(content.Details.InputTokenCount).IsEqualTo(21);
+        await Assert.That(content.Details.OutputTokenCount).IsEqualTo(7);
+        await Assert.That(content.Details.TotalTokenCount).IsEqualTo(28);
         await Assert.That(content.Details.ReasoningTokenCount).IsEqualTo(3);
         await Assert.That(content.Details.CachedInputTokenCount).IsEqualTo(4);
-        await Assert.That(content.Details.TotalTokenCount).IsNull();
+        await Assert.That(content.Details.AdditionalCounts?["CacheWriteTokens"]).IsEqualTo(7);
+        await Assert.That(update.AdditionalProperties?["Cost"]).IsEqualTo(0.25);
         await Assert.That(content.RawRepresentation).IsSameReferenceAs(ended);
         await Assert.That(update.Role).IsEqualTo(ChatRole.Assistant);
+        await Assert.That(update.CreatedAt).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_123));
     }
 
     [Test]
@@ -109,7 +114,7 @@ public sealed class TurnEventMapperTests
     {
         var total = SessionTotal();
 
-        var update = _mapper.Map(total)!;
+        var update = _mapper.Map(total);
 
         await Assert.That(update.Contents.Count).IsEqualTo(1);
         await Assert.That(update.Contents[0].GetType()).IsEqualTo(typeof(AIContent));
@@ -121,14 +126,11 @@ public sealed class TurnEventMapperTests
     {
         _mapper.Map(SessionTotal());
 
-        var update = _mapper.Map(TurnEvents.StepEnded(6.5, 1.6, 0.6, 0.5, 0.01))!;
+        var update = _mapper.Map(TurnEvents.StepEnded(6.5, 1.6, 0.6, 0.5, 0.01));
 
         var content = await Assert.That(update.Contents.Single()).IsTypeOf<UsageContent>();
-        await Assert.That(content?.Details.InputTokenCount).IsEqualTo(7);
-        await Assert.That(content?.Details.OutputTokenCount).IsEqualTo(2);
-        await Assert.That(content?.Details.ReasoningTokenCount).IsEqualTo(1);
-        await Assert.That(content?.Details.CachedInputTokenCount).IsEqualTo(1);
-        await Assert.That(content?.Details.TotalTokenCount).IsNull();
+        await Assert.That(content?.Details.TotalTokenCount).IsEqualTo(9);
+        await Assert.That(update.AdditionalProperties?["Cost"]).IsEqualTo(0.01);
     }
 
     [Test]
@@ -163,9 +165,9 @@ public sealed class TurnEventMapperTests
     public async Task Reconcile_Should_Emit_Only_The_Missing_Text_And_Reasoning_Suffixes(bool split, bool openSnapshot)
     {
         var secondId = split ? "second" : "msg_assistant";
-        _mapper.MapUpdates(TurnEvents.Text("a"));
-        _mapper.MapUpdates(TurnEvents.Reasoning("think", "msg_assistant"));
-        _mapper.MapUpdates(TurnEvents.Text("x", assistantMessageId: secondId, ordinal: split ? 0 : 1));
+        _mapper.Map(TurnEvents.Text("a"));
+        _mapper.Map(TurnEvents.Reasoning("think", "msg_assistant"));
+        _mapper.Map(TurnEvents.Text("x", assistantMessageId: secondId, ordinal: split ? 0 : 1));
         var text = new SessionMessageAssistantText { Text = "abc" };
         var reasoning = new SessionMessageAssistantReasoning { Text = "thinking" };
         var last = new SessionMessageAssistantText { Text = "z" };
@@ -199,25 +201,24 @@ public sealed class TurnEventMapperTests
     [Arguments(true, false)]
     [Arguments(false, true)]
     [Arguments(true, true)]
-    public async Task MapUpdates_Should_Stream_Post_Gap_Starts_And_Recover_Gap_Spanning_Parts_At_Their_Ends(bool reasoning, bool secondGap)
+    public async Task Map_Should_Stream_Post_Gap_Starts_And_Recover_Gap_Spanning_Parts_At_Their_Ends(bool reasoning, bool secondGap)
     {
-        var updates = new List<AgentResponseUpdate>();
-        updates.AddRange(_mapper.MapUpdates(Delta("a", reasoning)));
+        var updates = new List<AgentResponseUpdate> { _mapper.Map(Delta("a", reasoning)) };
         _mapper.BeginRecovery();
         var suppressed = Delta("c", reasoning);
-        updates.AddRange(_mapper.MapUpdates(suppressed));
+        updates.Add(_mapper.Map(suppressed));
         var ended = End("abc", reasoning);
-        updates.AddRange(_mapper.MapUpdates(ended));
-        updates.AddRange(_mapper.MapUpdates(Start(reasoning, ordinal: 1)));
-        updates.AddRange(_mapper.MapUpdates(Delta("d", reasoning, ordinal: 1)));
+        updates.Add(_mapper.Map(ended));
+        updates.Add(_mapper.Map(Start(reasoning, ordinal: 1)));
+        updates.Add(_mapper.Map(Delta("d", reasoning, ordinal: 1)));
         if (secondGap)
         {
             _mapper.BeginRecovery();
-            updates.AddRange(_mapper.MapUpdates(Delta("f", reasoning, ordinal: 1)));
+            updates.Add(_mapper.Map(Delta("f", reasoning, ordinal: 1)));
         }
-        updates.AddRange(_mapper.MapUpdates(End(secondGap ? "def" : "d", reasoning, ordinal: 1)));
-        updates.AddRange(_mapper.MapUpdates(Delta("tail", reasoning, ordinal: 2)));
-        updates.AddRange(_mapper.MapUpdates(End("whole", reasoning, ordinal: 2)));
+        updates.Add(_mapper.Map(End(secondGap ? "def" : "d", reasoning, ordinal: 1)));
+        updates.Add(_mapper.Map(Delta("tail", reasoning, ordinal: 2)));
+        updates.Add(_mapper.Map(End("whole", reasoning, ordinal: 2)));
 
         var kind = reasoning ? "reasoning:" : "text:";
         string[] expected = secondGap ? [kind + "a", kind + "bc", kind + "d", kind + "ef", kind + "whole"] : [kind + "a", kind + "bc", kind + "d", kind + "whole"];
@@ -234,28 +235,31 @@ public sealed class TurnEventMapperTests
     [Arguments(true, true)]
     public async Task Reconcile_Should_Skip_Non_Prefix_Full_Values_Without_Throwing(bool reasoning, bool live)
     {
-        _mapper.MapUpdates(Delta("a", reasoning));
+        _mapper.Map(Delta("a", reasoning));
         _mapper.BeginRecovery();
         foreach (var full in new[] { "xb", "a" })
         {
-            var skipped = live ? _mapper.MapUpdates(End(full, reasoning)) : _mapper.Reconcile([AssistantPart(full, reasoning)]);
+            var skipped = live ? [_mapper.Map(End(full, reasoning))] : _mapper.Reconcile([AssistantPart(full, reasoning)]);
             await Assert.That(Semantics(skipped)).IsEmpty();
         }
-        var updates = live ? _mapper.MapUpdates(End("ab", reasoning)) : _mapper.Reconcile([AssistantPart("ab", reasoning)]);
+        var updates = live ? [_mapper.Map(End("ab", reasoning))] : _mapper.Reconcile([AssistantPart("ab", reasoning)]);
 
         await Assert.That(Semantics(updates)).IsEquivalentTo([reasoning ? "reasoning:b" : "text:b"], CollectionOrdering.Matching);
     }
 
     [Test]
-    public async Task MapUpdates_Should_Not_Replay_A_Snapshot_Ended_Part_From_Buffered_Starts_And_Deltas()
+    public async Task Map_Should_Not_Replay_A_Snapshot_Ended_Part_From_Buffered_Starts_And_Deltas()
     {
         _mapper.BeginRecovery();
-        var updates = new List<AgentResponseUpdate>(_mapper.Reconcile([AssistantPart("abc", reasoning: false)]));
-        updates.AddRange(_mapper.MapUpdates(TurnEvents.TextStarted()));
-        updates.AddRange(_mapper.MapUpdates(TurnEvents.Text("abc")));
-        updates.AddRange(_mapper.MapUpdates(TurnEvents.TextEnded("abc")));
-        updates.AddRange(_mapper.MapUpdates(TurnEvents.TextStarted(ordinal: 1)));
-        updates.AddRange(_mapper.MapUpdates(TurnEvents.Text("d", ordinal: 1)));
+        AgentResponseUpdate[] updates =
+        [
+            .. _mapper.Reconcile([AssistantPart("abc", reasoning: false)]),
+            _mapper.Map(TurnEvents.TextStarted()),
+            _mapper.Map(TurnEvents.Text("abc")),
+            _mapper.Map(TurnEvents.TextEnded("abc")),
+            _mapper.Map(TurnEvents.TextStarted(ordinal: 1)),
+            _mapper.Map(TurnEvents.Text("d", ordinal: 1)),
+        ];
 
         await Assert.That(Semantics(updates)).IsEquivalentTo(["text:abc", "text:d"], CollectionOrdering.Matching);
         await Assert.That(updates.Skip(1).Take(3).Select(update => update.Contents.Single().GetType()))
@@ -266,11 +270,11 @@ public sealed class TurnEventMapperTests
     public async Task Reconcile_Should_Recover_Calls_And_Results_Independently()
     {
         var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["path"] = JsonSerializer.SerializeToElement("file.cs") };
-        _mapper.MapUpdates(TurnEvents.ToolStarted("c1", "read"));
-        _mapper.MapUpdates(TurnEvents.ToolCalled("c1", input));
-        _mapper.MapUpdates(TurnEvents.ToolSucceeded("c1", "ok1"));
-        _mapper.MapUpdates(TurnEvents.ToolStarted("c2", "shell"));
-        _mapper.MapUpdates(TurnEvents.ToolCalled("c2", input));
+        _mapper.Map(TurnEvents.ToolStarted("c1", "read"));
+        _mapper.Map(TurnEvents.ToolCalled("c1", input));
+        _mapper.Map(TurnEvents.ToolSucceeded("c1", "ok1"));
+        _mapper.Map(TurnEvents.ToolStarted("c2", "shell"));
+        _mapper.Map(TurnEvents.ToolCalled("c2", input));
         var c3 = CompletedTool("c3", input, "ok3");
         var c4 = TurnEvents.StoredTool("c4", "shell", new SessionMessageToolStateError
         {
@@ -279,11 +283,13 @@ public sealed class TurnEventMapperTests
         }, ran: 2);
         _mapper.BeginRecovery();
 
-        var updates = new List<AgentResponseUpdate>(_mapper.Reconcile([TurnEvents.StoredAssistant("msg_assistant",
-            [CompletedTool("c1", input, "ok1"), CompletedTool("c2", input, "ok2"), c3, c4])]));
-        updates.AddRange(_mapper.MapUpdates(TurnEvents.ToolCalled("c3", input)));
-        updates.AddRange(_mapper.MapUpdates(TurnEvents.ToolSucceeded("c3", "ok3")));
-        updates.AddRange(_mapper.CloseOpenCalls());
+        AgentResponseUpdate[] updates =
+        [
+            .. _mapper.Reconcile([TurnEvents.StoredAssistant("msg_assistant", [CompletedTool("c1", input, "ok1"), CompletedTool("c2", input, "ok2"), c3, c4])]),
+            _mapper.Map(TurnEvents.ToolCalled("c3", input)),
+            _mapper.Map(TurnEvents.ToolSucceeded("c3", "ok3")),
+            .. _mapper.CloseOpenCalls(),
+        ];
 
         await Assert.That(Semantics(updates)).IsEquivalentTo(["result:c2:ok2", "call:c3:read", "result:c3:ok3", "call:c4:shell", "result:c4:denied"], CollectionOrdering.Matching);
         await Assert.That(updates.Take(5).Select(update => update.Role)).IsEquivalentTo(new ChatRole?[] { ChatRole.Tool, ChatRole.Assistant, ChatRole.Tool, ChatRole.Assistant, ChatRole.Tool }, CollectionOrdering.Matching);
@@ -323,8 +329,8 @@ public sealed class TurnEventMapperTests
     public async Task Reconcile_Should_Not_Fabricate_Settled_Output_For_An_Open_Stored_Tool(bool running, bool called)
     {
         var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        _mapper.MapUpdates(TurnEvents.ToolStarted("c2", "shell"));
-        _mapper.MapUpdates(TurnEvents.ToolCalled("c2", input));
+        _mapper.Map(TurnEvents.ToolStarted("c2", "shell"));
+        _mapper.Map(TurnEvents.ToolCalled("c2", input));
         ISessionMessageToolState state = running ? new SessionMessageToolStateRunning { Input = input, Metadata = input } : new SessionMessageToolStateStreaming { Input = "unparsed" };
         _mapper.BeginRecovery();
         var updates = _mapper.Reconcile([TurnEvents.StoredAssistant("msg_assistant", [TurnEvents.StoredTool("c3", "read", state)])]);
@@ -333,12 +339,12 @@ public sealed class TurnEventMapperTests
         await Assert.That(Semantics(updates)).IsEquivalentTo(expected, CollectionOrdering.Matching);
         if (called)
         {
-            var call = _mapper.MapUpdates(TurnEvents.ToolCalled("c3", input));
+            var call = _mapper.Map(TurnEvents.ToolCalled("c3", input));
             string[] expectedCall = running ? [] : ["call:c3:read"];
-            await Assert.That(Semantics(call)).IsEquivalentTo(expectedCall, CollectionOrdering.Matching);
+            await Assert.That(Semantics([call])).IsEquivalentTo(expectedCall, CollectionOrdering.Matching);
         }
-        var live = _mapper.MapUpdates(TurnEvents.ToolSucceeded("c3", "ok"));
-        await Assert.That(Semantics(live)).IsEquivalentTo(["result:c3:ok"], CollectionOrdering.Matching);
+        var live = _mapper.Map(TurnEvents.ToolSucceeded("c3", "ok"));
+        await Assert.That(Semantics([live])).IsEquivalentTo(["result:c3:ok"], CollectionOrdering.Matching);
         await Assert.That(Semantics(_mapper.CloseOpenCalls())).IsEquivalentTo(["result:c2:Tool execution interrupted: shell"], CollectionOrdering.Matching);
         await Assert.That(_mapper.CloseOpenCalls()).IsEmpty();
     }
@@ -347,7 +353,7 @@ public sealed class TurnEventMapperTests
     public async Task Reconcile_Should_Recover_Usage_Once_Per_Assistant()
     {
         var step = (SessionStepEnded)TurnEvents.StepEnded(10.6, 4.4, 2.5, 3.5, 0.01);
-        _mapper.MapUpdates(step);
+        _mapper.Map(step);
         var a1 = TurnEvents.StoredAssistant("msg_assistant", [], step.Data.Tokens, SessionMessageAssistantFinish.Stop);
         var a2 = a1 with { Id = "a2" };
         _mapper.BeginRecovery();
@@ -363,13 +369,13 @@ public sealed class TurnEventMapperTests
             ("cache-read", content.Details.CachedInputTokenCount),
             ("total", content.Details.TotalTokenCount),
         ];
-        (string Field, long? Count)[] expected = [("input", 11), ("output", 4), ("reasoning", 3), ("cache-read", 4), ("total", null)];
+        (string Field, long? Count)[] expected = [("input", 14), ("output", 7), ("reasoning", 3), ("cache-read", 4), ("total", 21)];
         await Assert.That(counts).IsEquivalentTo(expected, CollectionOrdering.Matching);
         await Assert.That(content.RawRepresentation).IsSameReferenceAs(a2);
         await Assert.That(updates.Single().MessageId).IsEqualTo("a2");
         await Assert.That(updates.Single().Role).IsEqualTo(ChatRole.Assistant);
         var buffered = step with { Data = step.Data with { AssistantMessageId = "a2" } };
-        var raw = _mapper.MapUpdates(buffered).Single().Contents.Single();
+        var raw = _mapper.Map(buffered).Contents.Single();
         await Assert.That(raw.GetType()).IsEqualTo(typeof(AIContent));
         await Assert.That(raw.RawRepresentation).IsSameReferenceAs(buffered);
         await Assert.That(_mapper.Reconcile([a1, a2])).IsEmpty();
@@ -393,9 +399,8 @@ public sealed class TurnEventMapperTests
     [Arguments(false)]
     public async Task Reconcile_Should_Not_Recover_A_Call_For_A_Tool_That_Failed_While_Its_Input_Streamed(bool live)
     {
-        var updates = new List<AgentResponseUpdate>();
-        updates.AddRange(_mapper.MapUpdates(TurnEvents.ToolStarted("c1", "read")));
-        if (live) { updates.AddRange(_mapper.MapUpdates(TurnEvents.ToolFailed("c1", "malformed"))); }
+        var updates = new List<AgentResponseUpdate> { _mapper.Map(TurnEvents.ToolStarted("c1", "read")) };
+        if (live) { updates.Add(_mapper.Map(TurnEvents.ToolFailed("c1", "malformed"))); }
         var stored = TurnEvents.StoredTool("c1", "read", new SessionMessageToolStateError
         {
             Input = new Dictionary<string, JsonElement>(StringComparer.Ordinal),

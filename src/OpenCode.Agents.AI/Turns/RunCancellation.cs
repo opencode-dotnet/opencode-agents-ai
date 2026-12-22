@@ -3,78 +3,46 @@ using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.Turns;
 
-internal sealed class RunCancellation(OpenCodeClient client, string sessionId, string promptId, double admittedAt)
+/// <summary>Stops on the server what a run that does not finish leaves behind.</summary>
+internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt)
 {
-    private bool _delivered;
+    /// <summary>All steps together: a server that is gone or stuck must not hold the caller.</summary>
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
-    public void MarkDelivered() => _delivered = true;
-
-    public async Task CancelAsync()
+    public async Task CancelAsync(bool delivered)
     {
-        // The caller already cancelled; cleanup must reach the server independently of that token.
-        var root = client.Sessions.GetSessionClient(sessionId);
-        await AttemptAsync(() => root.CancelInboxAsync(promptId, cancellationToken: CancellationToken.None)).ConfigureAwait(false);
-        if (!_delivered) { return; }
+        // Not the caller's token, which is usually cancelled already.
+        using var limit = new CancellationTokenSource(Limit);
+        var token = limit.Token;
+        var session = client.Sessions.GetSessionClient(prompt.SessionId);
+        await AttemptAsync(() => session.CancelInboxAsync(prompt.Id, cancellationToken: token)).ConfigureAwait(false);
+        // The server answers the same for a delivered prompt, and its message exists only then.
+        if (!delivered && await AttemptAsync(() => session.GetMessageAsync(prompt.Id, cancellationToken: token)).ConfigureAwait(false) is null) { return; }
 
-#pragma warning disable OPENCODE001 // OpenCodeClient.Experimental, ExperimentalClient, ExperimentalJobListRequest and ExperimentalJobListResponse expose the cancellation snapshot.
-        var snapshot = await AttemptAsync(() => client.Experimental.ListJobsAsync(new ExperimentalJobListRequest
-        {
-            SessionId = sessionId,
-            Descendants = true,
-        }, cancellationToken: CancellationToken.None)).ConfigureAwait(false);
-#pragma warning restore OPENCODE001 // OpenCodeClient.Experimental, ExperimentalClient, ExperimentalJobListRequest and ExperimentalJobListResponse snapshot ends here.
-        var children = new List<string>();
-        var shells = new List<string>();
-        if (snapshot is not null)
-        {
-#pragma warning disable OPENCODE001 // ExperimentalJobListResponse.Jobs supplies the admission-time descendants.
-            foreach (var job in snapshot.Jobs)
-#pragma warning restore OPENCODE001 // Experimental snapshot access ends here.
-            {
-                switch (job)
-                {
-                    case JobSubagent child when child.Time.Started >= admittedAt:
-                        children.Add(child.ChildSessionId);
-                        break;
-                    case JobShell shell when shell.Time.Started >= admittedAt:
-                        shells.Add(shell.ShellId);
-                        break;
-                }
-            }
-        }
-        var actions = new List<Task> { AttemptAsync(() => root.InterruptAsync(cancellationToken: CancellationToken.None)) };
-        foreach (var childId in children)
-        {
-            actions.Add(AttemptAsync(() => client.Sessions.GetSessionClient(childId).InterruptAsync(cancellationToken: CancellationToken.None)));
-        }
-        if (shells.Count != 0) { actions.Add(RemoveShellsAsync(shells)); }
-        await Task.WhenAll(actions).ConfigureAwait(false);
+        // The turn first, so that it cannot start another job after the list was read.
+        await AttemptAsync(() => session.InterruptAsync(cancellationToken: token)).ConfigureAwait(false);
+#pragma warning disable OPENCODE001 // The SDK marks its job list and job cancellation as experimental.
+        var listed = await AttemptAsync(() => client.Experimental.ListJobsAsync(
+            new ExperimentalJobListRequest { SessionId = prompt.SessionId, Descendants = true }, cancellationToken: token)).ConfigureAwait(false);
+        var started = listed?.Jobs.Where(job => job.Time?.Started >= prompt.AdmittedAt
+            && job is JobSubagent or JobCodeMode or JobShell { Persistent: not true }) ?? [];
+        // Quiet: a notice of the cancellation would start a new turn.
+        await Task.WhenAll(started.Select(job => AttemptAsync(() => client.Experimental.CancelJobAsync(
+            job.Id!, new ExperimentalJobCancelRequest { Quiet = true }, cancellationToken: token)))).ConfigureAwait(false); // These kinds always have an id.
+#pragma warning restore OPENCODE001
     }
 
-    private async Task RemoveShellsAsync(List<string> shellIds)
-    {
-        var root = await AttemptAsync(() => client.Sessions.GetSessionClient(sessionId).GetAsync(cancellationToken: CancellationToken.None)).ConfigureAwait(false);
-        if (root is not null)
-        {
-            var removals = shellIds.Select(shellId => AttemptAsync(() => client.Shells.GetShellClient(shellId).RemoveAsync(new ShellRemoveRequest
-            {
-                Location = new LocationSelector { Directory = root.Session.Location.Directory },
-            }, cancellationToken: CancellationToken.None)));
-            await Task.WhenAll(removals).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task<T?> AttemptAsync<T>(Func<Task<T>> action) where T : class
+    private static async Task<T?> AttemptAsync<T>(Func<Task<T>> step) where T : class
     {
         T? response = null;
         try
         {
-            response = await action().ConfigureAwait(false);
+            response = await step().ConfigureAwait(false);
         }
-        // slopwatch-ignore: SW003 Best-effort cancellation cleanup: the failure is not observed because the caller already holds the cancellation.
-        catch (OpenCodeException)
+        // slopwatch-ignore: SW003 Best-effort cleanup: the caller already gets the reason why the run stopped.
+        catch (Exception error) when (error is OpenCodeException or OperationCanceledException)
         {
-            // With None, the SDK maps its own inactivity timeout to OpenCodeTransportException, not caller cancellation.
+            // The next steps still run.
         }
         return response;
     }

@@ -267,6 +267,22 @@ internal static class TurnEvents
         Data = new SessionExecutionInterruptedData { SessionId = sessionId, Reason = reason },
     };
 
+    public static FormInfo Form(string id, bool question, string sessionId = FakeOpenCode.SessionId) => new()
+    {
+        Id = id,
+        SessionId = sessionId,
+        Title = "Which one?",
+        Metadata = question ? new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["kind"] = JsonSerializer.SerializeToElement("question") } : null,
+        Fields = [],
+    };
+
+    public static FormCreated FormCreated(FormInfo form) => new()
+    {
+        Id = "event_form",
+        Created = 1,
+        Data = new FormCreatedData { Form = form },
+    };
+
     public static PermissionRequest PendingPermission(string requestId, string sessionId = FakeOpenCode.SessionId)
     {
         var asked = PermissionAsked(requestId, sessionId).Data;
@@ -304,6 +320,16 @@ internal static class TurnEvents
         Command = "build",
         Persistent = persistent,
     };
+
+#pragma warning disable OPENCODE001 // The SDK marks the kinds of its job list as experimental.
+    public static JobCodeMode CodeModeJob(string id, string sessionId, double started) => new()
+    {
+        Id = id,
+        SessionId = sessionId,
+        Time = new JobTime { Started = started },
+        Status = JobStatus.Running,
+    };
+#pragma warning restore OPENCODE001
 
     public static JobImage ImageJob(string id, string sessionId, double started, JobStatus status) => new()
     {

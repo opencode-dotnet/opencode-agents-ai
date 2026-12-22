@@ -12,12 +12,14 @@ namespace OpenCode.Agents.AI.Tests.Permissions;
 
 public sealed class PermissionResponderTests
 {
+    private static readonly LocationSelector Location = new() { Directory = "test-directory" };
+
     private readonly FakeOpenCode _fake = new();
 
     [Test]
     public async Task RespondAsync_Should_Reject_With_The_No_Handler_Message_When_There_Is_No_Callback()
     {
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, onPermissionRequest: null);
+        var responder = _fake.Responder(onPermissionRequest: null);
 
         await responder.RespondAsync(Request(), CancellationToken.None);
 
@@ -39,7 +41,7 @@ public sealed class PermissionResponderTests
     public async Task RespondAsync_Should_Pass_The_Callbacks_Reply_Unchanged(string message)
     {
         var reply = Reply(message);
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (_, _) => new(reply));
+        var responder = _fake.Responder((_, _) => new(reply));
         using var cancellation = new CancellationTokenSource();
 
         await responder.RespondAsync(Request(), cancellation.Token);
@@ -65,7 +67,7 @@ public sealed class PermissionResponderTests
         var received = new List<PermissionRequest>();
         using var cancellation = new CancellationTokenSource();
         var tokens = new List<CancellationToken>();
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (input, token) =>
+        var responder = _fake.Responder((input, token) =>
         {
             received.Add(input);
             tokens.Add(token);
@@ -90,7 +92,7 @@ public sealed class PermissionResponderTests
     {
         var ids = new List<string>();
         SessionPermissionReplyRequest[] answers = [Reply("absent"), Reply("feedback")];
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
         {
             ids.Add(request.Id);
             return new(answers[ids.Count - 1]);
@@ -117,7 +119,7 @@ public sealed class PermissionResponderTests
         var child = _fake.AddSession("ses_child", grandchild ? "ses_middle" : FakeOpenCode.SessionId);
         var received = new List<string>();
         var reply = Reply("feedback");
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
         {
             received.Add(request.Id);
             return new(reply);
@@ -136,7 +138,7 @@ public sealed class PermissionResponderTests
     {
         var foreign = _fake.AddSession("ses_other", parentId: null);
         var received = new List<string>();
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
         {
             received.Add(request.Id);
             return new(Reply("absent"));
@@ -148,59 +150,6 @@ public sealed class PermissionResponderTests
         await Assert.That(received).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
         await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
         await Assert.That(Replies(foreign)).IsEmpty();
-    }
-
-    [Test]
-    [Arguments("owned", true)]
-    [Arguments("unrelated", false)]
-    [Arguments("parentless", false)]
-    [Arguments("api", false)]
-    [Arguments("transport", false)]
-    [Arguments("cancelled", true)]
-    public async Task OwnsAsync_Should_Ask_The_Server_Once_Per_Session(string scenario, bool owned)
-    {
-        using var cancellation = new CancellationTokenSource();
-        var middle = _fake.AddSession("ses_middle", scenario == "owned" ? FakeOpenCode.SessionId : null);
-        var child = _fake.AddSession("ses_child", scenario == "parentless" ? null : "ses_middle");
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, onPermissionRequest: null);
-        if (scenario is "api" or "transport" or "cancelled")
-        {
-            Exception failure = scenario switch
-            {
-                "api" => new OpenCodeApiException("lookup denied", 403, error: null, rawBody: null),
-                "transport" => new OpenCodeTransportException("lookup failed"),
-                _ => new OperationCanceledException(cancellation.Token),
-            };
-            child.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<SessionResponse>(failure));
-            if (scenario == "cancelled")
-            {
-                await cancellation.CancelOnWorkerAsync();
-                var error = await Assert.ThrowsAsync<OperationCanceledException>(async () => await responder.OwnsAsync("ses_child", cancellation.Token));
-                await Assert.That(error).IsSameReferenceAs(failure);
-                var recovered = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
-                await Assert.That(await responder.OwnsAsync("ses_child", CancellationToken.None)).IsTrue();
-                await recovered.Received(1).GetAsync(null, CancellationToken.None);
-            }
-        }
-
-        if (scenario != "cancelled")
-        {
-            await Assert.That(await responder.OwnsAsync("ses_child", cancellation.Token)).IsEqualTo(owned);
-            await Assert.That(await responder.OwnsAsync("ses_child", cancellation.Token)).IsEqualTo(owned);
-            if (scenario is "owned" or "unrelated")
-            {
-                await Assert.That(await responder.OwnsAsync("ses_middle", cancellation.Token)).IsEqualTo(owned);
-                await middle.Received(1).GetAsync(null, cancellation.Token);
-            }
-            else
-            {
-                await middle.DidNotReceive().GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
-            }
-        }
-
-        await child.Received(1).GetAsync(null, cancellation.Token);
-        await Assert.That(await responder.OwnsAsync(FakeOpenCode.SessionId, CancellationToken.None)).IsTrue();
-        await _fake.Session.DidNotReceive().GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -221,7 +170,7 @@ public sealed class PermissionResponderTests
                 entered.TrySetResult(call.Arg<SessionPermissionReplyRequest>());
                 return release.Task;
             });
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (_, _) => throw failure);
+        var responder = _fake.Responder((_, _) => throw failure);
 
         var outcome = CaptureFailureAsync(() => responder.RespondAsync(request, CancellationToken.None).AsTask());
         try
@@ -282,7 +231,7 @@ public sealed class PermissionResponderTests
         }
 
         var callbacks = new List<string>();
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
         {
             callbacks.Add(request.Id);
             return new(new SessionPermissionReplyRequest { Decision = priorReject && request.Id == "per_1" ? PermissionReply.Reject : PermissionReply.Once });
@@ -353,7 +302,7 @@ public sealed class PermissionResponderTests
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var tokens = new List<CancellationToken>();
         var target = childSession ? _fake.AddSession("ses_child", FakeOpenCode.SessionId) : _fake.Session;
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, async (_, token) =>
+        var responder = _fake.Responder(async (_, token) =>
         {
             var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             tokens.Add(token);
@@ -403,7 +352,7 @@ public sealed class PermissionResponderTests
 
         var replyFailure = new OpenCodeTransportException("rejection failed");
         FailReply(_fake.Session, "per_1", replyFailure);
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (_, _) => throw callbackFailure);
+        var responder = _fake.Responder((_, _) => throw callbackFailure);
 
         var error = await Assert.ThrowsAsync<AggregateException>(async () => await responder.RespondAsync(Request(), cancellation.Token));
 
@@ -421,7 +370,7 @@ public sealed class PermissionResponderTests
         var failure = new ObjectDisposedException("session client");
         child.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<SessionResponse>(failure));
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, onPermissionRequest: null);
+        var responder = _fake.Responder(onPermissionRequest: null);
         var request = Request(sessionId: "ses_child");
 
         var failures = new List<Exception?>();
@@ -443,8 +392,7 @@ public sealed class PermissionResponderTests
     {
         var target = childSession ? _fake.AddSession("ses_child", FakeOpenCode.SessionId) : _fake.Session;
         var request = Request(sessionId: childSession ? "ses_child" : FakeOpenCode.SessionId);
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId,
-            (_, _) => new ValueTask<SessionPermissionReplyRequest>((SessionPermissionReplyRequest)null!)); // Deliberately violates the callback's non-null contract.
+        var responder = _fake.Responder((_, _) => new ValueTask<SessionPermissionReplyRequest>((SessionPermissionReplyRequest)null!)); // Deliberately violates the callback's non-null contract.
         using var cancellation = new CancellationTokenSource();
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await responder.RespondAsync(request, cancellation.Token));
@@ -471,7 +419,7 @@ public sealed class PermissionResponderTests
         target.ReplyToPermissionAsync("per_1", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(ReplyError("not-found", "per_1"));
         var failure = new InvalidOperationException("callback failed");
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (_, _) => throw failure);
+        var responder = _fake.Responder((_, _) => throw failure);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await responder.RespondAsync(request, CancellationToken.None));
 
@@ -501,7 +449,7 @@ public sealed class PermissionResponderTests
         _fake.PendingPermissions("ses_foreign", [Request("per_foreign", "ses_foreign")]);
         var received = new List<PermissionRequest>();
         var reply = Reply("feedback");
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
         {
             received.Add(request);
             return new(reply);
@@ -533,7 +481,7 @@ public sealed class PermissionResponderTests
         _fake.Session.ReplyToPermissionAsync("per_new", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(ReplyError("not-found", "per_new"));
         var ids = new List<string>();
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
         {
             ids.Add(request.Id);
             return new(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject });
@@ -556,7 +504,7 @@ public sealed class PermissionResponderTests
         var failure = new OpenCodeTransportException("snapshot failed");
         _fake.Session.ListRequestsAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<SessionPermissionListResponse>(failure));
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, onPermissionRequest: null);
+        var responder = _fake.Responder(onPermissionRequest: null);
 
         var error = await Assert.ThrowsAsync<OpenCodeTransportException>(async () => await responder.ReconcileAsync(CancellationToken.None));
 
@@ -576,7 +524,7 @@ public sealed class PermissionResponderTests
         }
 
         var failure = new InvalidOperationException("handler failed");
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
             request.Id == "per_callback" ? throw failure : new(Reply("absent")));
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await responder.ReconcileAsync(CancellationToken.None));
@@ -620,8 +568,7 @@ public sealed class PermissionResponderTests
                 .Returns(ReplyError("not-found", "per_child"));
         }
 
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId,
-            (_, _) => outcome == "cleanup" ? throw failure : new(reply));
+        var responder = _fake.Responder((_, _) => outcome == "cleanup" ? throw failure : new(reply));
         var error = await CaptureFailureAsync(() => responder.RespondAsync(Request("per_child", "ses_child"), CancellationToken.None).AsTask());
         await responder.RespondAsync(Request("per_child", "ses_child"), CancellationToken.None);
 
@@ -655,23 +602,18 @@ public sealed class PermissionResponderTests
         var grandchild = _fake.AddSession("grandchild", "child");
         var foreign = _fake.AddSession("foreign", parentId: null);
         _fake.AddSession("negative", parentId: null);
-        var root = FakeOpenCode.SessionInfo(FakeOpenCode.SessionId, parentId: null, directory: "root-location");
-        _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(new SessionResponse { Status = 200, Session = root });
         PermissionRequest[] requests = [Request("child_b-request", "child"), Request("foreign-request", "foreign"),
             Request("root_z-request"), Request("grandchild-request", "grandchild"), Request("root_a-request"), Request("negative-request", "negative")];
         LocationPermissions(requests);
         var received = new List<PermissionRequest>();
         var reply = Reply("feedback");
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, token) =>
+        var responder = _fake.Responder((request, token) =>
         {
             received.Add(request);
             return new(reply);
         });
-        await Assert.That(await responder.OwnsAsync("negative", cancellation.Token)).IsFalse();
-        var negative = _fake.AddSession("negative", FakeOpenCode.SessionId);
 
-        await responder.ReconcileLocationAsync(_fake.Permissions, cancellation.Token);
+        await responder.ReconcileLocationAsync(_fake.Permissions, Location, cancellation.Token);
 
         await Assert.That(received.Select(request => request.Id)).IsEquivalentTo(
             ["child_b-request", "root_z-request", "grandchild-request", "root_a-request"], CollectionOrdering.Matching);
@@ -686,10 +628,8 @@ public sealed class PermissionResponderTests
         await Assert.That(ReplyIds(grandchild)).IsEquivalentTo(["grandchild-request"], CollectionOrdering.Matching);
         await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(["root_z-request", "root_a-request"], CollectionOrdering.Matching);
         await Assert.That(Replies(foreign)).IsEmpty();
-        await Assert.That(Replies(negative)).IsEmpty();
-        await negative.DidNotReceive().GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
-        await _fake.Session.Received(1).GetAsync(null, cancellation.Token);
-        await _fake.Permissions.Received(1).ListRequestsAsync(Arg.Is<PermissionRequestListRequest>(query => query.Location != null && query.Location.Directory == "root-location"), null, cancellation.Token);
+        await Assert.That(Replies(_fake.Sessions.GetSessionClient("negative"))).IsEmpty();
+        await _fake.Permissions.Received(1).ListRequestsAsync(Arg.Is<PermissionRequestListRequest>(query => query.Location == Location), null, cancellation.Token);
         await child.DidNotReceive().ListRequestsAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
         await Assert.That(_fake.Sessions.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(SessionsClient.ListSessionsAsync))).IsEmpty();
     }
@@ -706,14 +646,14 @@ public sealed class PermissionResponderTests
             .Returns(ReplyError("not-found", "fresh"));
         var ids = new List<string>();
         var reply = Reply("feedback");
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
         {
             ids.Add(request.Id);
             return new(reply);
         });
         if (!snapshotFirst) { await responder.RespondAsync(Request("shared"), CancellationToken.None); }
 
-        await responder.ReconcileLocationAsync(_fake.Permissions, CancellationToken.None);
+        await responder.ReconcileLocationAsync(_fake.Permissions, Location, CancellationToken.None);
         await responder.RespondAsync(TurnEvents.PermissionAsked("shared"), CancellationToken.None);
         await responder.RespondAsync(Request("fresh", "child"), CancellationToken.None);
 
@@ -724,11 +664,10 @@ public sealed class PermissionResponderTests
         await child.Received(1).ReplyToPermissionAsync("fresh", reply, OpenCodeRequestOptions.NoThrow, CancellationToken.None);
         await moved.DidNotReceive().GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
         await moved.DidNotReceive().ListRequestsAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
-        await _fake.Permissions.Received(1).ListRequestsAsync(Arg.Is<PermissionRequestListRequest>(query => query.Location != null && query.Location.Directory == "test-directory"), null, CancellationToken.None);
+        await _fake.Permissions.Received(1).ListRequestsAsync(Arg.Is<PermissionRequestListRequest>(query => query.Location == Location), null, CancellationToken.None);
     }
 
     [Test]
-    [Arguments("root")]
     [Arguments("list")]
     [Arguments("callback")]
     [Arguments("reply")]
@@ -746,10 +685,6 @@ public sealed class PermissionResponderTests
         var failure = new OpenCodeTransportException("location pass failed");
         var rejection = new OpenCodeTransportException("rejection failed");
         LocationPermissions([Request("first"), Request("second")]);
-        if (stage == "root")
-        {
-            _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<SessionResponse>(failure));
-        }
         if (stage == "list")
         {
             _fake.Permissions.ListRequestsAsync(Arg.Any<PermissionRequestListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -757,13 +692,13 @@ public sealed class PermissionResponderTests
         }
         if (stage is "reply" or "rejection") { FailReply(_fake.Session, "first", stage == "reply" ? failure : rejection); }
         var callbacks = new List<string>();
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (request, _) =>
+        var responder = _fake.Responder((request, _) =>
         {
             callbacks.Add(request.Id);
             return stage is "callback" or "rejection" ? throw failure : new(Reply("feedback"));
         });
 
-        var error = await CaptureFailureAsync(() => responder.ReconcileLocationAsync(_fake.Permissions, cancellation.Token).AsTask());
+        var error = await CaptureFailureAsync(() => responder.ReconcileLocationAsync(_fake.Permissions, Location, cancellation.Token).AsTask());
 
         if (stage == "rejection")
         {
@@ -773,11 +708,9 @@ public sealed class PermissionResponderTests
             await Assert.That(aggregate.InnerExceptions[1]).IsSameReferenceAs(rejection);
         }
         else { await Assert.That(error).IsSameReferenceAs(failure); }
-        string[] expected = stage is "root" or "list" ? [] : ["first"];
+        string[] expected = stage == "list" ? [] : ["first"];
         await Assert.That(callbacks).IsEquivalentTo(expected, CollectionOrdering.Matching);
         await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(expected, CollectionOrdering.Matching);
-        await _fake.Session.Received(1).GetAsync(null, cancellation.Token);
-        await Assert.That(_fake.Permissions.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(PermissionsClient.ListRequestsAsync))).IsEqualTo(stage == "root" ? 0 : 1);
         if (expected.Length != 0)
         {
             await Assert.That(Replies(_fake.Session).Single().GetArguments()[3]).IsEqualTo(stage == "reply" ? cancellation.Token : CancellationToken.None);
@@ -803,13 +736,13 @@ public sealed class PermissionResponderTests
                 return new SessionPermissionReplyResponse { Status = 204 };
             });
         }
-        var responder = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, async (request, _) =>
+        var responder = _fake.Responder(async (request, _) =>
         {
             callbacks.Add(request.Id);
             if (stage == "serial-callback" && request.Id == "first") { await HoldFirstLocationOperationAsync(entered, releases); }
             return reply;
         });
-        var outcome = CaptureFailureAsync(() => responder.ReconcileLocationAsync(_fake.Permissions, CancellationToken.None).AsTask());
+        var outcome = CaptureFailureAsync(() => responder.ReconcileLocationAsync(_fake.Permissions, Location, CancellationToken.None).AsTask());
         try
         {
             await Assert.That(await Task.WhenAny(entered.Task, outcome)).IsSameReferenceAs(entered.Task);

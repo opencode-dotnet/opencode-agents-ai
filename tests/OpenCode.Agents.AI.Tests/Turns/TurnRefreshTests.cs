@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using NSubstitute;
-using OpenCode.Agents.AI.Permissions;
 using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
@@ -12,6 +11,8 @@ namespace OpenCode.Agents.AI.Tests.Turns;
 
 public sealed class TurnRefreshTests
 {
+    private static readonly RunPrompt Prompt = new(FakeOpenCode.SessionId, "msg_prompt", 1);
+
     private readonly FakeOpenCode _fake = new();
     private readonly TurnEventMapper _mapper = new("agent_test", "msg_prompt");
 
@@ -38,17 +39,17 @@ public sealed class TurnRefreshTests
         });
         _fake.TracePermissionReply("pending", trace);
         _fake.TraceStoredMessages(trace, () => Page([TurnEvents.StoredUser("msg_prompt")]));
-        var permissions = new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, (_, _) => new(reply));
-        var refresh = new TurnRefresh(_fake.Client, FakeOpenCode.SessionId, "msg_prompt", permissions, _mapper);
+        var permissions = _fake.Responder((_, _) => new(reply));
+        var refresh = new TurnRefresh(_fake.Client, Prompt, permissions, _fake.Forms(), _mapper);
 
         if (listFails)
         {
-            var error = await Assert.ThrowsAsync<OpenCodeTransportException>(async () => await refresh.RefreshAsync(delivered: false, cancellation.Token));
+            var error = await Assert.ThrowsAsync<OpenCodeTransportException>(async () => await refresh.RefreshAsync(cancellation.Token));
             await Assert.That(error).IsSameReferenceAs(failure);
         }
         else
         {
-            await refresh.RefreshAsync(delivered: false, cancellation.Token);
+            await refresh.RefreshAsync(cancellation.Token);
             await permissions.RespondAsync(TurnEvents.PermissionAsked("pending"), cancellation.Token);
             await _fake.Session.Received(1).ReplyToPermissionAsync("pending", reply, OpenCodeRequestOptions.NoThrow, cancellation.Token);
         }
@@ -103,27 +104,26 @@ public sealed class TurnRefreshTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
-    public async Task RefreshAsync_Should_Not_Start_Recovery_While_The_Prompt_Is_Queued(bool found, bool delivered)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RefreshAsync_Should_Not_Start_Recovery_While_The_Prompt_Is_Queued(bool found)
     {
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(Page(found ? [TurnEvents.StoredUser("msg_prompt")] : []));
 
-        var result = await Refresh().RefreshAsync(delivered, CancellationToken.None);
-        var delta = _mapper.MapUpdates(TurnEvents.Text("mid"));
-        var ended = _mapper.MapUpdates(TurnEvents.TextEnded("whole"));
+        var result = await Refresh().RefreshAsync(CancellationToken.None);
+        var delta = _mapper.Map(TurnEvents.Text("mid"));
+        var ended = _mapper.Map(TurnEvents.TextEnded("whole"));
 
         await Assert.That(result.Delivered).IsEqualTo(found);
         await Assert.That(result.Open).IsEqualTo(found);
         await Assert.That(result.Updates).IsEmpty();
         string[] expected = found ? [] : ["mid"];
-        await Assert.That(delta.SelectMany(update => update.Contents).OfType<TextContent>().Select(content => content.Text))
+        await Assert.That(delta.Contents.OfType<TextContent>().Select(content => content.Text))
             .IsEquivalentTo(expected, CollectionOrdering.Matching);
         if (found)
         {
-            await Assert.That(ended.SelectMany(update => update.Contents).OfType<TextContent>().Select(content => content.Text)).IsEquivalentTo(["whole"], CollectionOrdering.Matching);
+            await Assert.That(ended.Contents.OfType<TextContent>().Select(content => content.Text)).IsEquivalentTo(["whole"], CollectionOrdering.Matching);
         }
     }
 
@@ -177,8 +177,7 @@ public sealed class TurnRefreshTests
         }
     }
 
-    private TurnRefresh Refresh() => new(_fake.Client, FakeOpenCode.SessionId, "msg_prompt",
-        new PermissionResponder(_fake.Sessions, FakeOpenCode.SessionId, onPermissionRequest: null), _mapper);
+    private TurnRefresh Refresh() => new(_fake.Client, Prompt, _fake.Responder(onPermissionRequest: null), _fake.Forms(), _mapper);
 
     private static IEnumerable<string> Texts(TurnRefreshResult result) => result.Updates.SelectMany(update => update.Contents).OfType<TextContent>().Select(content => content.Text);
 

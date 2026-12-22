@@ -272,7 +272,9 @@ This product's critical rules:
 - A tool result closes its call.
 - With no callback a permission request is rejected.
 - The callback's reply reaches OpenCode unchanged.
-- A cancelled run interrupts the turn on the server.
+- A run that does not finish by itself takes its prompt back or stops its turn and jobs on the server.
+- A run whose session stops before it takes the prompt throws.
+- A question or a form of the run's own sessions never holds it.
 - A reconnect recovers pending owned permission requests through one root-location list.
 - A turn that the live stream missed is recovered from the stored messages after the exact prompt.
 - Recovery does not duplicate semantic text, reasoning, calls, results or usage across snapshot/live overlap.

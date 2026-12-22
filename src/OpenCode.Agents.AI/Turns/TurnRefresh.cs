@@ -1,60 +1,55 @@
+using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Permissions;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.Turns;
 
-internal sealed class TurnRefresh(OpenCodeClient client, string sessionId, string promptId,
-    PermissionResponder permissions, TurnEventMapper mapper)
+internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
+    PermissionResponder permissions, FormResponder forms, TurnEventMapper mapper)
 {
-    public async ValueTask<TurnRefreshResult> RefreshAsync(bool delivered, CancellationToken cancellationToken)
+    /// <summary>Answers what was asked while the stream was away, then reads the stored messages.</summary>
+    public async ValueTask<TurnRefreshResult> RefreshAsync(CancellationToken cancellationToken)
     {
-        await permissions.ReconcileLocationAsync(client.Permissions, cancellationToken).ConfigureAwait(false);
-        var messages = await ReadMessagesAsync(cancellationToken).ConfigureAwait(false);
-        if (delivered || messages is not null) { mapper.BeginRecovery(); }
-        return Reconcile(messages);
+        var root = await client.Sessions.GetSessionClient(prompt.SessionId).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        var location = new LocationSelector { Directory = root.Session.Location.Directory };
+        await permissions.ReconcileLocationAsync(client.Permissions, location, cancellationToken).ConfigureAwait(false);
+        await forms.ReconcileLocationAsync(location, cancellationToken).ConfigureAwait(false);
+        return await ReadAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async ValueTask<TurnRefreshResult> ReadAsync(CancellationToken cancellationToken) =>
-        Reconcile(await ReadMessagesAsync(cancellationToken).ConfigureAwait(false));
-
-    private async ValueTask<List<ISessionMessageInfo>?> ReadMessagesAsync(CancellationToken cancellationToken)
+    /// <summary>Reads the stored messages back to the run's prompt.</summary>
+    public async ValueTask<TurnRefreshResult> ReadAsync(CancellationToken cancellationToken)
     {
-        var session = client.Sessions.GetSessionClient(sessionId);
         var messages = new List<ISessionMessageInfo>();
-        string? cursor = null;
-        do
+        var newestFirst = client.Sessions.GetSessionClient(prompt.SessionId).EnumerateMessagesAsync(
+            new SessionMessageListRequest { Limit = 200, Order = ListOrder.Descending }, cancellationToken: cancellationToken);
+        await foreach (var message in newestFirst.ConfigureAwait(false))
         {
-            var response = await session.ListMessagesAsync(new SessionMessageListRequest
+            messages.Add(message);
+            if (message is SessionMessageUser user && user.Id == prompt.Id)
             {
-                Limit = 200,
-                Order = cursor is null ? ListOrder.Descending : null,
-                Cursor = cursor,
-            }, cancellationToken: cancellationToken).ConfigureAwait(false);
-            foreach (var message in response.Messages)
-            {
-                if (message is SessionMessageUser user && user.Id == promptId)
-                {
-                    messages.Reverse();
-                    return messages;
-                }
-                messages.Add(message);
+                messages.Reverse();
+                return Reconcile(messages);
             }
-            cursor = response.Cursor.Next;
-        } while (cursor is not null);
-        return null;
+        }
+        // The prompt is still queued.
+        var end = messages.OfType<SessionMessageIdle>().FirstOrDefault(idle => idle.Time.Created >= prompt.AdmittedAt);
+        return new(false, false, 0, false, [], end is null ? null : TurnOutcome.FailureBeforeDelivery(end));
     }
 
-    private TurnRefreshResult Reconcile(List<ISessionMessageInfo>? messages)
+    private TurnRefreshResult Reconcile(List<ISessionMessageInfo> messages)
     {
-        if (messages is null) { return new(false, false, false, [], null); }
-        var open = true;
+        // Live events for the same content can still arrive.
+        mapper.BeginRecovery();
+        var open = false;
+        var openedAt = 0d;
         var originalEnded = false;
         Exception? failure = null;
         var selected = new List<ISessionMessageInfo>();
         foreach (var message in messages)
         {
-            open |= BackgroundNotice.Is(message);
+            if (!open && OpenedAt(message) is { } created) { (open, openedAt) = (true, created); }
             if (!open) { continue; }
             selected.Add(message);
             if (message.Type != "idle") { continue; }
@@ -62,6 +57,13 @@ internal sealed class TurnRefresh(OpenCodeClient client, string sessionId, strin
             originalEnded = true;
             failure ??= TurnOutcome.Failure(message);
         }
-        return new(true, open, originalEnded, mapper.Reconcile(selected), failure);
+        return new(true, open, openedAt, originalEnded, mapper.Reconcile(selected), failure);
     }
+
+    private double? OpenedAt(ISessionMessageInfo message) => message switch
+    {
+        SessionMessageUser user when user.Id == prompt.Id => user.Time.Created,
+        SessionMessageSynthetic notice when BackgroundNotice.Is(notice) => notice.Time.Created,
+        _ => null,
+    };
 }

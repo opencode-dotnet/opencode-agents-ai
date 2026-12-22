@@ -15,11 +15,9 @@ internal sealed class RunTags(Activity? activity)
         activity?.SetTag("opencode.model.provider_id", model.ProviderId);
     }
 
-    public void Cost(double stepCost)
+    public void StepCost(double cost)
     {
-        _cost += stepCost;
+        _cost += cost;
         activity?.SetTag("opencode.cost", _cost);
     }
-
-    public void ServerVersion(string version) => activity?.SetTag("opencode.server.version", version);
 }

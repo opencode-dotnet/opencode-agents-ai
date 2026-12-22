@@ -10,11 +10,8 @@ public sealed class SdkExperimentalSurfaceTests
     public async Task Sdk_Should_Keep_The_Providers_Canonical_Experimental_Usage_Marked()
     {
         var assembly = typeof(OpenCodeClient).Assembly;
-        using var stream = typeof(SdkExperimentalSurfaceTests).Assembly.GetManifestResourceStream("Fixtures.AgentIntegration.md")
-            ?? throw new InvalidOperationException("The canonical agent integration resource was not embedded.");
-        using var reader = new StreamReader(stream);
-        var document = await reader.ReadToEndAsync();
-        var section = document.IndexOf("### Experimental SDK declarations used by the provider", StringComparison.Ordinal);
+        var document = await ReadCanonAsync();
+        var section = document.IndexOf("## Experimental SDK declarations used by the provider", StringComparison.Ordinal);
         await Assert.That(section).IsGreaterThanOrEqualTo(0);
         var start = document.IndexOf("```text", section, StringComparison.Ordinal) + "```text".Length;
         var end = document.IndexOf("```", start, StringComparison.Ordinal);
@@ -25,6 +22,8 @@ public sealed class SdkExperimentalSurfaceTests
             "OpenCode.Sdk.ExperimentalClient",
             "OpenCode.Sdk.ExperimentalJobListRequest",
             "OpenCode.Sdk.ExperimentalJobListResponse",
+            "OpenCode.Sdk.ExperimentalJobCancelRequest",
+            "OpenCode.Sdk.ExperimentalJobCancelResponse",
             "OpenCode.Sdk.ExperimentalSessionWaitResponse",
         ], CollectionOrdering.Matching);
 
@@ -43,6 +42,23 @@ public sealed class SdkExperimentalSurfaceTests
                     .Because($"{message} Expected OPENCODE001; actual diagnostic ids: {string.Join(", ", marker.ConstructorArguments.Select(argument => argument.Value))}.");
             }
         }
+    }
+
+    /// <summary>A new SDK version can bring a new OpenCode release, and the behaviour copied from it has to be checked again.</summary>
+    [Test]
+    public async Task Canon_Should_Name_The_Sdk_Version_That_Its_Copied_Behaviour_Was_Checked_Against()
+    {
+        var version = typeof(OpenCodeClient).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0]; // Every SDK build sets it.
+
+        await Assert.That(await ReadCanonAsync()).Contains($"Checked against OpenCodeDotNet.Sdk {version}, which is built for OpenCode ", StringComparison.Ordinal);
+    }
+
+    private static async Task<string> ReadCanonAsync()
+    {
+        using var stream = typeof(SdkExperimentalSurfaceTests).Assembly.GetManifestResourceStream("Fixtures.AgentIntegration.md")
+            ?? throw new InvalidOperationException("The canonical agent integration resource was not embedded.");
+        using var reader = new StreamReader(stream);
+        return await reader.ReadToEndAsync();
     }
 
     private static MemberInfo Resolve(Assembly assembly, string name)

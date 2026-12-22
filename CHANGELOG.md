@@ -8,13 +8,12 @@ Each released version links straight to its GitHub Release tag.
 - Added `OpenCodeAgent` for Microsoft Agent Framework workflows, with regular and streaming
   runs, session reuse and resume by ID, a permission callback and tags on the caller's activity.
   A run waits for the background work that its prompt starts and returns the answers that follow it.
-  It ends with an error when the server goes away and does not come back.
-- Updated `OpenCodeDotNet.Sdk` to 2.2.0, which pins OpenCode 2.6.6. Callers own the run's deadline.
-  It also masks sensitive ticket, secret and authorization values in affected models' `ToString()` output.
-- The agent waits for listed child jobs even after rejecting a permission request without feedback.
-  OpenCode now treats a turn stopped by that rejection as a user interruption and tries to notify the parent.
-- If a permission callback fails, the agent rejects without sending feedback to the model.
-  With no callback configured, it still sends an explanation.
+  It throws when the session fails, also before it took the prompt, and when the server goes away and
+  does not come back. A run that is cancelled, abandoned or failed stops its work on the server.
+- A question of the agent is cancelled and the model goes on without an answer. Any other form is
+  cancelled and fails the run.
+- The usage follows Microsoft Agent Framework's counting, and each message has its step's cost.
+- Uses `OpenCodeDotNet.Sdk` 2.2.0, which is built for OpenCode 2.6.6.
 - Updated the downlevel `System.Text.Json` pin to 10.0.16 to address
   [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
   [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89).

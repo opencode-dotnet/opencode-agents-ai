@@ -1,5 +1,9 @@
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using NSubstitute;
+using OpenCode.Agents.AI.Forms;
+using OpenCode.Agents.AI.Permissions;
+using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
 
@@ -8,11 +12,12 @@ namespace OpenCode.Agents.AI.Tests.Support;
 internal sealed class FakeOpenCode
 {
     public const string SessionId = "ses_test";
-    public const string DefaultServerVersion = "2.3.0";
 
     private readonly Channel<IEvent> _bus = Channel.CreateUnbounded<IEvent>();
     private readonly Dictionary<string, string> _prompts = new(StringComparer.Ordinal);
-    private readonly Channel<EventConnectionState> _connection = Channel.CreateUnbounded<EventConnectionState>();
+    private readonly Dictionary<string, IReadOnlyList<FormInfo>> _forms = new(StringComparer.Ordinal);
+    private IReadOnlyList<FormInfo> _locationForms = [];
+    private readonly Channel<(EventConnectionState State, TaskCompletionSource<bool> Seen)> _connection = Channel.CreateUnbounded<(EventConnectionState, TaskCompletionSource<bool>)>();
 
     public FakeOpenCode()
     {
@@ -22,16 +27,14 @@ internal sealed class FakeOpenCode
         var events = Substitute.For<EventsClient>();
         Client.Sessions.Returns(Sessions);
         Client.Events.Returns(events);
-        Server = Substitute.For<ServerClient>();
-        Client.Server.Returns(Server);
-        Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(ServerInfo(DefaultServerVersion));
         Permissions = Substitute.For<PermissionsClient>();
         Client.Permissions.Returns(Permissions);
         Permissions.ListRequestsAsync(Arg.Any<PermissionRequestListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new PermissionRequestListResponse { Status = 200, Requests = [], Location = new LocationPublicRef { Directory = "test-directory" } });
-        Shells = Substitute.For<ShellsClient>();
-        Client.Shells.Returns(Shells);
-        AddShell("shell_test");
+        var forms = Substitute.For<FormsClient>();
+        Client.Forms.Returns(forms);
+        forms.ListFormsAsync(Arg.Any<FormListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new FormListResponse { Status = 200, Forms = _locationForms, Location = new LocationPublicRef { Directory = "test-directory" } });
 #pragma warning disable OPENCODE001 // OpenCodeClient.Experimental and ExperimentalClient expose the SDK's experimental mocking seam.
         Experimental = Substitute.For<ExperimentalClient>();
         Client.Experimental.Returns(Experimental);
@@ -39,6 +42,8 @@ internal sealed class FakeOpenCode
             .Returns(new ExperimentalJobListResponse { Status = 200, Jobs = [] });
         Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new ExperimentalSessionWaitResponse { Status = 204 });
+        Experimental.CancelJobAsync(Arg.Any<string>(), Arg.Any<ExperimentalJobCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new ExperimentalJobCancelResponse { Status = 204 });
 #pragma warning restore OPENCODE001 // OpenCodeClient.Experimental and ExperimentalClient arrangement ends here.
         Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal));
         Sessions.CreateSessionAsync(Arg.Any<SessionCreateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -49,7 +54,7 @@ internal sealed class FakeOpenCode
             });
         events.SubscribeAsync(Arg.Any<EventSubscribeRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(call => _bus.Reader.ReadAllAsync(call.Arg<CancellationToken>()));
-        events.WatchConnectionAsync(Arg.Any<CancellationToken>()).Returns(call => _connection.Reader.ReadAllAsync(call.Arg<CancellationToken>()));
+        events.WatchConnectionAsync(Arg.Any<CancellationToken>()).Returns(call => WatchConnectionAsync(call.Arg<CancellationToken>()));
         Emit(TurnEvents.Connected());
         OnPrompt(request => [TurnEvents.Delivered(PromptId(request)), TurnEvents.Succeeded()]);
     }
@@ -60,20 +65,7 @@ internal sealed class FakeOpenCode
 
     public SessionClient Session { get; }
 
-    public ServerClient Server { get; }
-
-    public ShellsClient Shells { get; }
-
     public PermissionsClient Permissions { get; }
-
-    public ShellClient AddShell(string shellId)
-    {
-        var client = Substitute.For<ShellClient>();
-        Shells.GetShellClient(shellId).Returns(client);
-        client.RemoveAsync(Arg.Any<ShellRemoveRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(new ShellRemoveResponse { Status = 204 });
-        return client;
-    }
 
 #pragma warning disable OPENCODE001 // ExperimentalClient is the documented experimental test seam.
     public ExperimentalClient Experimental { get; }
@@ -93,12 +85,29 @@ internal sealed class FakeOpenCode
             .Returns(new SessionInboxListResponse { Status = 200, Inbox = [] });
         client.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ => StoredMessages(sessionId));
+        // The SDK's own paging over the listed pages.
+        client.When(session => session.EnumerateMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())).CallBase();
+        client.GetMessageAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<SessionMessageResponse>(new OpenCodeApiException("not found", 404, null, null)));
+        client.ListFormsAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new SessionFormListResponse { Status = 200, Forms = _forms.GetValueOrDefault(sessionId, []) });
+        client.CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionFormCancelResponse { Status = 204 });
         client.CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInboxCancelResponse { Status = 204 });
         client.InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInterruptResponse { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } });
         return client;
     }
+
+    public PermissionResponder Responder(Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest) =>
+        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest);
+
+    public FormResponder Forms() => new(Client, SessionId, new SessionOwnership(Sessions, SessionId));
+
+    public void PendingForm(FormInfo form) => _forms[form.SessionId] = [form];
+
+    public void PendingLocationForm(FormInfo form) => _locationForms = [form];
 
     public void OnPrompt(Func<SessionPromptRequest, IEnumerable<IEvent>> turn) => OnPrompt(turn, admittedAt: 1);
 
@@ -117,20 +126,22 @@ internal sealed class FakeOpenCode
                     writer.TryWrite(item);
                 }
 
-                return new SessionPromptResponse
-                {
-                    Status = 200,
-                    Prompt = new SessionInboxUser
-                    {
-                        Id = PromptId(request),
-                        SessionId = sessionId,
-                        Time = new SessionInboxUserTime { Created = admittedAt },
-                        Payload = new SessionInboxUserPayload { Text = request.Text },
-                        Delivery = SessionInboxDelivery.Queue,
-                    },
-                };
+                return Admission(request, admittedAt, sessionId);
             });
     }
+
+    public static SessionPromptResponse Admission(SessionPromptRequest request, double admittedAt = 1, string sessionId = SessionId) => new()
+    {
+        Status = 200,
+        Prompt = new SessionInboxUser
+        {
+            Id = PromptId(request),
+            SessionId = sessionId,
+            Time = new SessionInboxUserTime { Created = admittedAt },
+            Payload = new SessionInboxUserPayload { Text = request.Text },
+            Delivery = SessionInboxDelivery.Queue,
+        },
+    };
 
     /// <summary>Stores a prompt whose turn ended without content, so a run's read of the stored messages adds nothing.</summary>
     public void StoredTurn(string promptId, string sessionId = SessionId) => _prompts[sessionId] = promptId;
@@ -143,8 +154,22 @@ internal sealed class FakeOpenCode
         Cursor = new ListCursor(),
     };
 
-    public void ConnectionFailed(int attempt, Exception? error) =>
-        _connection.Writer.TryWrite(new EventConnectionState(EventConnectionStatus.Reconnecting, attempt, error));
+    /// <summary>Completes when the run has seen the failed attempt and watches on.</summary>
+    public Task ConnectionFailedAsync(int attempt, Exception? error)
+    {
+        var seen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _connection.Writer.TryWrite((new EventConnectionState(EventConnectionStatus.Reconnecting, attempt, error), seen));
+        return seen.Task;
+    }
+
+    private async IAsyncEnumerable<EventConnectionState> WatchConnectionAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var (state, seen) in _connection.Reader.ReadAllAsync(cancellationToken))
+        {
+            yield return state;
+            seen.TrySetResult(true);
+        }
+    }
 
     public void Emit(IEvent @event) => _bus.Writer.TryWrite(@event);
 
@@ -187,18 +212,6 @@ internal sealed class FakeOpenCode
 
     private static string PromptId(SessionPromptRequest request) =>
         request.Id.Value ?? throw new InvalidOperationException("The prompt must provide its id.");
-
-    public static ServerInfoResponse ServerInfo(string version) => new()
-    {
-        Status = 200,
-        ServerInfo = new ServerInfo
-        {
-            Version = version,
-            Pid = 1,
-            Urls = [],
-            Paths = new ServerInfoPaths { Tmp = "test-tmp" },
-        },
-    };
 
     internal static SessionInfo SessionInfo(string sessionId, string? parentId, string directory = "test-directory") => new()
     {

@@ -31,7 +31,6 @@ internal static partial class OpenCodeAgentJsonUtilities
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         NumberHandling = JsonNumberHandling.AllowReadingFromString)]
     [JsonSerializable(typeof(OpenCodeAgentSession))]
-    [JsonSerializable(typeof(Dictionary<string, object?>))]
     [ExcludeFromCodeCoverage]
     private sealed partial class JsonContext : JsonSerializerContext;
 }

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Permissions;
 using OpenCode.Agents.AI.Telemetry;
 using OpenCode.Agents.AI.Turns;
@@ -25,8 +26,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     private readonly string _description;
     private readonly OpenCodeAgentOptions _options;
     private readonly bool _ownsClient;
-    private readonly Lock _serverVersionLock = new();
-    private Task<string?>? _serverVersion;
+
+    /// <summary>How long a queued message may wait for its turn to start; OpenCode's own client waits as long.</summary>
+    internal TimeSpan InboxGrace { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>Initializes a new instance of the <see cref="OpenCodeAgent"/> class.</summary>
     /// <param name="client">The OpenCode client used to interact with the server.</param>
@@ -103,17 +105,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException($"The provided session type '{session.GetType().Name}' is not compatible with this agent. Only sessions of type '{nameof(OpenCodeAgentSession)}' can be used by this agent.");
         }
 
-        var client = await GetSessionClientAsync(typedSession, cancellationToken).ConfigureAwait(false);
+        var sessionId = typedSession.SessionId ??= await CreateServerSessionAsync(cancellationToken).ConfigureAwait(false);
         var tags = new RunTags(activity);
-        tags.Session(typedSession.SessionId!); // GetSessionClientAsync assigns the session id before returning.
-        if (activity is not null)
-        {
-            var version = await GetServerVersionAsync(cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (version is not null) { tags.ServerVersion(version); }
-        }
-
-        var permissions = new PermissionResponder(_client.Sessions, typedSession.SessionId!, _options.OnPermissionRequest); // The resolved session has an id.
+        tags.Session(sessionId);
         var pump = EventPump.Start(_client.Events, cancellationToken);
         await using var pumpLifetime = pump.ConfigureAwait(false);
         if (!await pump.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)
@@ -122,22 +116,28 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException("The event stream did not start with a server.connected frame.");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";
-        var admission = await client.PromptAsync(new SessionPromptRequest
+        // Not the caller's token: a request that stops halfway leaves open whether the server took the prompt.
+        var admission = await _client.Sessions.GetSessionClient(sessionId).PromptAsync(new SessionPromptRequest
         {
             Id = promptId,
             Text = string.Join('\n', texts),
             Delivery = SessionInboxDelivery.Queue,
-        }, cancellationToken: cancellationToken).ConfigureAwait(false);
-        var cancellation = new RunCancellation(_client, typedSession.SessionId!, promptId, admission.Prompt.Time.Created); // Successful admission has assigned the session id.
+        }, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+        var prompt = new RunPrompt(sessionId, promptId, admission.Prompt.Time.Created);
+        var ownership = new SessionOwnership(_client.Sessions, sessionId);
+        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest);
+        var forms = new FormResponder(_client, sessionId, ownership);
         var mapper = new TurnEventMapper(Id, promptId);
-        var refresh = new TurnRefresh(_client, typedSession.SessionId!, promptId, permissions, mapper); // Admission has assigned the session id.
+        var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
+        var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, tags);
         try
         {
-            var jobs = new BackgroundJobs(_client, typedSession.SessionId!, admission.Prompt.Time.Created, permissions, cancellationToken); // Admission has assigned the session id.
             await using var jobsLifetime = jobs.ConfigureAwait(false);
-            var reader = new TurnReader(mapper, permissions, refresh, jobs, cancellation, typedSession.SessionId!, promptId, tags); // Admission has assigned the session id.
+            cancellationToken.ThrowIfCancellationRequested();
             await permissions.ReconcileAsync(cancellationToken).ConfigureAwait(false);
+            await forms.ReconcileAsync(cancellationToken).ConfigureAwait(false);
             await foreach (var update in reader.ReadAsync(pump.Reader, cancellationToken).ConfigureAwait(false))
             {
                 yield return update;
@@ -145,10 +145,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         }
         finally
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                await cancellation.CancelAsync().ConfigureAwait(false);
-            }
+            // The caller cancelled or stopped reading, or the run failed on this side: nothing of it may go on unattended.
+            if (!reader.Finished) { await new RunCancellation(_client, prompt).CancelAsync(reader.Delivered).ConfigureAwait(false); }
         }
     }
 
@@ -182,52 +180,10 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         return default;
     }
 
-    private async Task<SessionClient> GetSessionClientAsync(OpenCodeAgentSession session, CancellationToken cancellationToken)
+    private async Task<string> CreateServerSessionAsync(CancellationToken cancellationToken)
     {
-        if (session.SessionId is null)
-        {
-            var created = await _client.Sessions.CreateSessionAsync(CreateSessionRequest(), cancellationToken: cancellationToken).ConfigureAwait(false);
-            session.SessionId = created.Session.Id;
-        }
-
-        return _client.Sessions.GetSessionClient(session.SessionId);
-    }
-
-    private async Task<string?> GetServerVersionAsync(CancellationToken cancellationToken)
-    {
-        TaskCompletionSource<string?>? owner = null;
-        Task<string?> shared;
-        lock (_serverVersionLock)
-        {
-            if (_serverVersion is null)
-            {
-                // Publish first so a synchronous callback from the SDK can re-enter and share this lookup.
-                owner = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                _serverVersion = owner.Task;
-            }
-            shared = _serverVersion;
-        }
-
-        if (owner is not null)
-        {
-            var version = await ReadServerVersionAsync(cancellationToken).ConfigureAwait(false);
-            owner.SetResult(version);
-        }
-        return await shared.ConfigureAwait(false);
-    }
-
-    private async Task<string?> ReadServerVersionAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            var response = await _client.Server.GetInfoAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-            return response.ServerInfo.Version;
-        }
-        // slopwatch-ignore: SW003 Best-effort version lookup: an unsuccessful request leaves the optional server version tag absent.
-        catch (Exception)
-        {
-            return null;
-        }
+        var created = await _client.Sessions.CreateSessionAsync(CreateSessionRequest(), cancellationToken: cancellationToken).ConfigureAwait(false);
+        return created.Session.Id;
     }
 
     private SessionCreateRequest CreateSessionRequest()
