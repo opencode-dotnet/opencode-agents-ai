@@ -124,6 +124,13 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(messages);
+#pragma warning disable MEAI001 // MAF marks its continuation tokens as experimental.
+        if (options?.ContinuationToken is not null)
+#pragma warning restore MEAI001
+        {
+            throw new NotSupportedException(
+                "An OpenCode agent never gives a continuation token, so this one belongs to another agent. Run without it.");
+        }
         return RunTurnAsync(messages, session, cancellationToken);
     }
 

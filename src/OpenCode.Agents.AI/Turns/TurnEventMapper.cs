@@ -30,7 +30,19 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
     public AgentResponseUpdate Map(IEvent current)
     {
         var origin = EventOrigin.Of(current);
-        return Update(Content(current) ?? new AIContent(), current, origin.MessageId, origin.Created);
+        var content = Content(current);
+        var update = Update(content ?? new AIContent(), current, origin.MessageId, origin.Created);
+        // MAF keeps the last reason it sees, so an event that comes again must not bring its reason again.
+        if (content is UsageContent)
+        {
+            update.FinishReason = Reason(current switch
+            {
+                SessionStepEnded ended => ended.Data.Finish.Value,
+                SessionStepFailed failed => failed.Data.Finish,
+                _ => null,
+            });
+        }
+        return update;
     }
 
     public IReadOnlyList<AgentResponseUpdate> Reconcile(IReadOnlyList<ISessionMessageInfo> messages)
@@ -55,14 +67,17 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
                         break;
                 }
             }
-            if (assistant.Finish is not null && assistant.Tokens is { } tokens)
+            if (assistant.Finish is { } finish && assistant.Tokens is { } tokens)
             {
-                Add(Usage(assistant.Id, tokens, assistant.Cost), assistant);
+                Add(Usage(assistant.Id, tokens, assistant.Cost), assistant, Reason(finish.Value));
             }
 
-            void Add(AIContent? content, object raw)
+            void Add(AIContent? content, object raw, ChatFinishReason? reason = null)
             {
-                if (content is not null) { updates.Add(Update(content, raw, assistant.Id, assistant.Time.Created)); }
+                if (content is null) { return; }
+                var update = Update(content, raw, assistant.Id, assistant.Time.Created);
+                update.FinishReason = reason;
+                updates.Add(update);
             }
         }
         return updates;
@@ -204,6 +219,15 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
             AdditionalProperties = cost is { } dollars ? new() { [CostKey] = dollars } : null,
         };
     }
+
+    /// <summary>Why a model step ended: two of OpenCode's words are spelled differently in the framework.</summary>
+    private static ChatFinishReason? Reason(string? finish) => finish switch
+    {
+        null or "" => null,
+        SessionStepEndedDataFinish.Values.ToolCalls => ChatFinishReason.ToolCalls,
+        SessionStepEndedDataFinish.Values.ContentFilter => ChatFinishReason.ContentFilter,
+        _ => new ChatFinishReason(finish),
+    };
 
     private static long Count(double tokens) => (long)Math.Round(tokens, MidpointRounding.AwayFromZero);
 

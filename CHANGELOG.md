@@ -12,7 +12,9 @@ Each released version links straight to its GitHub Release tag.
   does not come back. A run that is cancelled, abandoned or failed stops its work on the server.
 - A question of the agent is cancelled and the model goes on without an answer. Any other form is
   cancelled and fails the run.
-- The usage follows Microsoft Agent Framework's counting, and each message has its step's cost.
+- The usage follows Microsoft Agent Framework's counting, and each message has its step's cost. The
+  response's `FinishReason` is the one of the last model step.
+- A run refuses a `ContinuationToken`, because the agent never gives one.
 - Message attachments go with the prompt: `DataContent`, and `UriContent` with a `file:` or `data:` URI.
 - `client.AsAIAgent(...)` creates the agent, with the parameters of Microsoft's GitHub Copilot provider.
 - `tools` gives the model the application's own functions, and `ApprovalRequiredAIFunction` makes

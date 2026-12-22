@@ -352,6 +352,9 @@ Each run sets it, because another agent can have used the session in between. An
   token counts, which would lose it here.
 - A failed step counts when the model had answered, for example before a refused permission. The work of
   subagents is not counted.
+- `FinishReason` is why a model step ended, on the same update as its usage. The response has the one of
+  the last step. MAF spells `tool-calls` and `content-filter` with an underscore; every other reason,
+  `unknown` too, is passed on as OpenCode reports it.
 - `CreatedAt` is the time at which OpenCode recorded the event. Updates for a few
   short-lived events, such as a tool's progress, have none: the SDK exposes their time only per type.
 
@@ -402,7 +405,10 @@ There are no paths, URLs, host names or contents in the tags.
 
 ## Not supported
 
-`AgentRunOptions` is ignored, `ResponseFormat` included, as in Microsoft's provider.
+`AgentRunOptions` is ignored, `ResponseFormat` included, as in Microsoft's provider, with one exception:
+a `ContinuationToken` is refused with an exception before the run changes anything. This agent never gives
+one, so the token belongs to another agent. With `AllowBackgroundResponses` the run still returns the
+complete answer and no token.
 
 ## Behaviour copied from OpenCode
 

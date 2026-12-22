@@ -339,6 +339,33 @@ public sealed class TurnEventMapperTests
     }
 
     [Test]
+    [Arguments("stop", "stop")]
+    [Arguments("length", "length")]
+    [Arguments("tool-calls", "tool_calls")]
+    [Arguments("content-filter", "content_filter")]
+    [Arguments("error", "error")]
+    [Arguments("unknown", "unknown")] // Without it, the response would keep the reason of an earlier step.
+    public async Task Map_Should_Give_The_Steps_Finish_Reason_In_The_Frameworks_Words(string reported, string expected)
+    {
+        var ended = (SessionStepEnded)TurnEvents.StepEnded(1, 1, 0, 0, 0);
+
+        var update = _mapper.Map(ended with { Data = ended.Data with { Finish = reported } });
+
+        await Assert.That(update.FinishReason?.Value).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Map_Should_Give_The_Finish_Reason_Of_A_Failed_Step()
+    {
+        var failed = TurnEvents.StepFailed(new TokenUsageInfo { Input = 1, Output = 1, Reasoning = 0, Cache = new TokenUsageInfoCache { Read = 0, Write = 0 } },
+            0, "msg_assistant", new SessionStructuredError { Type = "content-filter", Message = "Refused." });
+
+        var update = _mapper.Map(failed with { Data = failed.Data with { Finish = "content-filter" } });
+
+        await Assert.That(update.FinishReason).IsEqualTo(ChatFinishReason.ContentFilter);
+    }
+
+    [Test]
     public async Task Reconcile_Should_Recover_Usage_Once_Per_Assistant()
     {
         var step = (SessionStepEnded)TurnEvents.StepEnded(10.6, 4.4, 2.5, 3.5, 0.01);
@@ -363,8 +390,11 @@ public sealed class TurnEventMapperTests
         await Assert.That(content.RawRepresentation).IsSameReferenceAs(a2);
         await Assert.That(updates.Single().MessageId).IsEqualTo("a2");
         await Assert.That(updates.Single().Role).IsEqualTo(ChatRole.Assistant);
-        var buffered = step with { Data = step.Data with { AssistantMessageId = "a2" } };
-        var raw = _mapper.Map(buffered).Contents.Single();
+        await Assert.That(updates.Single().FinishReason).IsEqualTo(ChatFinishReason.Stop);
+        var buffered = step with { Data = step.Data with { AssistantMessageId = "a2", Finish = SessionStepEndedDataFinish.ToolCalls } };
+        var late = _mapper.Map(buffered);
+        await Assert.That(late.FinishReason).IsNull(); // It would replace the reason of a later step that the stored messages gave.
+        var raw = late.Contents.Single();
         await Assert.That(raw.GetType()).IsEqualTo(typeof(AIContent));
         await Assert.That(raw.RawRepresentation).IsSameReferenceAs(buffered);
         await Assert.That(_mapper.Reconcile([a1, a2])).IsEmpty();
