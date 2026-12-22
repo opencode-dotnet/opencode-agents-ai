@@ -53,9 +53,9 @@ The prompt's text is the text of all input messages. A `DataContent` goes with i
 a `UriContent` with a `file:` or `data:` URI goes as it is. The server reads and checks both. OpenCode
 accepts the bytes, so this package writes no temporary file. Any other URI and a hosted file or vector
 store fail the run before anything is sent. OpenCode's prompt API takes no web link and has no hosted
-files; an OpenCode plugin could pass them on, and this package has none. The API also takes a `media:`
-reference to a file of an earlier message, which this package does not send. Microsoft's provider leaves
-all of these out without an error. Content that records an agent's work, such as a tool call or its
+files; an OpenCode plugin, which runs inside the server, could pass them on, and this package has none. The
+API also takes a `media:` reference to a file of an earlier message, which this package does not send.
+Microsoft's provider sends only `DataContent` and leaves every other attachment out without an error. Content that records an agent's work, such as a tool call or its
 result, is not sent: a workflow passes it on with every earlier agent's messages. Without any text the prompt is empty, as in Microsoft's provider: the model goes on with what
 the session holds. A new session holds nothing, and the run fails when the model's provider refuses that.
 
@@ -114,8 +114,8 @@ session would go on working unattended.
 1. It takes the prompt back from the queue. If the session never took the prompt, that is all: the
    running turn belongs to someone else.
 2. It interrupts the session's turn.
-3. It cancels the subagents, scripts and shells that the run started, except persistent shells, and
-   asks OpenCode not to announce it: a notice would start a new turn.
+3. It cancels the subagents, scripts, shells, image jobs and video jobs that the run started, except
+   persistent shells, and asks OpenCode not to announce it: a notice would start a new turn.
 4. OpenCode announces a subagent that was working all the same, and a subagent that works again after its
    report has no job that could be cancelled. So the run also interrupts every subagent that is still
    active, and then the session that its report has woken, until none of them is. It interrupts again as
@@ -133,9 +133,8 @@ server takes only afterwards.
 
 Limits:
 
-- The run does not cancel an image or video job, and neither does the CLI. OpenCode's API can, so this is a
-  gap here ([#25](https://github.com/opencode-dotnet/opencode-agents-ai/issues/25)): the job goes on, and
-  its notice wakes the session.
+- The model's provider can still charge for an image or a video that it has started. `opencode run` leaves
+  these jobs running; in OpenCode's terminal UI the user can cancel them, through the same API.
 - An interrupt goes to the session, so it can also hit a turn that another client started there in the
   meantime. It also holds back a prompt that another client has queued, until something wakes the session.
   While the run stops its subagents, it interrupts whatever starts in its session, also another client's
@@ -144,8 +143,8 @@ Limits:
   work, its older jobs and persistent shells included.
 - A subagent of an earlier prompt can still be working. The run leaves it alone, but cancels the jobs that it
   has started since this run's prompt.
-- The run lists its jobs once, so a job that starts while the stop still takes effect can be missed. A shell
-  or script that ends just before it is cancelled still announces itself and wakes the session. The CLI
+- The run lists its jobs once, so a job that starts while the stop still takes effect can be missed. A job
+  that ends just before it is cancelled still announces itself and wakes the session. The CLI
   follows the session until it is quiet; here the caller gets control back unless the run had subagents.
 - A subagent that finished or failed before the stop can leave its report in the queue. The run does not
   discard it, because the model would not learn of the result otherwise. The session's next prompt then gets
@@ -426,7 +425,7 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | Subagents always run in the background and announce their end | `core/src/tool/plugin/subagent.ts` 26–62 | The run follows them |
 | The end of a session is noted before the check reads anything | CLI 165–172, 258, 269 | Same; an end in a session that is not known yet repeats a check that is about to run |
 | An error before the delivery counts only while the prompt stays queued | CLI 175–176, 262–264 | Same, and the run takes the prompt back |
-| Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 275–303 | Quietly, and it follows the session only while a subagent stops, so a finished subagent's report can get its turn before the next prompt. It also stops a subagent without a job, which the CLI does not find |
+| Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 275–303 | Quietly, and it follows the session only while a subagent stops, so a finished subagent's report can get its turn before the next prompt. It also stops image and video jobs, which the CLI leaves running, and a subagent without a job, which the CLI does not find |
 | The stored messages are read once more at the end and add only what is missing | CLI 261, 317, 360–376, 395–411, 616–660 | Same, with live text as it streams; not after a failed prompt turn, which ends the run at once |
 | A tool's name comes from the start of its input, otherwise `tool` | CLI 547–553 | Same |
 | A function's name is its connection's name, `_`, and its own name, with other characters than letters, digits, `_` and `-` replaced | `core/src/tool/mcp.ts` 26–28, `core/src/tool/runtime.ts` 403 | Same |

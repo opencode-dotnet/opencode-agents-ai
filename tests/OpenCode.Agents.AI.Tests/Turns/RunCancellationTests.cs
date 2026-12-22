@@ -11,7 +11,8 @@ namespace OpenCode.Agents.AI.Tests.Turns;
 
 public sealed class RunCancellationTests : IDisposable
 {
-    private static readonly string[] Steps = ["cancel-inbox:prompt", "interrupt", "jobs", "cancel-job:child", "cancel-job:code", "cancel-job:shell", "active"];
+    private static readonly string[] Steps = ["cancel-inbox:prompt", "interrupt", "jobs", "cancel-job:child", "cancel-job:code", "cancel-job:shell",
+        "cancel-job:image", "cancel-job:video", "active"];
     private readonly FakeOpenCode _fake = new();
     private readonly ConcurrentQueue<string> _trace = new();
     private readonly ConcurrentDictionary<string, SessionActive> _active = new(StringComparer.Ordinal) { ["other"] = Running() };
@@ -230,7 +231,8 @@ public sealed class RunCancellationTests : IDisposable
                     TurnEvents.SubagentJob("done", "owner", "done-child", 100, JobStatus.Completed),
                     TurnEvents.CodeModeJob("code", FakeOpenCode.SessionId, 101), TurnEvents.ShellJob("shell", "owner", 102, JobStatus.Running),
                     TurnEvents.ShellJob("persistent", "owner", 102, JobStatus.Running, persistent: true), TurnEvents.ShellJob("finished", "owner", 102, JobStatus.Completed),
-                    TurnEvents.ImageJob("image", "owner", 100, JobStatus.Running), TurnEvents.UnknownJob("future")],
+                    TurnEvents.ImageJob("image", "owner", 100, JobStatus.Running), TurnEvents.VideoJob("video", "owner", 100, JobStatus.Running),
+                    TurnEvents.ImageJob("drawn", "owner", 100, JobStatus.Completed), TurnEvents.UnknownJob("future")],
             }, call.Arg<CancellationToken>()));
         _fake.Experimental.CancelJobAsync(Arg.Any<string>(), Arg.Is<ExperimentalJobCancelRequest>(request => request.Quiet == true),
                 Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

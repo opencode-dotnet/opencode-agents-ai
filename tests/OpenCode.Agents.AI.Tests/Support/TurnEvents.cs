@@ -372,6 +372,15 @@ internal static class TurnEvents
         Model = "image-model",
     };
 
+    public static JobVideo VideoJob(string id, string sessionId, double started, JobStatus status) => new()
+    {
+        Id = id,
+        SessionId = sessionId,
+        Time = new JobTime { Started = started },
+        Status = status,
+        Path = "video.mp4",
+    };
+
     public static UnknownJobInfo UnknownJob(string kind) => new(kind,
         JsonSerializer.SerializeToElement(new Dictionary<string, string>(StringComparer.Ordinal) { ["kind"] = kind }));
 
