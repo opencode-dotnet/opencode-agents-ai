@@ -44,6 +44,14 @@ A run sends one prompt and returns every answer that the prompt leads to.
 Every update keeps its event or stored item as `RawRepresentation`, and every turn keeps its own
 message IDs. The text of a subagent's session is not part of the response.
 
+### What the prompt contains
+
+The prompt's text is the text of all input messages. A `DataContent` goes with it as an inline file, and
+a `UriContent` with a `file:` or `data:` URI goes as it is. The server reads and checks both. OpenCode
+accepts the bytes, so this package writes no temporary file. Another link or a hosted file fails the run
+before anything is sent. Content that records an agent's work, such as a tool call or its result, is not
+sent: a workflow passes it on with every earlier agent's messages.
+
 ### When a run ends
 
 After each end of a turn the run checks what is left: it waits until the session is idle, then looks

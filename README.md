@@ -54,7 +54,7 @@ var savedSessionId = session.SessionId!;
 
 Keep a separate session for each conversation. When a loop returns to a role, pass its
 `session` and only the new input. Each run combines the input messages' text into one prompt.
-With no input text, it sends nothing. Use `RunStreamingAsync` to read updates as they arrive.
+With no text and no attachment, it sends nothing. Use `RunStreamingAsync` to read updates as they arrive.
 
 The first nonempty run creates the OpenCode session. Save its ID to resume the conversation
 later on the same server. For example, after the code above:
@@ -66,6 +66,22 @@ var followUp = await agent.RunAsync("Which file should I read first?", resumed,
     cancellationToken: nextDeadline.Token);
 Console.WriteLine(followUp.Text);
 ```
+
+### Attach files
+
+Add a `DataContent` to a message to send bytes, such as an image or a PDF, with the prompt:
+
+```csharp
+using Microsoft.Extensions.AI;
+
+var screenshot = new DataContent(await File.ReadAllBytesAsync("error.png"), "image/png") { Name = "error.png" };
+var answer = await agent.RunAsync(
+    [new ChatMessage(ChatRole.User, [new TextContent("What does this error mean?"), screenshot])], session);
+```
+
+A `UriContent` with a `file:` URI names a file on the OpenCode server's machine. OpenCode accepts up
+to 20 MB for each attachment. The agent throws a `NotSupportedException` for other links and for
+hosted files, because OpenCode cannot receive them.
 
 ### Answer permission requests
 

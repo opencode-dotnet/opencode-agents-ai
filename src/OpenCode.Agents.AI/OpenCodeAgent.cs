@@ -5,6 +5,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Permissions;
+using OpenCode.Agents.AI.Prompts;
 using OpenCode.Agents.AI.Telemetry;
 using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
@@ -93,8 +94,10 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var activity = Activity.Current;
-        var texts = messages.Select(message => message.Text).ToArray();
-        if (texts.All(string.IsNullOrEmpty))
+        var input = messages.ToArray();
+        var texts = input.Select(message => message.Text).ToArray();
+        var files = PromptFiles.From(input);
+        if (files is null && texts.All(string.IsNullOrEmpty))
         {
             yield break;
         }
@@ -122,6 +125,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         {
             Id = promptId,
             Text = string.Join('\n', texts),
+            Files = files,
             Delivery = SessionInboxDelivery.Queue,
         }).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);

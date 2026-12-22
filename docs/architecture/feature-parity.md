@@ -16,7 +16,7 @@ same for OpenCode. This file owns the state of each feature; the roadmap only li
 | 6 | A failure during the run reaches the caller as an exception | Planned | |
 | 7 | The run ends by itself when the agent has finished | Planned | |
 | 8 | The application's permission callback answers what the agent asks to do | Planned | |
-| 9 | Message attachments: `DataContent` goes with the prompt; a temporary file made for it is private and removed after the run | Planned | |
+| 9 | Message attachments: `DataContent` goes with the prompt; a temporary file made for it is private and removed after the run | Proven | `OpenCodeAgentAttachmentTests`; real server 2026-12-22. OpenCode accepts the bytes with the prompt, so no temporary file exists |
 | 10 | `tools`: the application's own functions | Planned | |
 | 11 | `ApprovalRequiredAIFunction`: such a tool asks through the permission callback; a rule that the application set itself wins, with a warning in the log | Planned | |
 | 12 | `instructions` added to the system prompt | Planned | |

@@ -13,6 +13,7 @@ Each released version links straight to its GitHub Release tag.
 - A question of the agent is cancelled and the model goes on without an answer. Any other form is
   cancelled and fails the run.
 - The usage follows Microsoft Agent Framework's counting, and each message has its step's cost.
+- Message attachments go with the prompt: `DataContent`, and `UriContent` with a `file:` or `data:` URI.
 - Uses `OpenCodeDotNet.Sdk` 2.2.0, which is built for OpenCode 2.6.6.
 - Updated the downlevel `System.Text.Json` pin to 10.0.16 to address
   [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
