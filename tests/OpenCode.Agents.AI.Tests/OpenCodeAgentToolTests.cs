@@ -255,7 +255,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     [Test]
     [Arguments(false, "is only a declaration")]
     [Arguments(true, "Two tools have the name 'Get_weather'")]
-    public async Task AsAIAgent_Should_Refuse_Tools_That_OpenCode_Cannot_Call(bool twice, string expected)
+    public async Task AsAIAgent_Should_Refuse_Tools_Without_Code_Or_With_One_Name(bool twice, string expected)
     {
         IList<AIFunctionDeclaration> tools = twice
             ? [Weather(), AIFunctionFactory.Create(() => "", "Get weather")]

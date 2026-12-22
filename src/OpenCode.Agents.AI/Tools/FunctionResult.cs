@@ -4,7 +4,7 @@ using OpenCode.Sdk;
 
 namespace OpenCode.Agents.AI.Tools;
 
-/// <summary>Turns what a function returned into content for OpenCode. A client-hosted function can return text and images.</summary>
+/// <summary>Turns what a function returned into content for OpenCode. The SDK's client-hosted connection carries text and images.</summary>
 internal static class FunctionResult
 {
 #pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
