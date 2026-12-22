@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using OpenCode.Agents.AI.Tests.Support;
+using OpenCode.Agents.AI.Tools;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
 using TUnit.Assertions.Enums;
@@ -84,25 +85,21 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
     }
 
     [Test]
-    public async Task RunAsync_Should_Wait_For_The_Other_Servers_When_The_Sdk_Refuses_A_Name()
+    public async Task AddAsync_Should_Wait_For_The_Other_Servers_When_The_Sdk_Refuses_A_Name()
     {
-        var added = Task.FromResult(new ExperimentalMcpAddResponse { Status = 204 });
-        static async Task<ExperimentalMcpAddResponse> AddSlowlyAsync()
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
-            return new ExperimentalMcpAddResponse { Status = 204 };
-        }
-
-        _fake.Experimental.AddMcpServerAsync("docs", Arg.Any<ExperimentalMcpAddRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => added = AddSlowlyAsync());
+        var added = new TaskCompletionSource<ExperimentalMcpAddResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.Experimental.AddMcpServerAsync("docs", Arg.Any<ExperimentalMcpAddRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(added.Task);
         _fake.Experimental.When(client => client.AddMcpServerAsync("..", Arg.Any<ExperimentalMcpAddRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
             .Do(_ => throw new NotSupportedException("a name with dots"));
-        await using var agent = Agent(new OpenCodeAgentOptions
-        {
-            McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["docs"] = Remote, [".."] = Local },
-        });
 
-        await Assert.That(async () => await agent.RunAsync("hello")).Throws<NotSupportedException>();
-        await Assert.That(added.IsCompleted).IsTrue();
+        var adding = McpServerSetup.AddAsync(_fake.Client, FakeOpenCode.SessionId,
+            new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["docs"] = Remote, [".."] = Local }, _logger.CreateLogger("test"), CancellationToken.None);
+
+        // The fake answers everything else at once, so only the open request can hold the setup back.
+        await Assert.That(adding.IsCompleted).IsFalse();
+        added.SetResult(new ExperimentalMcpAddResponse { Status = 204 });
+        await Task.WhenAny(adding);
+        await Assert.That(adding.Exception?.InnerException).IsTypeOf<NotSupportedException>();
     }
 
     private OpenCodeAgent Agent(OpenCodeAgentOptions options) => new(_fake.Client, options, loggerFactory: _logger);
