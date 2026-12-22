@@ -72,7 +72,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
                 return await RecoverAsync(current, cancellationToken).ConfigureAwait(false);
         }
 
-        if (current is ExperimentalJobUpdated { Data.Info: { } job } && Delivered && !_open) { jobs.ObserveJob(job); }
+        if (current is ExperimentalJobUpdated { Data.Info: { } job } && Delivered) { jobs.ObserveJob(job, _open); }
         var sessionId = GetEventSessionId(current);
         var ends = sessionId is not null && TurnOutcome.EndsTurn(current);
         var updates = sessionId is null || sessionId == prompt.SessionId ? ReadRootEvent(current, ends) : [];

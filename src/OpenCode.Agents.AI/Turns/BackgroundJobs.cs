@@ -11,7 +11,7 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
 {
     internal const string StreamEndedMessage = "The event stream ended before the run finished.";
 
-    /// <summary>The run's session, and every session that owned or was one of its jobs in a check.</summary>
+    /// <summary>The run's session, and every session that owned or was one of its jobs.</summary>
     private readonly HashSet<string> _sessions = new(StringComparer.Ordinal) { prompt.SessionId };
     private readonly CancellationTokenSource _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     private Task? _idle;
@@ -40,10 +40,16 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     /// <summary>The session took the prompt; the jobs that it had before belong to earlier turns.</summary>
     public void FollowJobs() => _delivered = true;
 
-    /// <summary>A job that was cancelled quietly sends no notice, so nothing else tells that it is gone.</summary>
-    public void ObserveJob(IJobInfo job)
+    /// <summary>Learns from a job's event what no later check can find out.</summary>
+    /// <param name="job">The job of any session on the server.</param>
+    /// <param name="turnIsOpen">Whether the session's turn still runs; its own end starts the check then.</param>
+    public void ObserveJob(IJobInfo job, bool turnIsOpen)
     {
-        if (job.Status == JobStatus.Cancelled && job.SessionId is { } owner && _sessions.Contains(owner)) { RequestCheck(); }
+        if (job.SessionId is not { } owner || !_sessions.Contains(owner)) { return; }
+        // A subagent that has reported works again when its own background work ends, and no job names it then.
+        if (job is JobSubagent subagent && subagent.Time.Started >= prompt.AdmittedAt) { _sessions.Add(subagent.ChildSessionId); }
+        // A job that was cancelled quietly sends no notice, so nothing else tells that it is gone.
+        if (job.Status == JobStatus.Cancelled && !turnIsOpen) { RequestCheck(); }
     }
 
     /// <summary>Follows the start or the end of a turn in one of the run's sessions.</summary>

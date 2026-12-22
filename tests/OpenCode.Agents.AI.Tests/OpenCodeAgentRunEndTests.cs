@@ -90,6 +90,38 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
+    [Arguments("mine", FakeOpenCode.SessionId, 2, "first|second")]
+    [Arguments("of an earlier prompt", FakeOpenCode.SessionId, 0, "first")]
+    [Arguments("of another session", "ses_other", 2, "first")]
+    public async Task RunAsync_Should_Follow_A_Subagent_Whose_Job_Ended_During_The_Turn(string subagent, string ownerId, double started, string expected)
+    {
+        // The subagent reported, and the notice of its own shell made it work again. Its job is gone, so no list names it.
+        var job = TurnEvents.SubagentJob("job", ownerId, "ses_child", started, JobStatus.Running);
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.JobUpdated(job), TurnEvents.JobUpdated(job with { Status = JobStatus.Completed }),
+            TurnEvents.Text("first"), TurnEvents.Succeeded()]);
+        var checks = 0;
+        _fake.Sessions.GetActiveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => new SessionActiveResponse
+        {
+            Status = 200,
+            Active = ++checks == 1 ? new(StringComparer.Ordinal) { ["ses_child"] = new SessionActive { Type = "running" } } : new Dictionary<string, SessionActive>(StringComparer.Ordinal),
+        });
+        // Only a run that knows the subagent reads its inbox, and then it waits for the second report.
+        _fake.AddSession("ses_child", FakeOpenCode.SessionId).ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (checks == 0)
+            {
+                foreach (var item in new[] { TurnEvents.Enqueued("notice"), TurnEvents.Delivered("notice"), TurnEvents.Text("second", assistantMessageId: "msg_second"), TurnEvents.Succeeded() }) { _fake.Emit(item); }
+            }
+            return new SessionInboxListResponse { Status = 200, Inbox = [] };
+        });
+        await using var agent = Agent();
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(string.Join('|', response.Messages.Select(message => message.Text).Where(text => text.Length != 0))).IsEqualTo(expected).Because(subagent);
+    }
+
+    [Test]
     [Arguments("at once")]
     [Arguments("during the first read")]
     [Arguments("never")]
