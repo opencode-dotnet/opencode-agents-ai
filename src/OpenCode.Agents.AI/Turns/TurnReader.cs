@@ -14,9 +14,9 @@ namespace OpenCode.Agents.AI.Turns;
 internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, PermissionResponder permissions, FormResponder forms,
     TurnRefresh refresh, BackgroundJobs jobs, SessionOwnership ownership, HookConnection hooks, RunTags tags)
 {
-    private readonly HashSet<string> _notices = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _notices = [with(StringComparer.Ordinal)];
     /// <summary>The prompt and the notices that opened a turn or that the stored messages have; their delivery opens no turn again.</summary>
-    private readonly HashSet<string> _taken = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _taken = [with(StringComparer.Ordinal)];
     /// <summary>The root session's current turn belongs to the response: the prompt or a job's notice started it.</summary>
     private bool _open;
     /// <summary>When the stored messages opened the turn; events still waiting from before belong to another prompt.</summary>

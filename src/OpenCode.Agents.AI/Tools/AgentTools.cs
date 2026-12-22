@@ -17,7 +17,7 @@ internal sealed class AgentTools
     private const string AlwaysAsks = "?";
 
     /// <summary>Without case: on Windows a permission for one name also counts for a name that differs in case only.</summary>
-    private readonly Dictionary<string, AIFunction> _functions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AIFunction> _functions = [with(StringComparer.OrdinalIgnoreCase)];
 
     public AgentTools(IEnumerable<AIFunction>? tools)
     {

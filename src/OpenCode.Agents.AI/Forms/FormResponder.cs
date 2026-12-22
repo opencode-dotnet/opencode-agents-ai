@@ -18,7 +18,7 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
     /// <summary>The owner of a form that belongs to no session: an MCP server asks, and OpenCode does not say during which call.</summary>
     private const string NoSession = "global";
 
-    private readonly HashSet<string> _answered = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _answered = [with(StringComparer.Ordinal)];
 
     public async ValueTask ReconcileAsync(CancellationToken cancellationToken)
     {

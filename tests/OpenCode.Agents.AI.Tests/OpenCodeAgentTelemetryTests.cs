@@ -137,7 +137,7 @@ public sealed class OpenCodeAgentTelemetryTests
             .Returns(_ => new SessionActiveResponse
             {
                 Status = 200,
-                Active = settled ? new Dictionary<string, SessionActive>(StringComparer.Ordinal) : active,
+                Active = settled ? [with(StringComparer.Ordinal)] : active,
             });
         var preDelivery = IgnoredStep("queued", FakeOpenCode.SessionId);
         IEvent[] otherSessions = [.. IgnoredStep("child", childId), .. IgnoredStep("foreign", foreignId)];

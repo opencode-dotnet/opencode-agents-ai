@@ -10,7 +10,7 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
 {
     public const string NoHandlerMessage = "No permission handler is configured, so the request was rejected. Continue without this action.";
 
-    private readonly HashSet<string> _answered = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _answered = [with(StringComparer.Ordinal)];
 
     public async ValueTask ReconcileAsync(CancellationToken cancellationToken)
     {

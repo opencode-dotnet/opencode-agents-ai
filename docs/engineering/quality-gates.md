@@ -47,9 +47,9 @@ policy in `slop-review.md`, so a new one needs the maintainer's approval.
   skips an analyzer only when all its diagnostics are off for the whole compilation. The repository
   has no `.globalconfig` until such a rule is proven on this build graph with the pinned analyzer;
   an entry is never borrowed from another repository.
-- `LangVersion=14.0` and `AnalysisLevel=10.0` are deliberate numeric pins. Never replace either
+- `LangVersion=15.0` and `AnalysisLevel=11.0` are deliberate numeric pins. Never replace either
   with `latest`. Future language changes move the numeric pin intentionally.
-- C# 14 on net472 is unsupported by the platform documentation but deliberate repository practice,
+- C# 15 on net472 is unsupported by the platform documentation but deliberate repository practice,
   enabled by source polyfills.
 - `GenerateDocumentationFile=true` is load-bearing because CLI builds do not report IDE0005
   consistently without it. Keep the adjacent guard comment in `Directory.Build.props`.

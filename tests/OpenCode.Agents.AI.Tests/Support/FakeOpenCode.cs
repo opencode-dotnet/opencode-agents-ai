@@ -16,8 +16,8 @@ internal sealed class FakeOpenCode
     public const string SessionId = "ses_test";
 
     private readonly Channel<IEvent> _bus = Channel.CreateUnbounded<IEvent>();
-    private readonly Dictionary<string, IReadOnlyList<ISessionMessageInfo>> _stored = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, IReadOnlyList<FormInfo>> _forms = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<ISessionMessageInfo>> _stored = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, IReadOnlyList<FormInfo>> _forms = [with(StringComparer.Ordinal)];
     private IReadOnlyList<FormInfo> _locationForms = [];
     private readonly Channel<(EventConnectionState State, TaskCompletionSource<bool> Seen)> _connection = Channel.CreateUnbounded<(EventConnectionState, TaskCompletionSource<bool>)>();
 

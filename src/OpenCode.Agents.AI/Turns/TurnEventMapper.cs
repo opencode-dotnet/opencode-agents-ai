@@ -22,8 +22,8 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
     private readonly HashSet<(bool Reasoning, string MessageId, long Ordinal)> _streamable = [];
     private readonly HashSet<(string MessageId, string CallId)> _calls = [];
     private readonly HashSet<(string MessageId, string CallId)> _results = [];
-    private readonly HashSet<string> _usage = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _finished = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _usage = [with(StringComparer.Ordinal)];
+    private readonly HashSet<string> _finished = [with(StringComparer.Ordinal)];
     private bool _recovering;
 
     public void BeginRecovery()

@@ -52,7 +52,7 @@ internal sealed class FakeBridge
     public IReadOnlyList<string?> Have { get; private set; } = [];
 
     /// <summary>The directories in which the bridge is not loaded.</summary>
-    public HashSet<string> Without { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Without { get; } = [with(StringComparer.Ordinal)];
 
     /// <summary>What a call does before it returns, for a lost response or an error. It gets the call's name and its input.</summary>
     public Action<string, JsonElement>? Before { get; set; }
