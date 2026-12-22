@@ -84,7 +84,7 @@ version (it reports `>= 0`); the version-level advisory gate is the restore audi
 ## Completion gate
 
 "Builds" and "works" are different claims. A pull request is ready for the merge queue when the CI
-its own head triggers is green: the lint job and the three operating-system legs run every step of
+its own head triggers is green: the lint job, the three operating-system legs and the server tests run every step of
 the full gate below. A green queue run permits the merge; the change is complete when the CI its
 merge commit triggers on `master` is green. Which changes skip those jobs, and what a merge
 requires, are in `workflow.md`.
@@ -150,8 +150,8 @@ uses no diagnostic allow-list so future warning/error style rules remain covered
 The bridge runs inside OpenCode, so only a real server shows that a hook holds. `tests/OpenCode.Agents.AI.ServerTests`
 starts its own servers with a scripted model: it needs an OpenCode executable of the release that the
 SDK is built against, and no key. The solution builds it, and `dotnet test` on the solution does not run
-it. CI does not run it either, so a change of `opencode-plugin/` or of `Bridge/`, a new version of the SDK, and a release
-each need this run, on Windows with every target framework and on Linux:
+it. CI runs it on Linux with .NET 10. A change of `opencode-plugin/` or of `Bridge/`, a new version of the SDK, and a release
+each need this run on Windows too, with every target framework:
 
 ```powershell
 $env:OPENCODE_CLI = '<path of the OpenCode executable>'
@@ -166,7 +166,7 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   with no path filter, so the required check reports on every change. Pushes to the default branch
   ignore Markdown and `LICENSE`. A commit never carries `[skip ci]`.
 - **Changes job.** A `changes` job classifies the diff. A change limited to Markdown and `LICENSE`
-  skips the lint and build/test jobs inside the run instead of skipping the run, which would leave
+  skips the lint, build/test and server tests jobs inside the run instead of skipping the run, which would leave
   the required check missing. Pull requests compare their synthetic merge ref with its first
   parent; merge groups compare with their declared base, including preceding queue entries.
   Git supplies NUL-separated paths with rename detection disabled, so a source-to-Markdown rename
@@ -179,6 +179,9 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   and hang dump below, with `fail-fast: false`. Each sets `TUNIT_DISABLE_ARTIFACT_UPLOAD: true` on
   every test step so TUnit does not upload with the ambient runtime token. net472 tests run on the
   Windows leg.
+- **Server tests job.** One Linux job runs the server tests above on .NET 10. It installs OpenCode's published
+  executable from `tools/opencode/`, whose `bun.lock` has the checksum. A test that fails only on the hosted
+  machine is a finding with a cause; it gets no second try.
 - **`CI result`.** One fail-closed job named `CI result` runs with `if: always()`, needs every
   other job, and is the one required check: a skipped matrix leg reports under its unexpanded name,
   so the legs cannot be required one by one. A change that reaches code needs every job green; a
@@ -191,7 +194,7 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   does not cancel its pending or running workflow; every job has a bounded timeout. The .NET SDK is set
   up from `global.json` and each job logs the version that resolved. Steps run in `pwsh` and check
   every command's exit code. Job bounds are 5 minutes for classification, 30 for lint, 55 for each
-  build/test leg and 5 for the aggregate check.
+  build/test leg, 20 for the server tests and 5 for the aggregate check.
 - **Artifacts.** Each build/test leg uploads `artifacts/test-results/**` with `if: always()`, an
   OS-specific artifact name and seven-day retention. This directory holds the test platform's TRX
   files, TUnit HTML and JSON reports and, on a hang, hang-dump files; all are uploaded. No redaction
@@ -224,11 +227,11 @@ This lists tests without executing them again. Both steps disable TUnit artifact
 `CI result` accepts exactly these dependency states; missing, failed, cancelled or invalid states
 fail closed:
 
-| Changes result | Code output | Lint result | Build/test result | Verdict |
-|---|---|---|---|---|
-| `success` | `true` | `success` | `success` | Pass |
-| `success` | `false` | `skipped` | `skipped` | Pass |
-| Any other combination | | | | Fail |
+| Changes result | Code output | Lint result | Build/test result | Server tests result | Verdict |
+|---|---|---|---|---|---|
+| `success` | `true` | `success` | `success` | `success` | Pass |
+| `success` | `false` | `skipped` | `skipped` | `skipped` | Pass |
+| Any other combination | | | | | Fail |
 
 No YAML parser or actionlint tool is provisioned here. Review workflow syntax before submission;
 the first pull request's hosted run is the parse check, not evidence supplied by a local build.

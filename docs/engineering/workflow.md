@@ -109,7 +109,9 @@ copy is still right. The pull request that raises the SDK does all of this:
    those files.
 3. **Decide each copied behaviour.** It is confirmed, adapted in the same pull request, or a
    divergence that the maintainer approved, recorded with its reason. "Not checked" is not a result.
-4. **Record it.** `../architecture/agent-integration.md` names the OpenCode release its copied
+4. **Try it.** Raise `tools/opencode/package.json` and its `bun.lock` to that release, and run the server
+   tests (`quality-gates.md`).
+5. **Record it.** `../architecture/agent-integration.md` names the OpenCode release its copied
    behaviours were last checked against. That release is always the one of the referenced SDK.
 
 A behaviour newly copied from OpenCode gets an entry in the SDK's source watch, so that its next

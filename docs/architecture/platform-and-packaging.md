@@ -97,8 +97,8 @@ document. A polyfilled member whose downlevel behaviour is a hazard is banned in
   are owned by `agent-integration.md`.
 - `Microsoft.Extensions.Logging.Abstractions` serves the constructors' `ILoggerFactory`, as in
   Microsoft's GitHub Copilot provider.
-- The clone detector is the repository's one npm dependency, pinned exactly in
-  `tools/jscpd/package.json` with its own `bun.lock`.
+- Two npm packages serve the checks, each pinned exactly with its own `bun.lock`: the clone detector in
+  `tools/jscpd/package.json`, and the OpenCode executable of the server tests in `tools/opencode/package.json`.
 - Restore uses `nuget.config` with a cleared source list and nuget.org only, unless a concrete new
   source is approved. NuGetAudit fails restore on an advisory (`../engineering/quality-gates.md`),
   and the remedy is a prompt pin bump (`../engineering/workflow.md`).
