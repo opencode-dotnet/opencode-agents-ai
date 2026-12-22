@@ -66,7 +66,9 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
             if (message.Type != "idle") { continue; }
             open = false;
             failure ??= TurnOutcome.Failure(message);
-            originalFailed |= ended++ == 0 && failure is not null;
+            originalFailed = ended++ == 0 && failure is not null;
+            // The run ends there, so the answer to a later notice does not belong to it.
+            if (originalFailed) { break; }
         }
         return new(true, open, openedAt, ended, taken, originalFailed, mapper.Reconcile(selected), failure);
     }

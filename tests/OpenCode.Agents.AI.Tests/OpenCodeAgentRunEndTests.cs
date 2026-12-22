@@ -127,14 +127,20 @@ public sealed class OpenCodeAgentRunEndTests
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer", assistantMessageId: "msg_answer"), TurnEvents.Succeeded(), TurnEvents.Connected()]);
         ISessionMessageInfo[] original = [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), Assistant("answer")];
         ISessionMessageInfo[] later = [TurnEvents.StoredIdle("idle_second", SessionMessageIdleOutcome.Succeeded), Assistant("second"), TurnEvents.StoredNotice("notice_second"),
-            TurnEvents.StoredIdle("idle_first", SessionMessageIdleOutcome.Succeeded), Assistant("first"), TurnEvents.StoredNotice("notice_first")];
+            TurnEvents.StoredIdle("idle_first", SessionMessageIdleOutcome.Succeeded), Assistant("first"), TurnEvents.StoredNotice("notice_first"),
+            TurnEvents.StoredIdle("idle_task", SessionMessageIdleOutcome.Succeeded), Assistant("task"), TurnEvents.StoredNotice("notice_task", "automation")];
         var reads = 0;
         _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(_ => new SessionInboxListResponse { Status = 200, Inbox = reads == 0 ? [TurnEvents.QueuedWake("notice_first", FakeOpenCode.SessionId)] : [] });
+            .Returns(_ => new SessionInboxListResponse
+            {
+                Status = 200,
+                Inbox = reads == 0 ? [TurnEvents.QueuedWake("notice_task", FakeOpenCode.SessionId, "automation"), TurnEvents.QueuedWake("notice_first", FakeOpenCode.SessionId)] : [],
+            });
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             if (++reads > 1) { return Page([.. later, .. original, TurnEvents.StoredUser(PromptId())]); }
-            foreach (var item in new[] { TurnEvents.Delivered("notice_first"), TurnEvents.TextStarted(assistantMessageId: "msg_first"), TurnEvents.Text("first", assistantMessageId: "msg_first"), TurnEvents.Succeeded(),
+            foreach (var item in new[] { TurnEvents.Delivered("notice_task"), TurnEvents.TextStarted(assistantMessageId: "msg_task"), TurnEvents.Text("task", assistantMessageId: "msg_task"), TurnEvents.Succeeded(),
+                TurnEvents.Delivered("notice_first"), TurnEvents.TextStarted(assistantMessageId: "msg_first"), TurnEvents.Text("first", assistantMessageId: "msg_first"), TurnEvents.Succeeded(),
                 TurnEvents.Enqueued("notice_second"), TurnEvents.Delivered("notice_second"), TurnEvents.TextStarted(assistantMessageId: "msg_second"), TurnEvents.Text("second", assistantMessageId: "msg_second"), TurnEvents.Succeeded() })
             {
                 _fake.Emit(item);

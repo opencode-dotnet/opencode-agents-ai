@@ -351,6 +351,10 @@ The CLI ends there; the run goes on, because the gap would lose the answer.
 - An event stream that ends or fails before a check found nothing left fails the run. The SDK holds at
   most 4,096 unread events; the run reads them at once into its own queue.
 
+Limit: subagents whose job events were lost. A subagent whose job started and ended during the gap is not
+known, and neither is a subagent that such a subagent started. The run does not wait when one of them works
+again after its report.
+
 Limit: a turn that a server restart interrupted. A managed OpenCode service resumes it, while a plain
 `opencode serve` never does, and the run cannot see which one it talks to. An idle session proves
 nothing either: a restarted service accepts requests before it resumes the turn. In five kills of a
