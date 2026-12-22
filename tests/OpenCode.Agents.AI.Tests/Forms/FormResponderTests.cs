@@ -1,6 +1,7 @@
 using System.Text.Json;
 using NSubstitute;
 using OpenCode.Agents.AI.Forms;
+using OpenCode.Agents.AI.Internal.Threading;
 using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
@@ -70,8 +71,9 @@ public sealed class FormResponderTests
         var responder = _fake.Forms(async (_, token) =>
         {
             if (!cancelled) { throw failure; }
-            await cancellation.CancelAsync();
-            await Task.Delay(Timeout.Infinite, token);
+            await cancellation.CancelOnWorkerAsync();
+            using var never = new SemaphoreSlim(0);
+            await never.WaitAsync(token);
             return Answer;
         });
 
