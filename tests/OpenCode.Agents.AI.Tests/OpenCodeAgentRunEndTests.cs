@@ -118,7 +118,7 @@ public sealed class OpenCodeAgentRunEndTests
 
         var response = await agent.RunAsync("hello");
 
-        await Assert.That(string.Join('|', response.Messages.Select(message => message.Text).Where(text => text.Length != 0))).IsEqualTo(expected).Because(subagent);
+        await Assert.That(Texts(response)).IsEqualTo(expected).Because(subagent);
     }
 
     [Test]
@@ -145,7 +145,7 @@ public sealed class OpenCodeAgentRunEndTests
 
         var response = await agent.RunAsync("hello");
 
-        await Assert.That(string.Join('|', response.Messages.Select(message => message.Text).Where(text => text.Length != 0))).IsEqualTo("answer|first|second");
+        await Assert.That(Texts(response)).IsEqualTo("answer|first|second");
 
         static SessionMessageAssistant Assistant(string text) => TurnEvents.StoredAssistant("msg_" + text, [new SessionMessageAssistantText { Text = text }]);
     }
@@ -405,6 +405,9 @@ public sealed class OpenCodeAgentRunEndTests
 
     /// <summary>Without a grace of its own, a test that waits for one fails by its time limit.</summary>
     private OpenCodeAgent Agent(TimeSpan? inboxGrace = null) => new(_fake.Client) { InboxGrace = inboxGrace ?? TimeSpan.FromHours(1) };
+
+    private static string Texts(Microsoft.Agents.AI.AgentResponse response) =>
+        string.Join('|', response.Messages.Select(message => message.Text).Where(text => text.Length != 0));
 
     private static async Task AssertRunFailsAsync(OpenCodeAgent agent, string expected)
     {
