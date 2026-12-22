@@ -1321,7 +1321,7 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(error?.Message).IsEqualTo("Session error: the admitted prompt is missing from stored messages.");
         await Assert.That(updates.SelectMany(update => update.Contents).OfType<FunctionResultContent>().Select(content => content.Result))
             .IsEquivalentTo(new object?[] { "Tool execution interrupted: shell" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(reads).IsEqualTo(2);
+        await Assert.That(reads).IsEqualTo(finalRead ? 2 : 1);
         await Assert.That(TextChunks(updates)).IsEmpty();
     }
 

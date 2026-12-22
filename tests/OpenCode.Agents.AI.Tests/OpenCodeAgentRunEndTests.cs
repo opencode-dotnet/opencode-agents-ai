@@ -122,6 +122,51 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
+    public async Task RunAsync_Should_Keep_The_Order_When_A_Notice_Was_Queued_While_The_Connection_Was_Down()
+    {
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer", assistantMessageId: "msg_answer"), TurnEvents.Succeeded(), TurnEvents.Connected()]);
+        ISessionMessageInfo[] original = [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), Assistant("answer")];
+        ISessionMessageInfo[] later = [TurnEvents.StoredIdle("idle_second", SessionMessageIdleOutcome.Succeeded), Assistant("second"), TurnEvents.StoredNotice("notice_second"),
+            TurnEvents.StoredIdle("idle_first", SessionMessageIdleOutcome.Succeeded), Assistant("first"), TurnEvents.StoredNotice("notice_first")];
+        var reads = 0;
+        _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new SessionInboxListResponse { Status = 200, Inbox = reads == 0 ? [TurnEvents.QueuedWake("notice_first", FakeOpenCode.SessionId)] : [] });
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (++reads > 1) { return Page([.. later, .. original, TurnEvents.StoredUser(PromptId())]); }
+            foreach (var item in new[] { TurnEvents.Delivered("notice_first"), TurnEvents.TextStarted(assistantMessageId: "msg_first"), TurnEvents.Text("first", assistantMessageId: "msg_first"), TurnEvents.Succeeded(),
+                TurnEvents.Enqueued("notice_second"), TurnEvents.Delivered("notice_second"), TurnEvents.TextStarted(assistantMessageId: "msg_second"), TurnEvents.Text("second", assistantMessageId: "msg_second"), TurnEvents.Succeeded() })
+            {
+                _fake.Emit(item);
+            }
+            return Page([.. original, TurnEvents.StoredUser(PromptId())]);
+        });
+        await using var agent = Agent();
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(string.Join('|', response.Messages.Select(message => message.Text).Where(text => text.Length != 0))).IsEqualTo("answer|first|second");
+
+        static SessionMessageAssistant Assistant(string text) => TurnEvents.StoredAssistant("msg_" + text, [new SessionMessageAssistantText { Text = text }]);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Not_Wait_For_The_Jobs_Of_A_Prompt_Whose_Failure_The_Final_Read_Finds()
+    {
+        // An earlier turn's failure starts the check, and the prompt's own turn fails before its events arrive.
+        _fake.Emit(TurnEvents.Failed("earlier turn"));
+        _fake.OnPrompt(_ => [], admittedAt: 1, events: Channel.CreateUnbounded<IEvent>().Writer);
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => Page(
+            [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed, new SessionStructuredError { Type = "model", Message = "no credit" }), TurnEvents.StoredUser(PromptId())]));
+        await using var agent = Agent();
+
+        await AssertRunFailsAsync(agent, "Session error: no credit");
+#pragma warning disable OPENCODE001 // The SDK marks its job list as experimental.
+        await _fake.Experimental.DidNotReceive().ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+#pragma warning restore OPENCODE001
+    }
+
+    [Test]
     [Arguments("at once")]
     [Arguments("during the first read")]
     [Arguments("never")]

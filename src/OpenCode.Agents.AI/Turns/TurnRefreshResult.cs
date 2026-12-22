@@ -9,4 +9,8 @@ namespace OpenCode.Agents.AI.Turns;
 /// </summary>
 internal sealed record TurnRefreshResult(
     bool Delivered, bool Open, double OpenedAt, int Ended, IReadOnlyCollection<string> Taken, bool OriginalFailed,
-    IReadOnlyList<AgentResponseUpdate> Updates, Exception? Failure);
+    IReadOnlyList<AgentResponseUpdate> Updates, Exception? Failure)
+{
+    /// <summary>The notices that wait in the session's inbox; the event that announced one can be lost.</summary>
+    public IReadOnlyCollection<string> Queued { get; init; } = [];
+}

@@ -9,6 +9,8 @@ internal static class BackgroundNotice
     public static bool Is(SessionInboxEnqueued enqueued) =>
         enqueued.Data.Item is SessionInboxItemSynthetic item && IsFromJob(item.Payload.Metadata);
 
+    public static bool Is(SessionInboxSynthetic queued) => IsFromJob(queued.Payload.Metadata);
+
     public static bool Is(ISessionMessageInfo message) =>
         message is SessionMessageSynthetic synthetic && IsFromJob(synthetic.Metadata);
 
