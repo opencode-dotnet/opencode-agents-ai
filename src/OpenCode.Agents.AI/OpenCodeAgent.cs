@@ -141,6 +141,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException($"The provided session type '{session.GetType().Name}' is not compatible with this agent. Only sessions of type '{nameof(OpenCodeAgentSession)}' can be used by this agent.");
         }
 
+        var continues = typedSession.SessionId is not null;
         var sessionId = typedSession.SessionId ??= await CreateServerSessionAsync(cancellationToken).ConfigureAwait(false);
         var tags = new RunTags(activity);
         tags.Session(sessionId);
@@ -152,6 +153,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException("The event stream did not start with a server.connected frame.");
         }
 
+        // First, because the agent profiles, the MCP servers and the functions belong to a directory.
+        if (continues) { await SessionDirectory.ApplyAsync(_client, sessionId, _options.Directory, cancellationToken).ConfigureAwait(false); }
         await SwitchAsync(_client.Sessions.GetSessionClient(sessionId), cancellationToken).ConfigureAwait(false);
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
         await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);

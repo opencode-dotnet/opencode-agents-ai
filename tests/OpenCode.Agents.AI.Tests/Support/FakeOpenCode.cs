@@ -110,6 +110,8 @@ internal sealed class FakeOpenCode
             .Returns(new SessionInboxCancelResponse { Status = 204 });
         client.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionUpdateResponse { Status = 204 });
+        client.MoveAsync(Arg.Any<SessionMoveRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionMoveResponse { Status = 204 });
         client.SwitchAgentAsync(Arg.Any<SessionSwitchAgentRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionSwitchAgentResponse { Status = 204 });
         client.SwitchModelAsync(Arg.Any<SessionSwitchModelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -123,6 +125,14 @@ internal sealed class FakeOpenCode
         new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
 
     public FormResponder Forms() => new(Client, SessionId, new SessionOwnership(Sessions, SessionId));
+
+    /// <summary>What the server answers for every directory that somebody asks for.</summary>
+    public void Location(string directory, string projectId) =>
+        Client.GetLocationAsync(Arg.Any<LocationRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(new LocationResponse
+        {
+            Status = 200,
+            ResolvedLocation = new LocationPublicInfo { Directory = directory, Project = new LocationPublicInfoProject { Id = projectId, Directory = directory, Canonical = directory } },
+        });
 
     public void McpStatuses(IReadOnlyList<McpServer> servers) =>
         McpServers.ListMcpServersAsync(Arg.Any<McpListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

@@ -14,7 +14,13 @@ public sealed class OpenCodeAgentOptions
     /// <summary>Gets or sets the OpenCode agent profile that every run uses, also in a continued session. Unset, the session keeps its profile.</summary>
     public string? Agent { get; set; }
 
-    /// <summary>Gets or sets the working directory of a new OpenCode session.</summary>
+    /// <summary>Gets or sets the working directory, an absolute path on the server. Unset, the session keeps its directory.</summary>
+    /// <remarks>
+    /// A new session starts there. A run moves a continued session there only when the directory belongs to another project, which is
+    /// another repository or no repository. In the same project the session stays where it is, also when that is another subdirectory
+    /// or a worktree, because OpenCode's model can move its own session into a worktree. A move is permanent and takes the
+    /// session's subagents along. When the session is busy, the run waits for the end of that work first.
+    /// </remarks>
     public string? Directory { get; set; }
 
     /// <summary>Gets or sets the permission rules that every run uses, also in a continued session.</summary>
