@@ -405,6 +405,26 @@ public sealed class BackgroundJobsTests
     }
 
     [Test]
+    public async Task ReadAsync_Should_Go_On_When_A_Subagent_Started_A_Turn_During_The_Last_Check()
+    {
+        _fake.AddSession("child", FakeOpenCode.SessionId);
+        var events = Channel.CreateUnbounded<IEvent>();
+        events.Writer.TryWrite(TurnEvents.Connected());
+        ListJobs(_ =>
+        {
+            events.Writer.TryWrite(TurnEvents.ExecutionStarted("child"));
+            events.Writer.TryComplete();
+            return [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Cancelled)];
+        });
+        await using var jobs = new BackgroundJobs(_fake.Client, Prompt, TimeSpan.Zero, CancellationToken.None);
+        jobs.FollowJobs();
+
+        var error = await WaitOutcomeAsync(jobs, Responder(), events.Reader, CancellationToken.None);
+
+        await Assert.That(error?.Message).IsEqualTo(BackgroundJobs.StreamEndedMessage);
+    }
+
+    [Test]
     [Arguments(true, false, false)]
     [Arguments(true, true, false)]
     [Arguments(false, false, true)]

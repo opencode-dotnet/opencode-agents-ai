@@ -146,17 +146,21 @@ message, so the model continues without the action
 - The run reads no events while the callback runs, so it notices only afterwards that the server is gone.
 - A reply to a request that is no longer pending is ignored.
 
-Limit: the server owns the permissions. Every client that can reach it can also answer a request, and the
-first answer counts. It can change a session's rules too; OpenCode replaces them as a whole, so of two
-changes at the same moment one gets lost.
+Limits:
+
+- A request that a subagent of a continued session opened before the run is answered only after a
+  reconnect. The CLI looks for such requests in the session itself only, too.
+- The server owns the permissions. Every client that can reach it can also answer a request, and the
+  first answer counts. It can change a session's rules too; OpenCode replaces them as a whole, so of two
+  changes at the same moment one gets lost.
 
 ## Forms and questions
 
 Nobody is there to fill in a form, so the run does what the CLI does, for the same sessions as above:
 
 - A question of the agent is cancelled with a message, and the model goes on without an answer.
-- Any other form is cancelled and fails the run, also when another client answered it first. The run stops
-  the turn then; the CLI waits for its end.
+- Any other form is cancelled and fails the run, also when another client answered it first. The run then
+  [stops early](#when-a-run-stops-early); the CLI first waits until the session is idle.
 
 Limit: a form that belongs to no session, such as an MCP server's own request for input, can come from
 any client's work. The run leaves it alone and waits until it is answered or the caller cancels. The CLI
@@ -194,7 +198,10 @@ application's own:
   function runs. The last rule that matches decides, as in OpenCode: when that is the application's rule
   for the function, it wins, and the log gets a warning when it allows the function. A rule that allows
   or asks for every action (`*`) does not count: it says nothing about this function. One that denies
-  every action does, so a function that the application closed stays closed.
+  every action does, so a function that the application closed stays closed. The rule that the run adds,
+  also after an `ask` of the application, names the resource `?` and not `*`: OpenCode runs a scheduled
+  script without asking anybody and then passes over an `ask` for every resource, but not over a narrower
+  one, so the script gets a refusal.
 
 The rules stay in the session. They also apply to its later runs and to its other clients. A subagent
 takes them over when it starts. One from before a rule was added cannot ask, so it is refused a function

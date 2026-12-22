@@ -155,16 +155,17 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     }
 
     [Test]
-    [Arguments(null, false, "execute=deny *_get_weather=ask", false)]
+    [Arguments(null, false, "execute=deny *_get_weather=ask?", false)]
     [Arguments("*_get_weather=allow", false, "*_get_weather=allow execute=deny", true)]
     [Arguments("*_get_?eather=deny", false, "*_get_?eather=deny execute=deny", false)]
     [Arguments("*_other=allow", true, "*_other=allow execute=deny", false)]
-    [Arguments("*_get_weather=ask *=allow", false, "*_get_weather=ask *=allow execute=deny *_get_weather=ask", false)]
-    [Arguments("*_get_weather=ask APP_*=allow", false, "*_get_weather=ask APP_*=allow execute=deny *_get_weather=ask", false)]
+    [Arguments("*_get_weather=ask", false, "*_get_weather=ask execute=deny *_get_weather=ask?", false)]
+    [Arguments("*_get_weather=ask *=allow", false, "*_get_weather=ask *=allow execute=deny *_get_weather=ask?", false)]
+    [Arguments("*_get_weather=ask APP_*=allow", false, "*_get_weather=ask APP_*=allow execute=deny *_get_weather=ask?", false)]
     [Arguments("execute=deny **=allow", true, "execute=deny **=allow execute=deny", false)]
-    [Arguments("execute=deny *_get_weather=ask", false, null, false)]
+    [Arguments("execute=deny *_get_weather=ask?", false, null, false)]
     [Arguments("*_get_weather=allow *=deny", false, null, false)]
-    [Arguments("*=deny *=allow", false, "*=deny *=allow execute=deny *_get_weather=ask", false)]
+    [Arguments("*=deny *=allow", false, "*=deny *=allow execute=deny *_get_weather=ask?", false)]
     [Arguments("APP_*=deny", false, "APP_*=deny execute=deny *_get_weather=deny", false)]
     [Arguments("*_get_weather=deny APP_*=allow", false, "*_get_weather=deny APP_*=allow execute=deny *_get_weather=deny", false)]
     public async Task RunAsync_Should_Complete_The_Sessions_Rules(string? existing, bool withoutApproval, string? expected, bool warns)
@@ -178,7 +179,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
         await agent.RunAsync("hello");
 
-        await Assert.That(sent is null ? null : string.Join(' ', sent.Select(rule => $"{(rule.Action.StartsWith(Prefix, StringComparison.Ordinal) ? "*" + rule.Action[Prefix.Length..] : rule.Action)}={rule.Effect}"))).IsEqualTo(expected);
+        await Assert.That(sent is null ? null : string.Join(' ', sent.Select(rule => $"{(rule.Action.StartsWith(Prefix, StringComparison.Ordinal) ? "*" + rule.Action[Prefix.Length..] : rule.Action)}={rule.Effect}{(rule.Resource == "*" ? "" : rule.Resource)}"))).IsEqualTo(expected);
         await Assert.That(_logger.Entries.Count(entry => entry.Level == LogLevel.Warning)).IsEqualTo(warns ? 1 : 0);
     }
 
@@ -299,6 +300,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
         },
     };
 
+    /// <summary>Rules as <c>action=effect</c>, for every resource, or with a <c>?</c> after them for that resource.</summary>
     private void ExistingRules(string? existing) =>
         _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(new SessionResponse
         {
@@ -306,7 +308,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
             Session = FakeOpenCode.SessionInfo(FakeOpenCode.SessionId, parentId: null) with
             {
                 Permissions = existing?.Split(' ').Select(rule => rule.Split('=')).Select(parts =>
-                    new PermissionRule { Action = parts[0], Resource = "*", Effect = new PermissionEffect(parts[1]) }).ToArray(),
+                    new PermissionRule { Action = parts[0], Resource = parts[1] is [.., '?'] ? "?" : "*", Effect = new PermissionEffect(parts[1].TrimEnd('?')) }).ToArray(),
             },
         });
 

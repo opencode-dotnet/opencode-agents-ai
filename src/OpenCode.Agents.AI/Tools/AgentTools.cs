@@ -9,6 +9,12 @@ internal sealed class AgentTools
 {
     private const string CodeModeAction = "execute";
 
+    /// <summary>
+    /// OpenCode runs a scheduled script without anybody to ask, and then an ask rule for every resource counts as allowed.
+    /// One for a certain resource still holds. The resource of these functions is always <c>*</c>, which <c>?</c> matches as well.
+    /// </summary>
+    private const string AlwaysAsks = "?";
+
     /// <summary>Without case: on Windows a permission for one name also counts for a name that differs in case only.</summary>
     private readonly Dictionary<string, AIFunction> _functions = new(StringComparer.OrdinalIgnoreCase);
 
@@ -22,7 +28,7 @@ internal sealed class AgentTools
             }
 
             var name = Normalize(function.Name);
-            if (_functions.ContainsKey(name)) { throw new ArgumentException($"Two tools have the name '{name}'.", nameof(tools)); }
+            if (_functions.ContainsKey(name)) { throw new ArgumentException($"Two tools have the name '{name}'. Case makes no difference.", nameof(tools)); }
             _functions.Add(name, function);
         }
     }
@@ -69,15 +75,17 @@ internal sealed class AgentTools
         foreach (var (name, function) in _functions)
         {
             if (!RequiresApproval(function)) { continue; }
-            var own = DecidingRule(existing, OfferedName(sessionId, name));
-            if (own is null) { rules.Add(Rule(OfferedName(sessionId, name), IsDenied(existing, OfferedName(sessionId, name)) ? PermissionEffect.Deny : PermissionEffect.Ask)); }
+            var offered = OfferedName(sessionId, name);
+            var own = DecidingRule(existing, offered);
+            if (own is null && IsDenied(existing, offered)) { rules.Add(Rule(offered, PermissionEffect.Deny)); }
+            else if (own is null || (own.Effect == PermissionEffect.Ask && own.Resource != AlwaysAsks)) { rules.Add(Rule(offered, PermissionEffect.Ask, AlwaysAsks)); }
             else if (own.Effect == PermissionEffect.Allow) { logger.ApprovalOverridden(function.Name, own.Action); }
         }
 
         return rules;
     }
 
-    private static PermissionRule Rule(string action, PermissionEffect effect) => new() { Action = action, Resource = "*", Effect = effect };
+    private static PermissionRule Rule(string action, PermissionEffect effect, string resource = "*") => new() { Action = action, Resource = resource, Effect = effect };
 
     /// <summary>
     /// The last rule that matches decides. The result is null when no rule does, or one that allows or asks for every action, which

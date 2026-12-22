@@ -91,13 +91,21 @@ public sealed class OpenCodeAgentRunEndTests
     [Test]
     public async Task RunAsync_Should_Wait_For_The_Notice_Of_A_Cancelled_Job()
     {
-        _fake.Jobs([TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 2, JobStatus.Cancelled)]);
+        var listed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+#pragma warning disable OPENCODE001 // The SDK marks its job list as experimental.
+        _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var first = listed.TrySetResult(true);
+            return new ExperimentalJobListResponse { Status = 200, Jobs = first ? [TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 2, JobStatus.Cancelled)] : [] };
+        });
+#pragma warning restore OPENCODE001
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("waiting"), TurnEvents.Succeeded()]);
         await using var agent = Agent();
 
         var run = agent.RunAsync("hello");
+        await listed.Task;
+        // Only gives a run that does not wait the time to end. One that waits is still here after any delay.
         await Task.WhenAny(run, Task.Delay(TimeSpan.FromMilliseconds(100)));
-        _fake.Jobs([]);
         foreach (var current in new[] { TurnEvents.Enqueued("notice"), TurnEvents.Delivered("notice"), TurnEvents.Text("CANCELLED", assistantMessageId: "msg_answer"), TurnEvents.Succeeded() })
         {
             _fake.Emit(current);

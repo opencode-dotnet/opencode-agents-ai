@@ -57,7 +57,7 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
             try
             {
                 // A callback that waits for a person, even one that blocks its thread, need not notice that the run was cancelled. Its late answer counts no more.
-                reply = await Task.Run(async () => await onPermissionRequest(request, cancellationToken).ConfigureAwait(false), CancellationToken.None)
+                reply = await Task.Run(async () => await onPermissionRequest(request, cancellationToken).ConfigureAwait(false), cancellationToken)
                     .WaitAsync(cancellationToken).ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The permission callback returned no reply.");
             }
