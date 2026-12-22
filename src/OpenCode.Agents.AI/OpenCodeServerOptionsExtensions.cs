@@ -18,7 +18,7 @@ public static class OpenCodeServerOptionsExtensions
     {
         ArgumentNullException.ThrowIfNull(options);
         var folder = BridgeSetup.LocalFolder();
-        Dictionary<string, string> environment = [];
+        Dictionary<string, string> environment = [with(StringComparer.Ordinal)];
         foreach (var variable in options.Environment ?? environment) { environment[variable.Key] = variable.Value; }
         // The server inherits the application's own variable unless the options replace it.
         if (!environment.TryGetValue(ConfigurationVariable, out var content)) { content = Environment.GetEnvironmentVariable(ConfigurationVariable); }

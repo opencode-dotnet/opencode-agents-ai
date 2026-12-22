@@ -11,8 +11,8 @@ as GitHub Issues in this repository; there is no project board. No date is promi
 
 **The provider is available from source. No package is published yet.**
 
-`OpenCodeAgent` supports regular and streaming runs, session reuse, permission callbacks,
-reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
+`OpenCodeAgent` supports regular and streaming runs, session reuse, permission callbacks, hooks before
+and after a tool and for a permission, reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
 
 The [quality gates](engineering/quality-gates.md) cover the public API of every shipped asset,
 analyzers, formatting, Slopwatch, duplicated code and package validation. The repository has
@@ -24,13 +24,11 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 **The first preview package, `0.1.0-preview.1`.** It comes out when all of these are on `master`; its
 publication is authorized separately.
 
-1. The hooks before a tool, after it and for a permission, with the bridge that carries them.
-2. The latest stable OpenCode .NET SDK.
-3. The application's own model endpoint and key, with a sample, and `OnSessionModelRequest` for a token that
+1. The application's own model endpoint and key, with a sample, and `OnSessionModelRequest` for a token that
    changes.
-4. Skills and agents from C#.
-5. `ResponseFormat` and `RunAsync<T>`.
-6. The release workflow:
+2. Skills and agents from C#.
+3. `ResponseFormat` and `RunAsync<T>`.
+4. The release workflow:
    - the package README's links point to the packed commit;
    - a consumer whose target framework gets the netstandard2.0 asset on an unsupported runtime is warned;
    - tests cover both of these;

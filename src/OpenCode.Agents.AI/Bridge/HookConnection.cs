@@ -29,7 +29,7 @@ internal sealed class HookConnection : IAsyncDisposable
     private readonly SemaphoreSlim _pumpEnded = new(0);
 
     /// <summary>The hooks that arrived and whose answer the bridge may not have yet. It does not offer them again.</summary>
-    private readonly Dictionary<string, Task> _answering = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task> _answering = [with(StringComparer.Ordinal)];
     private readonly ConcurrentQueue<string> _answered = new();
     private string _registration = "";
     private bool _refuse;

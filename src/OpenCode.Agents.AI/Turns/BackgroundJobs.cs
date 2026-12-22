@@ -12,8 +12,8 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     internal const string StreamEndedMessage = "The event stream ended before the run finished.";
 
     /// <summary>The run's session, and every session that owned or was one of its jobs.</summary>
-    private readonly HashSet<string> _sessions = new(StringComparer.Ordinal) { prompt.SessionId };
-    private readonly HashSet<string> _subagents = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _sessions = [with(StringComparer.Ordinal), prompt.SessionId];
+    private readonly HashSet<string> _subagents = [with(StringComparer.Ordinal)];
     private readonly CancellationTokenSource _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     private Task? _idle;
     private Task? _grace;
