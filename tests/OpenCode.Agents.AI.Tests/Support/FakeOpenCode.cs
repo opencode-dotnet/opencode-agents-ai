@@ -106,6 +106,10 @@ internal sealed class FakeOpenCode
             .Returns(_ => new SessionFormListResponse { Status = 200, Forms = _forms.GetValueOrDefault(sessionId, []) });
         client.CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionFormCancelResponse { Status = 204 });
+        client.GetFormAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(call => new SessionFormResponse { Status = 200, Form = FormDetail(call.Arg<string>(), sessionId, new FormStatePending()) });
+        client.ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionFormReplyResponse { Status = 204 });
         client.CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInboxCancelResponse { Status = 204 });
         client.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -122,9 +126,17 @@ internal sealed class FakeOpenCode
     }
 
     public PermissionResponder Responder(Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest, ILogger? logger = null) =>
-        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
+        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, Callback(logger));
 
-    public FormResponder Forms() => new(Client, SessionId, new SessionOwnership(Sessions, SessionId));
+    public FormResponder Forms(Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? onFormRequest = null)
+    {
+        var ownership = new SessionOwnership(Sessions, SessionId);
+        return new(Client, SessionId, ownership, new FormOrigin(Client, SessionId, ownership), onFormRequest, Callback(logger: null));
+    }
+
+    public static FormDetail FormDetail(string id, string sessionId, IFormState state) => new() { Id = id, SessionId = sessionId, Title = "Which one?", Fields = [], State = state };
+
+    private static CallerCallback Callback(ILogger? logger) => new(TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
 
     /// <summary>What the server answers for every directory that somebody asks for.</summary>
     public void Location(string directory, string projectId) =>
@@ -212,6 +224,8 @@ internal sealed class FakeOpenCode
         ];
     }
 
+    public void Stored(string sessionId, IReadOnlyList<ISessionMessageInfo> messages) => _stored[sessionId] = [.. messages];
+
     private SessionMessageListResponse StoredMessages(string sessionId) => new()
     {
         Status = 200,
@@ -251,6 +265,12 @@ internal sealed class FakeOpenCode
         Experimental.ListJobsAsync(Arg.Is<ExperimentalJobListRequest>(request => sessionId == null
             || (request.SessionId == sessionId && request.Descendants == true)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new ExperimentalJobListResponse { Status = 200, Jobs = jobs });
+
+    /// <summary>The scripts that the server finds when it is asked for the running ones of the run's sessions.</summary>
+    public void Scripts(params IReadOnlyList<IJobInfo> scripts) =>
+        Experimental.ListJobsAsync(Arg.Is<ExperimentalJobListRequest>(request => request.SessionId == SessionId && request.Descendants == true
+            && request.Kind == JobKind.Codemode && request.Status == JobStatus.Running), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new ExperimentalJobListResponse { Status = 200, Jobs = scripts });
 #pragma warning restore OPENCODE001 // Experimental job snapshot arrangement ends here.
 
 #pragma warning disable OPENCODE001 // The SDK marks its read of a session's prompt as experimental.

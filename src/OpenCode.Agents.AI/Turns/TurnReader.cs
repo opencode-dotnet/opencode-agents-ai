@@ -66,7 +66,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
                 await permissions.RespondAsync(asked, cancellationToken).ConfigureAwait(false);
                 break;
             case FormCreated created:
-                await forms.CancelAsync(created.Data.Form, cancellationToken).ConfigureAwait(false);
+                await forms.RespondAsync(created.Data.Form, created.Location is { WorkspaceId: null } location ? location.Directory : null, cancellationToken).ConfigureAwait(false);
                 break;
             case { Type: "server.connected" }:
                 return await RecoverAsync(current, cancellationToken).ConfigureAwait(false);

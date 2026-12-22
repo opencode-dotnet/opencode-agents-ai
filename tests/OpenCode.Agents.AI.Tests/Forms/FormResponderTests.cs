@@ -1,0 +1,171 @@
+using System.Text.Json;
+using NSubstitute;
+using OpenCode.Agents.AI.Forms;
+using OpenCode.Agents.AI.Internal.Threading;
+using OpenCode.Agents.AI.Tests.Support;
+using OpenCode.Sdk;
+using OpenCode.Sdk.Models;
+
+namespace OpenCode.Agents.AI.Tests.Forms;
+
+public sealed class FormResponderTests
+{
+    private const string Directory = "test-directory";
+
+    private static readonly SessionFormReplyRequest Answer = new() { Answer = new Dictionary<string, FormValue>(StringComparer.Ordinal) { ["city"] = FormValue.FromText("Ankara") } };
+
+    private readonly FakeOpenCode _fake = new();
+    private readonly List<string> _asked = [];
+
+    [Test]
+    [Arguments(FakeOpenCode.SessionId)]
+    [Arguments("ses_child")]
+    public async Task RespondAsync_Should_Send_The_Callbacks_Answer_Once(string sessionId)
+    {
+        _fake.AddSession("ses_child", FakeOpenCode.SessionId);
+        var session = _fake.Sessions.GetSessionClient(sessionId);
+        var responder = Responder(Answer);
+        var form = TurnEvents.Form("frm_1", question: true, sessionId);
+
+        await responder.RespondAsync(form, Directory, CancellationToken.None);
+        await responder.RespondAsync(form, Directory, CancellationToken.None);
+
+        await Assert.That(_asked).IsEquivalentTo(["frm_1"]);
+        await session.Received(1).ReplyToFormAsync("frm_1", Answer, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+        await session.DidNotReceive().CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(true, FormResponder.QuestionUnansweredMessage)]
+    [Arguments(false, null)]
+    public async Task RespondAsync_Should_Cancel_The_Form_And_Go_On_When_Nobody_Answers(bool question, string? message)
+    {
+        var responder = Responder(reply: null);
+
+        await responder.RespondAsync(TurnEvents.Form("frm_1", question), Directory, CancellationToken.None);
+
+        await _fake.Session.Received(1).CancelFormAsync("frm_1", Arg.Is<SessionFormCancelRequest?>(request => (request == null ? null : request.Message) == message),
+            OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RespondAsync_Should_Cancel_The_Form_And_Fail_With_OpenCodes_Text_When_The_Answer_Is_Refused(bool cancelFails)
+    {
+        using var cancellation = new CancellationTokenSource();
+        if (cancelFails)
+        {
+            _fake.Session.CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+                .Returns(new SessionFormCancelResponse { Status = 500, IsError = true });
+        }
+
+        _fake.Session.ReplyToFormAsync("frm_1", Answer, Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionFormReplyResponse { Status = 400, IsError = true, Error = new FormInvalidAnswerError { Id = "frm_1", Message = "Expected email for form field: city" } });
+        var responder = Responder(Answer);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await responder.RespondAsync(TurnEvents.Form("frm_1", question: true), Directory, cancellation.Token));
+
+        await Assert.That(failure?.Message).IsEqualTo("OpenCode refused the answer to the form 'Which one?': Expected email for form field: city");
+        await _fake.Session.Received(1).CancelFormAsync("frm_1", null, OpenCodeRequestOptions.NoThrow, Arg.Is<CancellationToken>(token => token != cancellation.Token));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RespondAsync_Should_Cancel_The_Form_And_Rethrow_When_The_Callback_Gives_No_Answer(bool cancelled)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var failure = new InvalidOperationException("callback failed");
+        var responder = _fake.Forms(async (_, token) =>
+        {
+            if (!cancelled) { throw failure; }
+            await cancellation.CancelOnWorkerAsync();
+            using var never = new SemaphoreSlim(0);
+            await never.WaitAsync(token);
+            return Answer;
+        });
+
+        var respond = async () => await responder.RespondAsync(TurnEvents.Form("frm_1", question: true), Directory, cancellation.Token);
+
+        if (cancelled) { await Assert.That((await Assert.ThrowsAsync<OperationCanceledException>(respond))?.CancellationToken).IsEqualTo(cancellation.Token); }
+        else { await Assert.That(await Assert.ThrowsAsync<InvalidOperationException>(respond)).IsSameReferenceAs(failure); }
+        await _fake.Session.Received(1).CancelFormAsync("frm_1", null, OpenCodeRequestOptions.NoThrow, Arg.Is<CancellationToken>(token => !token.IsCancellationRequested));
+    }
+
+    [Test]
+    public async Task RespondAsync_Should_Not_Ask_About_A_Form_That_Is_Settled()
+    {
+        _fake.Session.GetFormAsync("frm_1", Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionFormResponse { Status = 200, Form = FakeOpenCode.FormDetail("frm_1", FakeOpenCode.SessionId, new FormStateCancelled()) });
+        var responder = Responder(Answer);
+
+        await responder.RespondAsync(TurnEvents.Form("frm_1", question: true), Directory, CancellationToken.None);
+
+        await Assert.That(_asked).IsEmpty();
+        await _fake.Session.DidNotReceive().ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments("the server's tool", true)]
+    [Arguments("the server's tool in a subagent", true)]
+    [Arguments("a script", true)]
+    [Arguments("a script in the background", true)]
+    [Arguments("another server's tool", false)]
+    [Arguments("a finished tool", false)]
+    [Arguments("the server's tool in another directory", false)]
+    [Arguments("a script in the background in another directory", false)]
+    [Arguments("the server's tool in a session that is deleted before its lookup", false)]
+    [Arguments("the server's tool in a session that is deleted before its messages are read", false)]
+    [Arguments("another session", false)]
+    [Arguments("no callback", false)]
+    public async Task RespondAsync_Should_Answer_An_Mcp_Servers_Form_Only_While_The_Run_Can_Have_Caused_It(string running, bool answered)
+    {
+        var global = _fake.AddSession("global", parentId: null);
+        var caller = running switch { "the server's tool in a subagent" => "ses_child", "another session" => "ses_other", _ => FakeOpenCode.SessionId };
+        if (caller != FakeOpenCode.SessionId) { _fake.AddSession(caller, caller == "ses_child" ? FakeOpenCode.SessionId : null); }
+        if (running.StartsWith("a script in the background", StringComparison.Ordinal)) { _fake.Scripts(TurnEvents.CodeModeJob("job_1", FakeOpenCode.SessionId, started: 1)); }
+        else { _fake.Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal) { [caller] = new SessionActive { Type = "busy" } }); }
+        var name = running switch { "a script" => "execute", "another server's tool" => "my_docs2_ask", _ => "my_docs_ask" };
+        var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        ISessionMessageToolState state = running == "a finished tool" ? new SessionMessageToolStateCompleted { Input = input, Content = [] } : new SessionMessageToolStateRunning { Input = input, Metadata = input };
+        _fake.Stored(caller, [TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c1", name, state)])]);
+        var form = TurnEvents.Form("frm_1", question: false, "global") with { Metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["server"] = JsonSerializer.SerializeToElement("my docs") } };
+        var responder = running == "no callback" ? _fake.Forms(onFormRequest: null) : Responder(Answer);
+
+        // Only a request that does not throw gets the error as an answer from the SDK.
+        var gone = new SessionNotFoundError { SessionId = FakeOpenCode.SessionId, Message = "gone" };
+        if (running.EndsWith("before its lookup", StringComparison.Ordinal))
+        {
+            _fake.Session.GetAsync(OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>()).Returns(new SessionResponse { Status = 404, IsError = true, Session = null!, Error = gone });
+        }
+
+        if (running.EndsWith("before its messages are read", StringComparison.Ordinal))
+        {
+            _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>())
+                .Returns(new SessionMessageListResponse { Status = 404, IsError = true, Messages = null!, Cursor = null!, Error = gone });
+        }
+
+        await responder.RespondAsync(form, running.EndsWith("another directory", StringComparison.Ordinal) ? "elsewhere" : Directory, CancellationToken.None);
+
+        await Assert.That(_asked.Count).IsEqualTo(answered ? 1 : 0);
+        if (!answered) { await global.DidNotReceive().ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()); }
+        await global.Received(answered ? 1 : 0).ReplyToFormAsync("frm_1", Answer,
+            Arg.Is<OpenCodeRequestOptions>(options => options.ErrorBehavior == ErrorBehavior.NoThrow && options.Location!.Directory == Directory), Arg.Any<CancellationToken>());
+        await global.DidNotReceive().CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task RespondAsync_Should_Fail_When_It_Cannot_Find_Out_Whether_The_Run_Caused_The_Form()
+    {
+        _fake.Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal) { [FakeOpenCode.SessionId] = new SessionActive { Type = "busy" } });
+        _fake.Session.GetAsync(OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>()).Returns(new SessionResponse { Status = 500, IsError = true, Session = null! });
+        var form = TurnEvents.Form("frm_1", question: false, "global") with { Metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["server"] = JsonSerializer.SerializeToElement("docs") } };
+
+        var failure = await Assert.ThrowsAsync<OpenCodeApiException>(async () => await Responder(Answer).RespondAsync(form, Directory, CancellationToken.None));
+
+        await Assert.That(failure?.Status).IsEqualTo(500);
+    }
+
+    private FormResponder Responder(SessionFormReplyRequest? reply) => _fake.Forms((form, _) => { _asked.Add(form.Id); return new(reply); });
+}

@@ -10,8 +10,9 @@ Each released version links straight to its GitHub Release tag.
   A run waits for the background work that its prompt starts and returns the answers that follow it.
   It throws when the session fails, also before it took the prompt, and when the server goes away and
   does not come back. A run that is cancelled, abandoned or failed stops its work on the server.
-- A question of the agent is cancelled and the model goes on without an answer. Any other form is
-  cancelled and fails the run.
+- `OnFormRequest` answers the agent's questions and other forms, also those of an MCP server. Without it, a
+  question is cancelled and the model goes on without an answer, any other form of the session fails the run,
+  and an MCP server's form waits for another client.
 - A tool's result is its text, and its images and files are in `AdditionalProperties["Files"]` of the
   `FunctionResultContent`.
 - The usage follows Microsoft Agent Framework's counting, and each message has its step's cost. The

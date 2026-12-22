@@ -47,7 +47,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
 
     /// <summary>Initializes a new instance of the <see cref="OpenCodeAgent"/> class.</summary>
     /// <param name="client">The OpenCode client used to interact with the server.</param>
-    /// <param name="options">The session configuration, tools, instructions and permission callback.</param>
+    /// <param name="options">The session configuration, tools, instructions and callbacks.</param>
     /// <param name="ownsClient">Whether the agent owns and disposes the client. Defaults to false.</param>
     /// <param name="id">The unique identifier for the agent.</param>
     /// <param name="name">The name of the agent.</param>
@@ -179,8 +179,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             Delivery = SessionInboxDelivery.Queue,
         }, cancellationToken).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
-        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, StopLimit, _logger);
-        var forms = new FormResponder(_client, sessionId, ownership);
+        var callback = new CallerCallback(StopLimit, _logger);
+        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback);
+        var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership), _options.OnFormRequest, callback);
         var mapper = new TurnEventMapper(Id, promptId, name => _tools.DisplayName(sessionId, name));
         var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
         var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, tags);

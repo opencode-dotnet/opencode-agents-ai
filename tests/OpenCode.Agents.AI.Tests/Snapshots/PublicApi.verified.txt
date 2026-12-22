@@ -24,6 +24,7 @@
         public string? Instructions { get; set; }
         public System.Collections.Generic.IReadOnlyDictionary<string, OpenCode.Sdk.Models.IMcpServerConfig>? McpServers { get; set; }
         public OpenCode.Sdk.Models.ModelRef? Model { get; set; }
+        public System.Func<OpenCode.Sdk.Models.FormInfo, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<OpenCode.Sdk.Models.SessionFormReplyRequest?>>? OnFormRequest { get; set; }
         public System.Func<OpenCode.Sdk.Models.PermissionRequest, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<OpenCode.Sdk.Models.SessionPermissionReplyRequest>>? OnPermissionRequest { get; set; }
         public System.Collections.Generic.IReadOnlyList<OpenCode.Sdk.Models.PermissionRule>? Permissions { get; set; }
         public string? Title { get; set; }

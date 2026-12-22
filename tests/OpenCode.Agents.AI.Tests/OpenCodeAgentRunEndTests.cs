@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Threading.Channels;
 using NSubstitute;
 using OpenCode.Agents.AI.Forms;
@@ -304,6 +305,27 @@ public sealed class OpenCodeAgentRunEndTests
 
         await _fake.Sessions.GetSessionClient(sessionId).Received(1).CancelFormAsync("form_question",
             Arg.Is<SessionFormCancelRequest>(request => request.Message == FormResponder.QuestionCancelledMessage), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments("event", true)]
+    [Arguments("reconnect", true)]
+    [Arguments("event of a workspace", false)]
+    public async Task RunAsync_Should_Let_The_Callback_Answer_An_Mcp_Servers_Form(string source, bool answered)
+    {
+        var global = _fake.AddSession("global", parentId: null);
+        _fake.Scripts(TurnEvents.CodeModeJob("job_1", FakeOpenCode.SessionId, started: 0));
+        var form = TurnEvents.Form("frm_1", question: false, "global") with { Metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["server"] = JsonSerializer.SerializeToElement("docs") } };
+        if (source == "reconnect") { _fake.PendingLocationForm(form); }
+        var location = new LocationRef { Directory = "test-directory", WorkspaceId = answered ? null : "wrk_1" };
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), source == "reconnect" ? TurnEvents.Connected() : TurnEvents.FormCreated(form) with { Location = location }, TurnEvents.Succeeded()]);
+        var answer = new SessionFormReplyRequest { Answer = new Dictionary<string, FormValue>(StringComparer.Ordinal) };
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnFormRequest = (_, _) => new(answer) });
+
+        await agent.RunAsync("hello");
+
+        if (!answered) { await global.DidNotReceive().ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()); }
+        await global.Received(answered ? 1 : 0).ReplyToFormAsync("frm_1", answer, Arg.Is<OpenCodeRequestOptions>(options => options.Location!.Directory == "test-directory"), Arg.Any<CancellationToken>());
     }
 
     [Test]
