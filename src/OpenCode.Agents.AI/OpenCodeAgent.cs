@@ -5,6 +5,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using OpenCode.Agents.AI.Bridge;
 using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Permissions;
 using OpenCode.Agents.AI.Prompts;
@@ -169,13 +170,16 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var configured = await SessionRules.ApplyAsync(_client, sessionId, _options.Permissions, _tools, _logger, cancellationToken).ConfigureAwait(false);
         var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, configured, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
+        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), name => _tools.DisplayName(sessionId, name), name => _tools.ModelName(sessionId, name)), pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
+        await using var hooksLifetime = hooks.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";
-        var prompt = await SendAsync(sessionId, new SessionPromptRequest
+        var prompt = await SendAsync(sessionId, hooks, new SessionPromptRequest
         {
             Id = promptId,
             Text = string.Join('\n', texts),
             Files = files,
+            Skills = hooks.Proof,
             Delivery = SessionInboxDelivery.Queue,
         }, cancellationToken).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
@@ -184,7 +188,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership), _options.OnFormRequest, callback);
         var mapper = new TurnEventMapper(Id, promptId, name => _tools.DisplayName(sessionId, name));
         var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
-        var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, tags);
+        var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, ownership, hooks, tags);
         try
         {
             await using var jobsLifetime = jobs.ConfigureAwait(false);
@@ -198,12 +202,21 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         }
         finally
         {
-            // The caller cancelled or stopped reading, or the run failed on this side: nothing of it may go on unattended.
-            if (!reader.Finished) { await new RunCancellation(_client, prompt, StopLimit, _logger).CancelAsync(reader.Delivered, jobs.Subagents).ConfigureAwait(false); }
+            // The caller cancelled or stopped reading, or the run failed on this side: nothing of it may go on unattended. After a failed
+            // turn its background jobs go on, as in OpenCode, but not when they have hooks: nobody would answer them.
+            if (!reader.Finished || (reader.Failed && hooks.IsOpen)) { await StopAsync(prompt, reader.Delivered, jobs.Subagents, hooks).ConfigureAwait(false); }
         }
     }
 
-    private async Task<RunPrompt> SendAsync(string sessionId, SessionPromptRequest request, CancellationToken cancellationToken)
+    private async Task StopAsync(RunPrompt prompt, bool delivered, IReadOnlyCollection<string> subagents, HookConnection hooks)
+    {
+        await hooks.CancelCallbacksAsync().ConfigureAwait(false);
+        var stop = new RunCancellation(_client, prompt, StopLimit, _logger);
+        await stop.CancelAsync(delivered, subagents, hooks.IsOpen).ConfigureAwait(false);
+        if (stop.Failed) { hooks.RefuseFromNowOn(); }
+    }
+
+    private async Task<RunPrompt> SendAsync(string sessionId, HookConnection hooks, SessionPromptRequest request, CancellationToken cancellationToken)
     {
         using var limit = new CancellationTokenSource();
         try
@@ -222,10 +235,15 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             var admission = await sending.ConfigureAwait(false);
             return new RunPrompt(sessionId, request.Id.Value!, admission.Prompt.Time.Created); // The caller of this method sets the id.
         }
+        catch (OpenCodeApiException error) when (error.Error is InvalidRequestError { Field: "skills" })
+        {
+            // The only skill that a prompt names is the one of the bridge.
+            throw new InvalidOperationException(HookConnection.ElsewhereText, error);
+        }
         catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException or OpenCodeApiException { Status: >= 500 })
         {
             // The server can have taken the prompt although its answer was lost, also behind a gateway. Its stored message then has the time.
-            await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), StopLimit, _logger).CancelAsync(delivered: false, []).ConfigureAwait(false); // As above.
+            await StopAsync(new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), delivered: false, [], hooks).ConfigureAwait(false); // As above.
             cancellationToken.ThrowIfCancellationRequested();
             throw;
         }

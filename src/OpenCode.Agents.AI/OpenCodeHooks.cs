@@ -1,0 +1,47 @@
+namespace OpenCode.Agents.AI;
+
+/// <summary>The application's code that OpenCode runs at certain moments of an agent's work, as the hooks of an OpenCode plugin.</summary>
+/// <remarks>
+/// <para>They run for the session of a run and for its subagents, while the run lasts. They need this package's bridge in the server.</para>
+/// <para>
+/// When the application is gone, the session's tools are refused until it runs there again. So give the agent sessions of its own, not one
+/// that people also use by hand. Without the application, a fork of the session has no hooks.
+/// </para>
+/// <para>
+/// They are not asked in other sessions, which the model can create or prompt, in automations, for what a command prints in the background,
+/// and after the session was moved to a directory without the bridge. A plugin or a configuration in the project can switch them off.
+/// So what the agent must never do belongs into <see cref="OpenCodeAgentOptions.Permissions"/>: OpenCode enforces these rules itself. Neither
+/// is a sandbox.
+/// </para>
+/// </remarks>
+/// <example>
+/// <code>
+/// OnToolExecuteAfter = (call, _) =>
+/// {
+///     if (call.Result is { } result) { call.Result = Mask(result); }
+///     return default;
+/// }
+/// </code>
+/// </example>
+public sealed class OpenCodeHooks
+{
+    /// <summary>Gets or sets the hook before a tool runs. It can change the input, send the call to another tool, or refuse it.</summary>
+    /// <remarks>
+    /// Throw an <see cref="OpenCodeToolException"/> to refuse the call; the model reads its message. Any other exception refuses the call too,
+    /// but the model gets a general text and the agent logs the exception. The call waits as long as the hook takes.
+    /// </remarks>
+    public Func<ToolExecuteBeforeHook, CancellationToken, ValueTask>? OnToolExecuteBefore { get; set; }
+
+    /// <summary>Gets or sets the hook after a tool ran. It can replace the result or the error before the model and OpenCode's history get it.</summary>
+    /// <remarks>
+    /// An exception withholds the result: the model reads the message of an <see cref="OpenCodeToolException"/>, or a general text. OpenCode
+    /// also writes the output of a shell command to a file on the server, which this hook does not change. What a command prints in the
+    /// background comes to the model as a message, not as a result, and this hook does not get it. A slow command goes to the background by
+    /// itself, so to hide what commands print, do not allow <c>shell</c>.
+    /// </remarks>
+    public Func<ToolExecuteAfterHook, CancellationToken, ValueTask>? OnToolExecuteAfter { get; set; }
+
+    /// <summary>Gets or sets the hook that decides a permission. OpenCode does not ask it when a rule of its configuration denies the action.</summary>
+    /// <remarks>An exception denies the action: the model reads the message of an <see cref="OpenCodeToolException"/>, or a general text.</remarks>
+    public Func<PermissionEvaluateHook, CancellationToken, ValueTask>? OnPermissionEvaluate { get; set; }
+}

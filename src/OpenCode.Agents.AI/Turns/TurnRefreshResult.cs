@@ -13,4 +13,7 @@ internal sealed record TurnRefreshResult(
 {
     /// <summary>The notices that wait in the session's inbox; the event that announced one can be lost.</summary>
     public IReadOnlyCollection<string> Queued { get; init; } = [];
+
+    /// <summary>Where the session is. Only a refresh asks for it.</summary>
+    public string Directory { get; init; } = "";
 }

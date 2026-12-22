@@ -1,0 +1,313 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+using OpenCode.Agents.AI.ServerTests.Support;
+using OpenCode.Sdk.Models;
+
+namespace OpenCode.Agents.AI.ServerTests;
+
+/// <summary>What the hooks see and change in a real OpenCode server.</summary>
+[ClassDataSource<OpenCodeFixture>(Shared = SharedType.PerTestSession)]
+[ParallelLimiter<FewDirectories>]
+public sealed class HookServerTests(OpenCodeFixture fixture)
+{
+    [Test]
+    [Arguments("a reason", "Not here.", null)]
+    [Arguments("an error", "The application's check of this call failed, so the call was refused.", null)]
+    [Arguments("another input", null, "changed")]
+    [Arguments("another tool", "from the note", null)]
+    public async Task OnToolExecuteBefore_Should_Refuse_Or_Change_A_Call(string change, string? result, string? written)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        await OpenCodeFixture.WriteAsync(directory, "note.txt", "from the note");
+        await using var agent = OpenCodeFixture.Agent(client, directory, Before(call =>
+        {
+            switch (change)
+            {
+                case "a reason": throw new OpenCodeToolException("Not here.");
+                case "an error": throw new InvalidOperationException("a secret");
+                case "another input": call.Input = JsonSerializer.SerializeToElement(new { path = "file.txt", content = "changed" }); break;
+                default: (call.Tool, call.Input) = ("read", JsonSerializer.SerializeToElement(new { path = "note.txt" })); break;
+            }
+        }));
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsEqualTo(written);
+        if (result is not null) { await Assert.That(OpenCodeFixture.Results(response)).Contains(result); }
+    }
+
+    [Test]
+    [Arguments("a result", false)]
+    [Arguments("a result", true)]
+    [Arguments("an error", false)]
+    [Arguments("an error", true)]
+    public async Task OnToolExecuteAfter_Should_Keep_A_Secret_From_The_Model_And_The_History(string kind, bool codeMode)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var secret = Guid.NewGuid().ToString("N");
+        await OpenCodeFixture.WriteAsync(directory, "file.txt", secret);
+        await OpenCodeFixture.WriteAsync(directory, secret, "");
+        await OpenCodeFixture.WriteAsync(directory, "binary.dat", "\0\0\0\0");
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnToolExecuteAfter = (call, _) =>
+            {
+                if (call.Tool == "execute") { return default; } // It shows what the script got.
+                if (call.Result is not null) { call.Result = new ToolExecuteAfterResult { Content = [new ToolTextContent { Text = "***" }], Output = JsonSerializer.SerializeToElement("***") }; }
+                else { call.Error = new ToolExecuteAfterError { Message = "***" }; }
+                return default;
+            },
+        }, codeMode);
+        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+        var read = kind == "a result" ? "file.txt" : "binary.dat";
+        var script = kind == "a result" ? "return await tools.glob({pattern: '*'})" : $"try {{ await tools.read({{path: '{read}'}}) }} catch (error) {{ return error.message }}";
+        // A script gets the list of the files from the output, not from the content. The path of the failed read is in its error, and in the call itself, so the test looks for the text around it.
+        var hidden = kind == "a result" ? secret : "Cannot read";
+
+        var response = await agent.RunAsync(Script.Of([codeMode ? Script.Code(script) : Script.Read(read)]), session);
+
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("***").And.DoesNotContain(hidden);
+        await Assert.That(await fixture.StoredAsync(session.SessionId!)).DoesNotContain(hidden); // The run has created the session.
+        await Assert.That(fixture.ModelRequests.Any(request => request.Contains(secret, StringComparison.Ordinal))).IsFalse();
+    }
+
+    /// <summary>OpenCode gives a script the cause of a failure, where the model gets the tool's own message.</summary>
+    [Test]
+    public async Task OnToolExecuteAfter_Should_See_The_Error_That_A_Script_Gets()
+    {
+        using var client = fixture.Server.CreateClient();
+        var seen = new ConcurrentQueue<string?>();
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks
+        {
+            OnToolExecuteAfter = (call, _) =>
+            {
+                if (call.Tool == "shell") { seen.Enqueue(call.Error?.Message); }
+                return default;
+            },
+        }, codeMode: true);
+
+        var response = await agent.RunAsync(Script.Of([Script.Code("try { await tools.shell({command: 'echo x', cwd: 'nowhere'}) } catch (error) { return error.message }")]));
+
+        await Assert.That(seen).Count().IsEqualTo(1);
+        await Assert.That(seen.Single()).Contains("nowhere");
+        await Assert.That(OpenCodeFixture.Results(response)).Contains(seen.Single()!); // The line above asserts it.
+    }
+
+    [Test]
+    [Arguments("ask", "allow", 0, true)]
+    [Arguments("allow", "ask", 1, true)]
+    [Arguments("allow", "deny", 0, false)]
+    public async Task OnPermissionEvaluate_Should_Decide_Against_The_Rules(string rule, string decision, int asked, bool runs)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var questions = new ConcurrentQueue<string?>();
+        var hooks = new OpenCodeHooks
+        {
+            OnPermissionEvaluate = (permission, _) =>
+            {
+                permission.Effect = Effect(decision);
+                permission.Message = "Decided by code.";
+                return default;
+            },
+        };
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, more: options =>
+        {
+            options.Permissions = [.. options.Permissions!, new PermissionRule { Action = "edit", Resource = "*", Effect = Effect(rule) }]; // The fixture sets them.
+            options.OnPermissionRequest = (request, _) =>
+            {
+                questions.Enqueue(request.Message);
+                return new ValueTask<SessionPermissionReplyRequest>(new SessionPermissionReplyRequest { Decision = PermissionReply.Once });
+            };
+        });
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt") is not null).IsEqualTo(runs);
+        await Assert.That(questions).Count().IsEqualTo(asked);
+        if (!runs) { await Assert.That(OpenCodeFixture.Results(response)).Contains("Decided by code."); }
+    }
+
+    [Test]
+    public async Task OnPermissionEvaluate_Should_Hold_Back_A_Script_That_Writes_Without_A_Tool()
+    {
+        using var client = fixture.Bare.CreateClient();
+        var directory = fixture.NewDirectory();
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnPermissionEvaluate = (permission, _) =>
+            {
+                if (permission.Action == "edit") { (permission.Effect, permission.Message) = (PermissionEffect.Deny, "No file."); }
+                return default;
+            },
+        }, codeMode: true, options => options.InstallBridge = true);
+
+        var response = await agent.RunAsync(Script.Of([Script.Code("await Bun.write('file.txt', 'x'); return 'written'")]));
+
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("No file.");
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
+    }
+
+    [Test]
+    [Arguments("a script", true)]
+    [Arguments("a subagent", false)]
+    [Arguments("another directory", false)]
+    [Arguments("another directory", true)]
+    [Arguments("another directory, by the name in scripts", true)]
+    public async Task A_Hook_Should_Be_Asked_Everywhere_In_The_Session(string where, bool codeMode)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var other = fixture.NewDirectory();
+        var asked = new ConcurrentQueue<string>();
+        var move = JsonSerializer.Serialize(new { directory = other });
+        await using var agent = OpenCodeFixture.Agent(client, directory, Before(call =>
+        {
+            asked.Enqueue(call.Tool);
+            if (call.Tool == "write") { throw new OpenCodeToolException("Not here."); }
+        }), codeMode);
+
+        await agent.RunAsync((where, codeMode) switch
+        {
+            ("a script", _) => Script.Of([Script.Code("return await tools.write({path: 'file.txt', content: 'x'})")]),
+            ("a subagent", _) => Script.Of([Script.Subagent([Script.Write("file.txt")])]),
+            (_, false) => Script.Of([new Step("opencode_session_move", new { directory = other })], [Script.Write("file.txt")]),
+            ("another directory, by the name in scripts", _) => Script.Of([new Step("opencode.session.move", new { directory = other })], [Script.Code("return await tools.write({path: 'file.txt', content: 'x'})")]),
+            _ => Script.Of([Script.Code($"return await tools.opencode.session.move({move})")], [Script.Code("return await tools.write({path: 'file.txt', content: 'x'})")]),
+        });
+
+        await Assert.That(asked).Contains("write");
+        await Assert.That(string.Join(' ', asked)).DoesNotContain("."); // A hook knows one name for each tool.
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
+        await Assert.That(await OpenCodeFixture.ReadAsync(other, "file.txt")).IsNull();
+    }
+
+    /// <summary>Only the hook before a call gets the name as the model wrote it, so the bridge cleans it there and nowhere else. The function is a tool of an MCP server.</summary>
+    [Test]
+    [Arguments("a script")]
+    [Arguments("the name in scripts")]
+    public async Task A_Tool_Should_Have_One_Name_In_The_Other_Hooks(string call)
+    {
+        using var client = fixture.Server.CreateClient();
+        var other = fixture.NewDirectory();
+        var after = new ConcurrentQueue<string>();
+        var permissions = new ConcurrentQueue<string>();
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks
+        {
+            OnToolExecuteAfter = (tool, _) =>
+            {
+                after.Enqueue(tool.Tool);
+                return default;
+            },
+            OnPermissionEvaluate = (permission, _) =>
+            {
+                permissions.Enqueue(permission.Action);
+                return default;
+            },
+        }, codeMode: true, options => options.Tools = [AIFunctionFactory.Create(() => "own", "my function")]);
+        var session = await agent.CreateSessionAsync();
+        var found = await agent.RunAsync(Script.Of([Script.Code("return 'server ' + Object.keys(tools).find(name => name.startsWith('app_')) + ' '")]), session);
+        var function = OpenCodeFixture.Results(found).Split("server ")[1].Split(' ')[0] + ".my_function";
+        var move = new { directory = other };
+
+        await agent.RunAsync(call == "a script"
+            ? Script.Of([Script.Code($"await tools.{function}({{}}); return await tools.opencode.session.move({JsonSerializer.Serialize(move)})")])
+            : Script.Of([new Step(function, new { })], [new Step("opencode.session.move", move)]), session);
+
+        await Assert.That(after).Contains("my function").And.Contains("opencode_session_move");
+        await Assert.That(permissions).Contains("my function");
+        await Assert.That(string.Join(' ', after.Concat(permissions))).DoesNotContain(".");
+    }
+
+    [Test]
+    public async Task The_Applications_Own_Function_Should_Have_Its_Own_Name()
+    {
+        using var client = fixture.Server.CreateClient();
+        var asked = new ConcurrentQueue<string>();
+        var hooks = Before(call => asked.Enqueue(call.Tool));
+        hooks.OnPermissionEvaluate = (permission, _) =>
+        {
+            asked.Enqueue(permission.Action);
+            return default;
+        };
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks, more: options => options.Tools = [AIFunctionFactory.Create(() => "own", "my function")]);
+
+        await agent.RunAsync(Script.Of([new Step("my_function", new { })]));
+
+        await Assert.That(asked).IsEquivalentTo(["my function", "my function"]);
+    }
+
+    [Test]
+    public async Task A_Call_Should_Go_To_The_Applications_Function_By_Its_Own_Name()
+    {
+        using var client = fixture.Server.CreateClient();
+        var hooks = Before(call => (call.Tool, call.Input) = ("my function", JsonSerializer.SerializeToElement(new { })));
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks, more: options => options.Tools = [AIFunctionFactory.Create(() => "from my function", "my function")]);
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
+
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("from my function");
+    }
+
+    /// <summary>On .NET Framework the calls of the hooks also need their connections beside the event stream.</summary>
+    [Test]
+    public async Task A_Hook_That_Waits_Should_Not_Hold_Up_The_Others()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        using var last = new SemaphoreSlim(0);
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnToolExecuteBefore = async (call, token) =>
+            {
+                if (Path(call.Input) != "4.txt") { await last.WaitAsync(token); }
+            },
+            OnToolExecuteAfter = (call, _) =>
+            {
+                if (Path(call.Input) == "4.txt") { last.Release(3); }
+                return default;
+            },
+        });
+
+        await agent.RunAsync(Script.Of([Script.Write("1.txt"), Script.Write("2.txt"), Script.Write("3.txt"), Script.Write("4.txt")]));
+
+        foreach (var file in new[] { "1.txt", "2.txt", "3.txt", "4.txt" }) { await Assert.That(await OpenCodeFixture.ReadAsync(directory, file)).IsEqualTo("written"); }
+    }
+
+    [Test]
+    public async Task A_Session_Of_Somebody_Else_Should_Work_Without_The_Hooks()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        await using var other = OpenCodeFixture.Agent(client, directory, hooks: null);
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnToolExecuteBefore = async (_, token) =>
+            {
+                await other.RunAsync(Script.Of([Script.Write("other.txt")]), cancellationToken: token);
+                throw new OpenCodeToolException("Not here.");
+            },
+        });
+
+        await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "other.txt")).IsEqualTo("written");
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
+    }
+
+    private static string Path(JsonElement input) => input.GetProperty("path").GetString() ?? "";
+
+    private static PermissionEffect Effect(string name) => name switch { "allow" => PermissionEffect.Allow, "ask" => PermissionEffect.Ask, _ => PermissionEffect.Deny };
+
+    private static OpenCodeHooks Before(Action<ToolExecuteBeforeHook> hook) => new()
+    {
+        OnToolExecuteBefore = (call, _) =>
+        {
+            hook(call);
+            return default;
+        },
+    };
+}

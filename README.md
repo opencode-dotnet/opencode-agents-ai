@@ -214,6 +214,73 @@ request once. Your reply goes to OpenCode unchanged. A rejection without a messa
 with a message the model continues without the action. If your callback throws, is cancelled or
 returns no reply, the agent rejects the request and the run throws your exception.
 
+### Rules, and hooks for each tool call
+
+`Permissions` says what the agent may do at all. `Hooks` runs your code before a tool runs, after it, and when
+OpenCode decides a permission. This agent may only read, and it never sees a key that is in a file:
+
+```csharp
+await using var server = await OpenCodeServer.StartAsync(new OpenCodeServerOptions().AddAgentBridge());
+using var client = server.CreateClient();
+var reader = client.AsAIAgent(new OpenCodeAgentOptions
+{
+    // The last rule that matches decides.
+    Permissions =
+    [
+        new PermissionRule { Action = "*", Resource = "*", Effect = PermissionEffect.Deny },
+        new PermissionRule { Action = "read", Resource = "*", Effect = PermissionEffect.Allow },
+        new PermissionRule { Action = "grep", Resource = "*", Effect = PermissionEffect.Allow },
+        new PermissionRule { Action = "glob", Resource = "*", Effect = PermissionEffect.Allow },
+    ],
+    Hooks = new OpenCodeHooks
+    {
+        OnToolExecuteAfter = (call, _) =>
+        {
+            if (call.Result is { } result)
+            {
+                call.Result = result with
+                {
+                    Content = [.. result.Content.Select(part => part is ToolTextContent text ? text with { Text = text.Text.Replace("my-key", "***") } : part)],
+                    Output = null,
+                };
+            }
+
+            return default;
+        },
+    },
+});
+```
+
+What you can rely on:
+
+- Your hook is asked before a tool runs, after it, and for a permission: in this session, in its subagents and in
+  scripts, while your run lasts.
+- When your hook fails or your app is gone, the call is refused, or its result is withheld.
+- It is not asked in other sessions, in automations, or for what a command prints in the background.
+- It is not asked after the session was moved to a directory without the bridge. The run then ends with an error.
+- A plugin or a configuration in the project can switch it off.
+- What the agent must never do belongs into `Permissions`. OpenCode enforces these rules itself, also without your app.
+- Neither is a sandbox. For real isolation, run OpenCode in a container.
+
+When you forbid only single tools, deny these five too. With them, the model can work without your hooks in another
+session:
+
+```csharp
+string[] elsewhere = ["opencode_session_create", "opencode_session_prompt", "opencode_session_move", "automation_create", "automation_update"];
+var rules = elsewhere.Select(tool => new PermissionRule { Action = tool, Resource = "*", Effect = PermissionEffect.Deny }).ToList();
+```
+
+How to use hooks:
+
+- **They need a bridge in the server:** a small plugin that this package brings. `AddAgentBridge()` loads it in a
+  server that your app starts. For a server that runs already, set `InstallBridge = true` on the agent: the run
+  then writes the plugin into `.opencode/plugins` of the session's directory. Without the bridge, a run with hooks
+  fails before the prompt.
+- **Throw to refuse.** The model reads the message of an `OpenCodeToolException`; any other exception goes to your
+  logger, and the model gets a general text.
+- **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the tools of
+  its session are refused until the app runs there again. Without the app, fork the session.
+
 ### Questions and forms
 
 Set `OnFormRequest` to answer when the agent asks a question, or when an MCP server or a tool needs input:

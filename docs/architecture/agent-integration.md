@@ -392,6 +392,92 @@ Limits:
 to the system prompt of a new session, and tells a continued one about the change with its next step.
 Each run sets it, because another agent can have used the session in between. An agent without instructions leaves the entry as it is.
 
+## Hooks
+
+`OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after` and `permission.evaluate`. They
+need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this package. There are two ways to load it:
+
+- **`AddAgentBridge()`** for a server that the application starts. It adds the plugin's folder beside the application to
+  the `plugins` in the server's `OPENCODE_CONFIG_CONTENT`.
+- **`InstallBridge`** for a server that runs already, also on another machine. When the bridge does not answer and
+  OpenCode's list of plugins does not have it, the run writes it to
+  `.opencode/plugins/opencode-agents-ai-bridge-<version>/` in the session's directory and waits for its answer. The
+  server's file write is experimental in OpenCode. The folder stays, with a `.gitignore` of its own, and every session
+  in that directory loads it. A server with its project configuration or its file watcher switched off does not find it.
+
+The version is in the plugin's name, so applications with different versions of the bridge can share a server. An
+installed copy is never changed, so every released change of the plugin gets a new version. Each version keeps its own
+list of sessions. So a session that one version refuses after a crash stays refused also during a run with another
+version, when both are loaded in its directory. A fork of the session or a restart of the server ends that. This is read
+from the code and not tried, because there is only one version so far.
+
+A run registers its session after the rules and before the prompt. The bridge then asks for that session and its
+subagents, and only for the hooks that are set.
+
+- **One open call.** The run keeps a call `next` open, and the bridge answers it with the next hook. A hook stays open
+  until its `answer` has arrived. `next` names the hooks that have arrived already, so a lost response brings a hook
+  again and no callback runs twice.
+- **No answer means no.** A callback that throws, is cancelled or gives an input without a value refuses the call,
+  withholds the result or denies the permission.
+- **When the application is gone.** Without an open `next` for ten seconds the bridge refuses every tool of the session
+  and its subagents, whichever hooks are set. In the ten seconds a hook that is asked waits. The refusal lasts until
+  the server restarts, because a script, a command or a subagent of the old run can go on in the background, and
+  nothing tells the bridge for sure that none does. A run with hooks works there as usual, and the refusal comes back
+  after it. The same holds after a run that could not stop its work.
+  - Without the application, a person goes on in a fork: it is a session of its own.
+  - A break that ends in time is no crash: when the run can still stop its work, it releases the session.
+  - So an application gives its agent sessions of its own, not one that people also use by hand.
+- **In every directory.** OpenCode loads a plugin once for each directory. The bridge keeps its registrations for the whole
+  server process, so a copy in another directory knows them, also after the plugin was loaded again. The model, another
+  session, another client or a person can move the session, also together with its parent. The run then looks where its
+  session, or a subagent, has landed. When the bridge does not answer there, the run fails and stops its work. A tool
+  can start before that.
+- **Where OpenCode really works on the session.** That can be a workspace, which OpenCode's API does not tell a client. So
+  the prompt of a run with hooks names a skill that does not exist, and the bridge takes it out in its `prompt` hook.
+  OpenCode runs that hook at the session's own place and before it looks up the skills. Without the bridge there it
+  refuses the prompt, nothing runs, and the run fails with that reason. OpenCode's executable has no workspaces, only an
+  application that embeds OpenCode can add them, so this was read in its source and not tried in one.
+- **The end of a run.** The hooks stay until the run has stopped its work on the server and the session is idle. A hook
+  that still waits then is refused first, because OpenCode waits for it. A run with hooks stops its background jobs
+  also after a failed turn, where a run without hooks leaves them running: nobody would answer their hooks any more.
+  This also stops a turn that another client started in the same session after the failed one. A prompt of that client
+  that still waits starts only with the session's next prompt.
+- **One run with hooks at a time in a session.** A second one takes over, and the first one fails. The hooks are asked for
+  all that happens in the session while the run lasts, also for the work of another client.
+
+What the hooks see:
+
+- The application's own function has its own name, also as the action of a permission.
+- A changed `Input` is what the tool runs with and what the permission is checked for. The stored call and the
+  run's updates keep the model's input.
+- The model reads `Content` of a result, and a script of Code Mode gets `Output`, so both can hold a secret. OpenCode
+  writes the output of a shell command also to a file on the server, which no hook changes.
+- A script gets the cause of a failed call and the model the tool's own message. The hook gets the one that is used.
+- `OnPermissionEvaluate` is not asked when a rule denies the action already.
+
+Limits. OpenCode promises no protection by hooks, and its `SECURITY.md` calls the permission rules no isolation either. The
+README says what an application can rely on. Rules hold more than hooks: OpenCode enforces them itself, and a subagent, a
+session that the model creates and a fork have them too.
+
+- **Other sessions.** The model can create or prompt another session (`opencode_session_create`,
+  `opencode_session_prompt`), and an automation can run later. The hook sees only the call that starts it. Such a session
+  can also move this one away from its hooks. An application that relies on its hooks denies these tools with a rule.
+- **Without a tool call.** A script calls web addresses with `fetch`, and with OpenCode's experimental `full_codemode` it
+  reads and writes files; only `OnPermissionEvaluate` is asked for these. With the experimental `opencode_api` it can
+  call OpenCode's own API, and with it change everything that a client can.
+- **In the background.** OpenCode puts what a command prints there into the session as a message, not as a result. A slow
+  command goes there by itself after two minutes. OpenCode's hook for the messages, `session.context`, is not in this
+  package yet.
+- **Plugins and configuration.** One in the project, in a folder above it or in the user's configuration folder can switch
+  the bridge off; a plugin with the same ID wins over the one from `AddAgentBridge()`. After a change there, and after the
+  update of a plugin, OpenCode loads its plugins again and has no hooks for a moment: new calls wait, but a call or a
+  script that is running can go on without them.
+- **The first directory.** The run talks to the bridge through the directory in which it started. When the model leaves it
+  and deletes it, the run can end with an error, and the session's tools are refused.
+- **Another client** with the server's password can register and answer, as it can change the session's rules.
+- **.NET Framework** allows two connections for each server by default, and the event stream and `next` take both. The
+  SDK lifts the limit for its own handler. An application that gives the SDK its own `HttpHandler` raises it itself.
+
 ## Files in a tool result
 
 `Result` of a `FunctionResultContent` is the text that the tool returned. Its images and files are in

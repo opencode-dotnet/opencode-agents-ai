@@ -51,6 +51,10 @@ internal sealed class AgentTools
             : offeredName;
     }
 
+    /// <summary>Returns the name that the model uses for a function's own name. Any other name stays as it is.</summary>
+    public string ModelName(string sessionId, string name) =>
+        _functions.FirstOrDefault(function => function.Value.Name == name).Key is { } key ? OfferedName(sessionId, key) : name;
+
     /// <summary>Whether the model calls the functions through a script, because the application wants it so.</summary>
     public static bool UsesCodeMode(IReadOnlyList<PermissionRule> rules) => DecidingRule(rules, CodeModeAction)?.Effect != PermissionEffect.Deny;
 

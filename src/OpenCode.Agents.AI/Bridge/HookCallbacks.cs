@@ -1,0 +1,96 @@
+using System.Text.Json;
+
+namespace OpenCode.Agents.AI.Bridge;
+
+/// <summary>Runs the application's hooks for what the bridge asks.</summary>
+/// <param name="hooks">The application's hooks.</param>
+/// <param name="displayName">Gives the application's own name of a function for the one that OpenCode uses.</param>
+/// <param name="offeredName">Gives the name that OpenCode uses for the application's own name of a function.</param>
+internal sealed class HookCallbacks(OpenCodeHooks hooks, Func<string, string> displayName, Func<string, string> offeredName)
+{
+    /// <summary>The bridge asks only for the hooks that the application has set.</summary>
+    public IReadOnlyList<string> Names { get; } =
+    [
+        .. hooks.OnToolExecuteBefore is null ? Array.Empty<string>() : [BridgeProtocol.ToolExecuteBefore],
+        .. hooks.OnToolExecuteAfter is null ? Array.Empty<string>() : [BridgeProtocol.ToolExecuteAfter],
+        .. hooks.OnPermissionEvaluate is null ? Array.Empty<string>() : [BridgeProtocol.PermissionEvaluate],
+    ];
+
+    /// <summary>Returns what the hook changed. Its exception is the caller's to handle.</summary>
+    public Task<HookAnswer> AskAsync(BridgeHook hook, CancellationToken token) => hook.Name switch
+    {
+        // The bridge sends an object.
+        BridgeProtocol.ToolExecuteBefore => AskBeforeAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeToolCall)!, token),
+        BridgeProtocol.ToolExecuteAfter => AskAfterAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeToolCall)!, token),
+        BridgeProtocol.PermissionEvaluate => AskPermissionAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePermission)!, token),
+        _ => throw new InvalidOperationException($"The bridge asks for the hook '{hook.Name}', which this package does not know."),
+    };
+
+    /// <summary>Also a callback that blocks its thread does not hold up the end of the run.</summary>
+    private static Task RunAsync<THook>(Func<THook, CancellationToken, ValueTask>? callback, THook hook, CancellationToken token) =>
+        Task.Run(async () => await callback!(hook, token).ConfigureAwait(false), token).WaitAsync(token); // Only a hook that is set is registered.
+
+    private async Task<HookAnswer> AskBeforeAsync(BridgeToolCall sent, CancellationToken token)
+    {
+        var shown = displayName(sent.Tool);
+        var call = new ToolExecuteBeforeHook
+        {
+            Tool = shown,
+            Input = sent.Input,
+            CodeMode = sent.CodeMode,
+            SessionId = sent.SessionId,
+            Agent = sent.Agent,
+            MessageId = sent.MessageId,
+            Id = sent.Id,
+        };
+        await RunAsync(hooks.OnToolExecuteBefore, call, token).ConfigureAwait(false);
+        if (call.Input.ValueKind == JsonValueKind.Undefined) { throw new InvalidOperationException($"The hook set '{nameof(call.Input)}' to a {nameof(JsonElement)} without a value."); }
+        return new HookAnswer { Tool = call.Tool == shown ? sent.Tool : offeredName(call.Tool), Input = call.Input };
+    }
+
+    private async Task<HookAnswer> AskAfterAsync(BridgeToolCall sent, CancellationToken token)
+    {
+        var result = sent.Result is { } given ? new ToolExecuteAfterResult { Content = [.. given.Content.Select(part => part.ToSdk())], Output = given.Output, Metadata = given.Metadata } : null;
+        var call = new ToolExecuteAfterHook
+        {
+            Tool = displayName(sent.Tool),
+            Input = sent.Input,
+            Result = result,
+            Error = sent.Error,
+            CodeMode = sent.CodeMode,
+            SessionId = sent.SessionId,
+            Agent = sent.Agent,
+            MessageId = sent.MessageId,
+            Id = sent.Id,
+        };
+        await RunAsync(hooks.OnToolExecuteAfter, call, token).ConfigureAwait(false);
+        if ((call.Result is null) != (result is null) || (call.Error is null) != (sent.Error is null))
+        {
+            throw new InvalidOperationException($"The hook set or removed '{nameof(call.Result)}' or '{nameof(call.Error)}'. It can only replace the one that is there.");
+        }
+
+        // An unchanged result stays as OpenCode has it.
+        return new HookAnswer
+        {
+            Result = call.Result is { } changed && !ReferenceEquals(changed, result) ? new BridgeToolResult([.. changed.Content.Select(BridgeToolContent.From)], changed.Output, changed.Metadata) : null,
+            Error = ReferenceEquals(call.Error, sent.Error) ? null : call.Error,
+        };
+    }
+
+    private async Task<HookAnswer> AskPermissionAsync(BridgePermission sent, CancellationToken token)
+    {
+        var permission = new PermissionEvaluateHook
+        {
+            Action = displayName(sent.Action),
+            Resources = sent.Resources,
+            Effect = sent.Effect,
+            Message = sent.Message,
+            Metadata = sent.Metadata,
+            Source = sent.Source,
+            SessionId = sent.SessionId,
+            Agent = sent.Agent,
+        };
+        await RunAsync(hooks.OnPermissionEvaluate, permission, token).ConfigureAwait(false);
+        return new HookAnswer { Effect = permission.Effect.Value, Message = permission.Message };
+    }
+}

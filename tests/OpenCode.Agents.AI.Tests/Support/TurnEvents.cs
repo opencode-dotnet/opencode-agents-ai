@@ -5,6 +5,14 @@ namespace OpenCode.Agents.AI.Tests.Support;
 
 internal static class TurnEvents
 {
+    public static IEvent Moved(string sessionId, string directory) => new SessionMoved
+    {
+        Id = "event_moved",
+        Created = 1,
+        Durable = new SessionMovedDurable { AggregateId = sessionId, Seq = 1, Version = 1 },
+        Data = new SessionMovedData { SessionId = sessionId, Location = new LocationRef { Directory = directory }, ProjectId = "project" },
+    };
+
     public static IEvent Connected(string id = "event_connected") => new EventServerConnected { Id = id, Data = new EventServerConnectedData() };
 
     public static PermissionAsked PermissionAsked(string requestId, string sessionId = FakeOpenCode.SessionId) => new()

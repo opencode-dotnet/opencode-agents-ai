@@ -21,17 +21,34 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 
 ## Next
 
-1. **First version** - `OpenCodeAgent` with the features of Microsoft's GitHub Copilot provider.
-   [Feature parity](architecture/feature-parity.md) lists each one and its proof.
-2. **One small example** - two OpenCode agents and a .NET step in a MAF workflow, short enough to
-   read in five minutes.
+**The first preview package, `0.1.0-preview.1`.** It comes out when all of these are on `master`; its
+publication is authorized separately.
+
+1. The hooks before a tool, after it and for a permission, with the bridge that carries them.
+2. The latest stable OpenCode .NET SDK.
+3. The application's own model endpoint and key, with a sample, and `OnSessionModelRequest` for a token that
+   changes.
+4. Skills and agents from C#.
+5. `ResponseFormat` and `RunAsync<T>`.
+6. The release workflow:
+   - the package README's links point to the packed commit;
+   - a consumer whose target framework gets the netstandard2.0 asset on an unsupported runtime is warned;
+   - tests cover both of these;
+   - a changed bridge plugin without a new version stops the release
+     ([issue 33](https://github.com/opencode-dotnet/opencode-agents-ai/issues/33)).
+
+**The second preview package, `0.1.0-preview.2`:**
+
+1. The five hooks of a session: `OnSessionPrompt`, `OnSessionRetry`, `OnSessionIdle`, `OnSessionStep` and
+   `OnSessionContext`.
+2. MCP servers for one session instead of the whole directory.
+
+With it, every row of [feature parity](architecture/feature-parity.md) is proven, the list of the features of
+Microsoft's GitHub Copilot provider. No stable version comes before that.
 
 ## Later
 
-- **First preview package** - publication is separately authorized.
-  - Pin the package README's links to the packed commit, with absolute repository links in
-    `README.md`.
-  - Warn a consumer whose target framework resolves to the netstandard2.0 asset on an unsupported
-    runtime.
-  - Add the packaging tests for both mechanisms.
-- The layer above MAF is out of this repository's scope.
+- One small example: two OpenCode agents and a .NET step in a MAF workflow, short enough to read in five
+  minutes.
+
+The layer above MAF is out of this repository's scope.

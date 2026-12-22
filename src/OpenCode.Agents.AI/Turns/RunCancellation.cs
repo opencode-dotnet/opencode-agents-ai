@@ -8,9 +8,13 @@ namespace OpenCode.Agents.AI.Turns;
 /// <summary>Stops on the server what a run that does not finish leaves behind.</summary>
 internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt, TimeSpan stopLimit, ILogger logger)
 {
+    /// <summary>A request to stop the work failed, so some of it can go on.</summary>
+    public bool Failed { get; private set; }
+
     /// <param name="delivered">Whether the session is known to have taken the prompt.</param>
     /// <param name="subagents">The sessions of the subagents that the run knows.</param>
-    public async Task CancelAsync(bool delivered, IReadOnlyCollection<string> subagents)
+    /// <param name="waitForTools">Whether to wait until the session is idle. A tool that stops itself still has a result, which the hooks must see.</param>
+    public async Task CancelAsync(bool delivered, IReadOnlyCollection<string> subagents, bool waitForTools = false)
     {
         // Not the caller's token, which is usually cancelled already.
         using var limit = new CancellationTokenSource(stopLimit);
@@ -40,7 +44,7 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt, T
 #pragma warning restore OPENCODE001
         // Also of a job that has ended: its subagent works again when its own background work ends.
         HashSet<string> sessions = new(subagents.Concat(jobs.OfType<JobSubagent>().Select(job => job.ChildSessionId)), StringComparer.Ordinal);
-        if (sessions.Count == 0) { return; }
+        if (sessions.Count == 0 && !waitForTools) { return; }
         sessions.Add(prompt.SessionId);
         if (await StopSessionsAsync(sessions, token).ConfigureAwait(false)) { await WithdrawReportsAsync(sessions, token).ConfigureAwait(false); }
     }
@@ -122,7 +126,12 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt, T
         catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
         {
             // The caller already gets the reason why the run stopped, and the next steps still run. What does not exist needs no stop.
-            if (error is not OpenCodeApiException { Status: 404 }) { logger.StopFailed(error, sessionId ?? prompt.SessionId); }
+            if (error is not OpenCodeApiException { Status: 404 })
+            {
+                Failed = true;
+                logger.StopFailed(error, sessionId ?? prompt.SessionId);
+            }
+
             return null;
         }
     }

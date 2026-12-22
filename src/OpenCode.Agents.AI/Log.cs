@@ -13,7 +13,7 @@ internal static partial class Log
     [LoggerMessage(3, LogLevel.Warning, "The session '{Session}', which only waited for the agent's functions, could not be deleted.")]
     public static partial void HelperSessionLeft(this ILogger logger, Exception? error, string session);
 
-    [LoggerMessage(4, LogLevel.Error, "A function's own reaction to its cancellation failed after the run.")]
+    [LoggerMessage(4, LogLevel.Error, "An own reaction of a function or a hook to its cancellation failed after the run.")]
     public static partial void FunctionCancellationFailed(this ILogger logger, Exception error);
 
     [LoggerMessage(5, LogLevel.Warning, "The run stopped early, but a request to stop its work on the server failed. The session '{Session}' can still be working.")]
@@ -21,4 +21,10 @@ internal static partial class Log
 
     [LoggerMessage(6, LogLevel.Warning, "The MCP server '{Server}' {Problem}, so the run goes on without its tools. OpenCode's list of MCP servers has the reason.")]
     public static partial void McpServerNotUsable(this ILogger logger, string server, string problem);
+
+    [LoggerMessage(7, LogLevel.Error, "The hook '{Hook}' failed, so the call was refused. The model got a general text.")]
+    public static partial void HookFailed(this ILogger logger, Exception error, string hook);
+
+    [LoggerMessage(8, LogLevel.Warning, "The run could not release its hooks. The session's tools are refused until a run with hooks goes on with it.")]
+    public static partial void HooksNotReleased(this ILogger logger, Exception error);
 }
