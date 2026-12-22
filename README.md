@@ -83,6 +83,42 @@ A `UriContent` with a `file:` URI names a file on the OpenCode server's machine.
 to 20 MB for each attachment. The agent throws a `NotSupportedException` for other links and for
 hosted files, because OpenCode cannot receive them.
 
+### Add your own functions and instructions
+
+`AsAIAgent` creates the agent from the client. Its `tools` are functions that run in your app, and
+`instructions` go into OpenCode's system prompt:
+
+```csharp
+using System.ComponentModel;
+using Microsoft.Extensions.AI;
+
+[Description("Returns the number of crates in a warehouse.")]
+static int GetStock(string warehouse) => 42;
+
+var clerk = client.AsAIAgent(
+    tools: [AIFunctionFactory.Create(GetStock, "get_stock")],
+    instructions: "You are a stock clerk. Answer in one sentence.");
+Console.WriteLine(await clerk.RunAsync("How many crates are in the warehouse north?"));
+```
+
+To choose a model, a directory or a permission callback as well, set `Tools` and `Instructions` in
+`OpenCodeAgentOptions` and pass the options instead.
+
+- **Ask before a function runs:** wrap it in `ApprovalRequiredAIFunction`. OpenCode then asks your
+  permission callback first. A rule in `Permissions` that names the function wins, and the agent logs a
+  warning when that rule allows it without asking.
+- **What the model gets:** text, JSON and images. When a function throws, the model gets a general error
+  message and your logger gets the exception. Pass an `ILoggerFactory` to the `OpenCodeAgent`
+  constructor to see it.
+- **Who can call it:** only the run's session and its subagents, and only while the run lasts. OpenCode
+  gives a function ten minutes.
+- **A longer prompt:** with your functions, the model gets every tool directly, also those of all MCP
+  servers in the OpenCode configuration. In our measurement a step's prompt had about 9,000 instead of
+  5,000 tokens, mostly cached. To keep OpenCode's Code Mode, where the model writes scripts that call the
+  tools, add a rule that allows `execute` to `Permissions`.
+- **The session keeps the rules:** the agent adds these permission rules to the OpenCode session, so
+  they also apply when another client continues it.
+
 ### Answer permission requests
 
 Without a callback, the agent rejects permission requests with an explanation. To choose

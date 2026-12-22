@@ -115,6 +115,8 @@ document. A polyfilled member whose downlevel behaviour is a hazard is banned in
   the [dependency refresh](../engineering/workflow.md#dependency-refresh) govern updates.
 - MAF packages are added with their first consumer. The dependency direction and the MAF boundary
   are owned by `agent-integration.md`.
+- `Microsoft.Extensions.Logging.Abstractions` serves the constructors' `ILoggerFactory`, as in
+  Microsoft's GitHub Copilot provider.
 - The clone detector is the repository's one npm dependency, pinned exactly in
   `tools/jscpd/package.json` with its own `bun.lock`.
 - Restore uses `nuget.config` with a cleared source list and nuget.org only, unless a concrete new

@@ -3,10 +3,13 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Permissions;
 using OpenCode.Agents.AI.Prompts;
 using OpenCode.Agents.AI.Telemetry;
+using OpenCode.Agents.AI.Tools;
 using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
@@ -19,6 +22,7 @@ namespace OpenCode.Agents.AI;
 public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
 {
     private const string DefaultName = "OpenCode Agent";
+    private const string InstructionsKey = "agent-framework";
     private const string DefaultDescription = "An AI agent powered by OpenCode";
 
     private readonly OpenCodeClient _client;
@@ -27,27 +31,58 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     private readonly string _description;
     private readonly OpenCodeAgentOptions _options;
     private readonly bool _ownsClient;
+    private readonly AgentTools _tools;
+    private readonly ILogger _logger;
 
     /// <summary>How long a queued message may wait for its turn to start; OpenCode's own client waits as long.</summary>
     internal TimeSpan InboxGrace { get; init; } = TimeSpan.FromSeconds(2);
 
+#pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
+    /// <summary>Opens the connection that serves the application's functions; it needs a real client.</summary>
+    internal Func<ClientMcpOptions, IAsyncDisposable> ConnectTools { get; init; }
+#pragma warning restore OPENCODE001
+
     /// <summary>Initializes a new instance of the <see cref="OpenCodeAgent"/> class.</summary>
     /// <param name="client">The OpenCode client used to interact with the server.</param>
-    /// <param name="options">Optional session configuration and permission callback.</param>
+    /// <param name="options">The session configuration, tools, instructions and permission callback.</param>
     /// <param name="ownsClient">Whether the agent owns and disposes the client. Defaults to false.</param>
     /// <param name="id">The unique identifier for the agent.</param>
     /// <param name="name">The name of the agent.</param>
     /// <param name="description">The description of the agent.</param>
-    public OpenCodeAgent(OpenCodeClient client, OpenCodeAgentOptions? options = null, bool ownsClient = false,
-        string? id = null, string? name = null, string? description = null)
+    /// <param name="loggerFactory">Optional logger factory used to create the agent's logger.</param>
+    /// <exception cref="ArgumentException">A tool is only a declaration, or two tools have the same name.</exception>
+    public OpenCodeAgent(OpenCodeClient client, OpenCodeAgentOptions options, bool ownsClient = false,
+        string? id = null, string? name = null, string? description = null, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(options);
         _client = client;
-        _options = options ?? new OpenCodeAgentOptions();
+        _options = options;
+        _tools = new AgentTools(options.Tools);
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<OpenCodeAgent>();
+#pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
+        ConnectTools = client.Experimental.ConnectClientMcp;
+#pragma warning restore OPENCODE001
         _ownsClient = ownsClient;
         _id = id;
         _name = name ?? DefaultName;
         _description = description ?? DefaultDescription;
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="OpenCodeAgent"/> class.</summary>
+    /// <param name="client">The OpenCode client used to interact with the server.</param>
+    /// <param name="ownsClient">Whether the agent owns and disposes the client. Defaults to false.</param>
+    /// <param name="id">The unique identifier for the agent.</param>
+    /// <param name="name">The name of the agent.</param>
+    /// <param name="description">The description of the agent.</param>
+    /// <param name="tools">The application's own functions that the agent can call.</param>
+    /// <param name="instructions">Optional instructions to add to the system prompt.</param>
+    /// <param name="loggerFactory">Optional logger factory used to create the agent's logger.</param>
+    /// <exception cref="ArgumentException">A tool is only a declaration, or two tools have the same name.</exception>
+    public OpenCodeAgent(OpenCodeClient client, bool ownsClient = false, string? id = null, string? name = null,
+        string? description = null, IList<AIFunctionDeclaration>? tools = null, string? instructions = null, ILoggerFactory? loggerFactory = null)
+        : this(client, new OpenCodeAgentOptions { Tools = tools?.ToArray(), Instructions = instructions }, ownsClient, id, name, description, loggerFactory)
+    {
     }
 
     /// <inheritdoc/>
@@ -119,6 +154,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException("The event stream did not start with a server.connected frame.");
         }
 
+        await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
+        var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
+        await using var toolsLifetime = tools.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";
         var prompt = await SendAsync(sessionId, new SessionPromptRequest
@@ -131,7 +169,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
         var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest);
         var forms = new FormResponder(_client, sessionId, ownership);
-        var mapper = new TurnEventMapper(Id, promptId);
+        var mapper = new TurnEventMapper(Id, promptId, name => _tools.DisplayName(sessionId, name));
         var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
         var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, tags);
         try
@@ -202,6 +240,17 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     {
         var created = await _client.Sessions.CreateSessionAsync(CreateSessionRequest(), cancellationToken: cancellationToken).ConfigureAwait(false);
         return created.Session.Id;
+    }
+
+    /// <summary>Sets them in every run, because another agent can have used the session in between.</summary>
+    private async Task SetInstructionsAsync(string sessionId, CancellationToken cancellationToken)
+    {
+        if (_options.Instructions is not { Length: > 0 } instructions) { return; }
+        var value = JsonSerializer.SerializeToElement(instructions, OpenCodeAgentJsonUtilities.StringType);
+#pragma warning disable OPENCODE001 // The SDK marks a session's instruction entries as experimental.
+        await _client.Experimental.SetSessionInstructionsEntryAsync(sessionId, InstructionsKey,
+            new ExperimentalSessionInstructionsEntryPutRequest { Value = value }, cancellationToken: cancellationToken).ConfigureAwait(false);
+#pragma warning restore OPENCODE001
     }
 
     private SessionCreateRequest CreateSessionRequest()

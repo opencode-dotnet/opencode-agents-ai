@@ -6,7 +6,7 @@ using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.Turns;
 
-internal sealed class TurnEventMapper(string agentId, string promptId)
+internal sealed class TurnEventMapper(string agentId, string promptId, Func<string, string>? displayName = null)
 {
     /// <summary>What a model step cost, in dollars; the update with its token usage carries it into the step's message.</summary>
     internal const string CostKey = "Cost";
@@ -97,7 +97,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId)
             case SessionReasoningEnded { Data: var data } when _recovering:
                 return Full((true, data.AssistantMessageId, data.Ordinal), data.Text);
             case SessionToolInputStarted { Data: var data }:
-                _toolNames[(data.AssistantMessageId, data.Id)] = data.Name;
+                _toolNames[(data.AssistantMessageId, data.Id)] = Display(data.Name);
                 return null;
             case SessionToolCalled { Data: var data }:
                 return Call((data.AssistantMessageId, data.Id), data.Input);
@@ -144,7 +144,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId)
 
     private IEnumerable<AIContent?> StoredTool((string MessageId, string CallId) key, SessionMessageAssistantTool tool)
     {
-        _toolNames[key] = tool.Name;
+        _toolNames[key] = Display(tool.Name);
         switch (tool.State)
         {
             case SessionMessageToolStateRunning running:
@@ -177,6 +177,8 @@ internal sealed class TurnEventMapper(string agentId, string promptId)
         _openCalls.Remove(key);
         return new FunctionResultContent(key.CallId, result);
     }
+
+    private string Display(string name) => displayName?.Invoke(name) ?? name;
 
     private static string ToolText(IReadOnlyList<IToolContent> content) => string.Join('\n', content.OfType<ToolTextContent>().Select(item => item.Text));
 

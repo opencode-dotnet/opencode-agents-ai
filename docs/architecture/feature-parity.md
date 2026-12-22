@@ -17,14 +17,14 @@ same for OpenCode. This file owns the state of each feature; the roadmap only li
 | 7 | The run ends by itself when the agent has finished | Planned | |
 | 8 | The application's permission callback answers what the agent asks to do | Planned | |
 | 9 | Message attachments: `DataContent` goes with the prompt; a temporary file made for it is private and removed after the run | Proven | `OpenCodeAgentAttachmentTests`; real server 2026-12-22. OpenCode accepts the bytes with the prompt, so no temporary file exists |
-| 10 | `tools`: the application's own functions | Planned | |
-| 11 | `ApprovalRequiredAIFunction`: such a tool asks through the permission callback; a rule that the application set itself wins, with a warning in the log | Planned | |
-| 12 | `instructions` added to the system prompt | Planned | |
-| 13 | `AsAIAgent` on the client, both overloads | Planned | |
+| 10 | `tools`: the application's own functions | Proven | `OpenCodeAgentToolTests`; real server 2026-12-22: a new and a continued session, a cancelled run, another session in the directory, and inside a MAF workflow |
+| 11 | `ApprovalRequiredAIFunction`: such a tool asks through the permission callback; a rule that the application set itself wins, with a warning in the log | Proven | `RunAsync_Should_Complete_The_Sessions_Rules`; real server 2026-12-22: approved and rejected |
+| 12 | `instructions` added to the system prompt | Proven | `AsAIAgent_Should_Set_The_Instructions_In_Every_Run`; real server 2026-12-22 |
+| 13 | `AsAIAgent` on the client, both overloads | Proven | `AsAIAgent_Should_Set_The_Instructions_In_Every_Run`, `AsAIAgent_Should_Use_The_Options` |
 | 14 | The session's configuration, for a new and for a continued session: model, working directory, tools, MCP servers, skills, custom agents and hooks | Planned | |
 | 15 | The application's own model endpoint and key | Planned | |
 | 16 | A callback for the agent's questions to the user | Planned | |
-| 17 | `JsonSerializerOptions` and `ILoggerFactory` parameters | Planned | |
+| 17 | `JsonSerializerOptions` and `ILoggerFactory` parameters | Partly: only `ILoggerFactory` | `RunAsync_Should_Complete_The_Sessions_Rules`. Microsoft's provider uses `JsonSerializerOptions` only to turn one object of its SDK into JSON. Here the parameter would do nothing: a function's result follows the function's own options |
 | 18 | `AgentRunOptions` are ignored, `ResponseFormat` included | Planned | |
 | 19 | The package brings the vendor's command-line program into the build output | Planned | |
 | 20 | Two short samples: a permission prompt, and an own model endpoint and key | Planned | |

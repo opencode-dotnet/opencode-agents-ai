@@ -30,7 +30,8 @@ maintainer's decision and is written down here with its reason.
 
 A run sends one prompt and returns every answer that the prompt leads to.
 
-1. The run subscribes to the server's events and waits for the first `server.connected`.
+1. The run subscribes to the server's events and waits for the first `server.connected`. When the agent
+   has instructions or functions, it sets them in the session.
 2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first. The CLI
    steers instead: its prompt joins the running turn.
 3. It answers the permission requests and forms that the session has pending.
@@ -150,6 +151,66 @@ Limit: a form that belongs to no session, such as an MCP server's own request fo
 any client's work. The run leaves it alone and waits until it is answered or the caller cancels. The CLI
 cancels it only on a server that it started itself.
 
+## The application's functions
+
+`tools` are functions that run in the application's process. OpenCode reaches them through the SDK's
+client-hosted MCP connection, which each run opens and closes.
+
+- OpenCode offers the functions of a connection to every session in the directory and puts the
+  connection's name before the function's. Each session has its own connection name, `app_` and the last
+  ten characters of the session ID, so concurrent runs do not mix. The updates show the function's own
+  name.
+- Only the run's session and its subagents can call the functions. Another session in the directory
+  sees them while the run lasts and gets an error when it calls one.
+- The model gets text and images. A function that throws returns `Error: Function failed.`, and the
+  exception goes to the log: its text can hold what the model must not see. A run that ends cancels the
+  functions that still run.
+- A tool without code, an `AIFunctionDeclaration` alone, is refused when the agent is created. OpenCode
+  runs the tool loop, so nobody could answer the call.
+
+### Rules in the session
+
+Before the prompt the run adds what is missing to the session's permission rules, after the
+application's own:
+
+- `execute: deny`. OpenCode normally gives the model one tool, `execute`, that runs a script which calls
+  the MCP functions (Code Mode). With this rule the functions are the model's own tools, as in
+  Microsoft's provider. In three tasks with 15 runs each way and GLM-5.4, the model needed one step less
+  for each task and was right as often (43 of 45, and 44 of 45 with Code Mode). The price is a longer
+  prompt, about 9,000 instead of 5,000 tokens for each step and mostly cached, because every tool is then
+  listed, also those of all configured MCP servers. An application that wants Code Mode sets a rule for
+  `execute`.
+- `ask` for each `ApprovalRequiredAIFunction`. The request reaches the permission callback before the
+  function runs. A rule of the application that matches the function wins, and the log gets a warning
+  when that rule allows it. A rule for every action (`*`) does not count: it says nothing about this
+  function.
+
+The rules stay in the session. They also apply to its later runs and to its other clients.
+
+### When the functions are ready
+
+A connection's functions reach the model 45 to 490 milliseconds after it opened, and OpenCode tells
+nobody when. The run reads the session's own prompt until it lists them, and only then sends the
+prompt. The read leaves nothing in the session. After ten seconds the run fails; a rule that denies one
+of the functions has the same effect.
+
+With Code Mode the run asks a short helper session instead, because Code Mode names the functions in a
+text that a continued session does not renew before its next step. The run deletes the helper session
+in every case. A process that is killed in that moment leaves it behind, under the title "Waiting for
+an agent's functions".
+
+Limits:
+
+- OpenCode gives a function ten minutes.
+- After a server restart the connection comes back within about a second. A model step in between does
+  not have the functions.
+
+## Instructions
+
+`instructions` go into the session as an instruction entry with the key `agent-framework`, which OpenCode
+adds to its own system prompt. Each run sets it, because another agent can have used the session in
+between. An agent without instructions leaves the entry as it is.
+
 ## Usage and time
 
 - `InputTokenCount` contains the cached input and the cache writes, and `OutputTokenCount` contains
@@ -226,13 +287,17 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 275–303 | Quietly, and without following the session until it is quiet |
 | The stored messages are read once more at the end and add only what is missing | CLI 261, 317, 360–376, 395–411, 616–660 | Same, with live text as it streams; not after a failed prompt turn, which ends the run at once |
 | A tool's name comes from the start of its input, otherwise `tool` | CLI 547–553 | Same |
+| A function's name is its connection's name, `_`, and its own name, with other characters than letters, digits, `_` and `-` replaced | `core/src/tool/mcp.ts` 26–28, `core/src/tool/runtime.ts` 403 | Same |
+| The last matching permission rule wins, and a rule of the session comes after those of its agent | `core/src/permission/policy.ts` 105–136 | The run adds its rules after the application's |
+| Reading a session's prompt changes nothing in it | `core/src/session/context-usage.ts` 155–175 | The run waits for its functions with it |
 | Text for a tool that was interrupted | `core/src/session/runner/llm.ts` 604 | Same, without the subagent's session ID |
 
 ## Experimental SDK declarations used by the provider
 
-The SDK marks its job list, job cancellation and session wait as experimental. The provider opts in
-at each use with a pragma pair, never for a whole project. A test compares this list with the SDK's
-markers; review the use when a marker changes.
+The SDK marks these as experimental: the job list and job cancellation, the session wait, the read of a
+session's prompt, instruction entries, and client-hosted functions. The provider opts in at each use
+with a pragma pair, never for a whole project. A test compares this list with the SDK's markers; review
+the use when a marker changes.
 
 ```text
 OpenCode.Sdk.OpenCodeClient.Experimental
@@ -242,4 +307,14 @@ OpenCode.Sdk.ExperimentalJobListResponse
 OpenCode.Sdk.ExperimentalJobCancelRequest
 OpenCode.Sdk.ExperimentalJobCancelResponse
 OpenCode.Sdk.ExperimentalSessionWaitResponse
+OpenCode.Sdk.ExperimentalSessionContextUsageRequest
+OpenCode.Sdk.ExperimentalSessionContextUsageResponse
+OpenCode.Sdk.Models.ExperimentalSessionInstructionsEntryPutRequest
+OpenCode.Sdk.ExperimentalSessionInstructionsEntryPutResponse
+OpenCode.Sdk.ClientMcpConnection
+OpenCode.Sdk.ClientMcpOptions
+OpenCode.Sdk.ClientMcpTool
+OpenCode.Sdk.ClientMcpToolContext
+OpenCode.Sdk.ClientMcpToolResult
+OpenCode.Sdk.ClientMcpContent
 ```

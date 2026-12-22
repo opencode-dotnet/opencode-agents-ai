@@ -1,0 +1,37 @@
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+using OpenCode.Sdk;
+
+namespace OpenCode.Agents.AI.Tools;
+
+/// <summary>Turns what a function returned into content that OpenCode accepts: text and images.</summary>
+internal static class FunctionResult
+{
+#pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
+    public static ClientMcpToolResult From(object? result, JsonSerializerOptions options) => new()
+    {
+        Content = result switch
+        {
+            AIContent content => [Convert(content)],
+            IEnumerable<AIContent> contents => contents.Select(Convert).ToArray(),
+            _ => [ClientMcpContent.FromText(Text(result, options))],
+        },
+    };
+
+    private static ClientMcpContent Convert(AIContent content) => content switch
+    {
+        TextContent text => ClientMcpContent.FromText(text.Text),
+        DataContent image when image.HasTopLevelMediaType("image") => ClientMcpContent.FromImage(image.Base64Data.ToString(), image.MediaType),
+        _ => throw new NotSupportedException($"OpenCode accepts text and images from a function, not {content.GetType().Name}."),
+    };
+#pragma warning restore OPENCODE001
+
+    private static string Text(object? result, JsonSerializerOptions options) => result switch
+    {
+        null => "",
+        string text => text,
+        JsonElement { ValueKind: JsonValueKind.String } element => element.GetString()!, // The kind proves that it is a string.
+        JsonElement element => element.GetRawText(),
+        _ => JsonSerializer.Serialize(result, options.GetTypeInfo(result.GetType())),
+    };
+}

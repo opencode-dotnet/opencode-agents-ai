@@ -44,6 +44,8 @@ internal sealed class FakeOpenCode
             .Returns(new ExperimentalSessionWaitResponse { Status = 204 });
         Experimental.CancelJobAsync(Arg.Any<string>(), Arg.Any<ExperimentalJobCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new ExperimentalJobCancelResponse { Status = 204 });
+        Experimental.SetSessionInstructionsEntryAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ExperimentalSessionInstructionsEntryPutRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new ExperimentalSessionInstructionsEntryPutResponse { Status = 204 });
 #pragma warning restore OPENCODE001 // OpenCodeClient.Experimental and ExperimentalClient arrangement ends here.
         Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal));
         Sessions.CreateSessionAsync(Arg.Any<SessionCreateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -88,13 +90,15 @@ internal sealed class FakeOpenCode
         // The SDK's own paging over the listed pages.
         client.When(session => session.EnumerateMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())).CallBase();
         client.GetMessageAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<SessionMessageResponse>(new OpenCodeApiException("not found", 404, null, null)));
+            .Returns(_ => Task.FromException<SessionMessageResponse>(new OpenCodeApiException("not found", 404, null, null)));
         client.ListFormsAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ => new SessionFormListResponse { Status = 200, Forms = _forms.GetValueOrDefault(sessionId, []) });
         client.CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionFormCancelResponse { Status = 204 });
         client.CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInboxCancelResponse { Status = 204 });
+        client.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionUpdateResponse { Status = 204 });
         client.InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInterruptResponse { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } });
         return client;
@@ -187,6 +191,32 @@ internal sealed class FakeOpenCode
             || (request.SessionId == sessionId && request.Descendants == true)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new ExperimentalJobListResponse { Status = 200, Jobs = jobs });
 #pragma warning restore OPENCODE001 // Experimental job snapshot arrangement ends here.
+
+#pragma warning disable OPENCODE001 // The SDK marks its read of a session's prompt as experimental.
+    public static ExperimentalSessionContextUsageResponse ContextUsage(IEnumerable<string> tools) => new()
+    {
+        Status = 200,
+        SessionContextUsage = new SessionContextUsageInfo
+        {
+            SessionId = SessionId,
+            ThroughSeq = 0,
+            Compacted = false,
+            CompactionCount = 0,
+            EstimatedTotal = 0,
+            Window = null!, // Nothing here reads the sizes.
+            Cache = null!,
+            Media = null!,
+            Prompt = new SessionContextUsagePrompt
+            {
+                Source = SessionContextUsagePromptSource.Live,
+                System = [],
+                Tools = [.. tools.Select(name => new SessionContextUsagePromptPart { Label = name, Source = "tool/" + name, Chars = 1, Tokens = 1 })],
+            },
+            Buckets = [],
+            Steps = [],
+        },
+    };
+#pragma warning restore OPENCODE001
 
     public void Active(IReadOnlyDictionary<string, SessionActive> active) =>
         Sessions.GetActiveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

@@ -25,6 +25,16 @@ public sealed class SdkExperimentalSurfaceTests
             "OpenCode.Sdk.ExperimentalJobCancelRequest",
             "OpenCode.Sdk.ExperimentalJobCancelResponse",
             "OpenCode.Sdk.ExperimentalSessionWaitResponse",
+            "OpenCode.Sdk.ExperimentalSessionContextUsageRequest",
+            "OpenCode.Sdk.ExperimentalSessionContextUsageResponse",
+            "OpenCode.Sdk.Models.ExperimentalSessionInstructionsEntryPutRequest",
+            "OpenCode.Sdk.ExperimentalSessionInstructionsEntryPutResponse",
+            "OpenCode.Sdk.ClientMcpConnection",
+            "OpenCode.Sdk.ClientMcpOptions",
+            "OpenCode.Sdk.ClientMcpTool",
+            "OpenCode.Sdk.ClientMcpToolContext",
+            "OpenCode.Sdk.ClientMcpToolResult",
+            "OpenCode.Sdk.ClientMcpContent",
         ], CollectionOrdering.Matching);
 
         var declarations = names.Select(name => Resolve(assembly, name)).ToArray();
