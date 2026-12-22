@@ -1108,10 +1108,10 @@ public sealed class OpenCodeAgentRunTests
             });
 #pragma warning restore OPENCODE001 // ExperimentalClient.WaitForSessionAsync and ListJobsAsync arrangement ends here.
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
-        {
-            OnPermissionRequest = (_, _) => { entered.TrySetResult(true); return new(reply); },
-        });
+        // Not in the callback: a run that is cancelled before it sent the callback's answer rejects the request instead.
+        _fake.Session.When(session => session.ReplyToPermissionAsync("marker", reply, Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(_ => entered.TrySetResult(true));
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => new(reply) });
         var updates = new List<AgentResponseUpdate>();
         var result = CaptureRunFailureAsync(agent, updates, cancellation.Token);
         try
