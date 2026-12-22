@@ -174,14 +174,35 @@ cancels it only on a server that it started itself.
 A new session gets all options when it is created. Each run sets these again, so a continued session has them
 too, also when somebody else created it or used it in between:
 
+- **`Directory`**, first, because the rest belongs to a directory. The run moves a continued session only when
+  the directory belongs to another project; see below.
 - **`Agent`, then `Model`**, in the order of the CLI. The session keeps them after the run. An option that is
   not set leaves the session as it is. OpenCode accepts a name that it does not know, and the run then fails
   with OpenCode's message.
 - **`McpServers`**, in the session's own directory. OpenCode ignores a server that it already has with the
   same configuration, also one that failed. After a restart it has none of them, so the next run adds them
   again.
+- **`Permissions`**. The last rule that matches decides, so the run puts the application's rules after the ones
+  that the session has. They win, and no other rule is lost. It writes nothing when they are there already, and
+  it leaves out an earlier copy of a rule that comes again later, so two agents that take turns do not make the
+  list grow. The rules stay in the session, for its other clients too. A subagent has the rules that the session
+  had when the subagent started.
 
-`Directory`, `Permissions` and `Title` count only for a new session.
+`Title` counts only for a new session.
+
+**When a continued session moves.** In the same project the session stays where it is, also when the option names
+another subdirectory. OpenCode tells the model to move its session into a worktree that it created
+(`core/src/tool/plugin/opencode.ts` 110–112), and a run that always followed the option would take the session out
+of its worktree again. OpenCode's ACP adapter has the same rule (`cli/src/acp/service.ts` 100–114); for another
+project it answers with an error, while this run moves the session, as Microsoft's provider changes the directory.
+All directories outside a repository are one project for OpenCode, `global`, so between those the session does
+move.
+
+- A move is permanent, and OpenCode takes the session's subagents along.
+- When the session is busy with other work, OpenCode moves it after that work, and the run waits. A run that is
+  cancelled while it waits does not take the move back.
+- A directory that does not exist fails the run. A path has to be absolute; OpenCode compares it with its own
+  spelling, so another slash or a last separator makes no difference.
 
 An MCP server that an application adds belongs to a directory, because OpenCode has none for a single
 session. This is a difference from Microsoft's provider, approved on 2026-12-22, and it has consequences:
@@ -367,6 +388,7 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | The stored messages are read once more at the end and add only what is missing | CLI 261, 317, 360–376, 395–411, 616–660 | Same, with live text as it streams; not after a failed prompt turn, which ends the run at once |
 | A tool's name comes from the start of its input, otherwise `tool` | CLI 547–553 | Same |
 | A function's name is its connection's name, `_`, and its own name, with other characters than letters, digits, `_` and `-` replaced | `core/src/tool/mcp.ts` 26–28, `core/src/tool/runtime.ts` 403 | Same |
+| A session stays in its directory when the given one is in the same project | `cli/src/acp/service.ts` 100–114 | Same; for another project ACP answers with an error, and the run moves the session |
 | The last matching permission rule wins, and a rule of the session comes after those of its agent | `core/src/permission/policy.ts` 105–136 | The run adds its rules after the application's |
 | Reading a session's prompt changes nothing in it | `core/src/session/context-usage.ts` 155–175 | The run waits for its functions with it |
 | Text for a tool that was interrupted | `core/src/session/runner/llm.ts` 604 | Same, without the subagent's session ID |

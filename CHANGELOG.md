@@ -18,8 +18,9 @@ Each released version links straight to its GitHub Release tag.
 - `tools` gives the model the application's own functions, and `ApprovalRequiredAIFunction` makes
   OpenCode ask the permission callback before one runs. `instructions` go into the system prompt.
   With `tools`, the session's rules deny OpenCode's Code Mode unless the application allows `execute`.
-- `OpenCodeAgentOptions.McpServers` makes MCP servers available in the session's directory. `Model` and `Agent`
-  apply in every run, also when it continues a session.
+- `OpenCodeAgentOptions.McpServers` makes MCP servers available in the session's directory. `Model`, `Agent`,
+  `Permissions` and `Directory` apply in every run, also when it continues a session. A continued session moves
+  only to a directory of another project.
 - The constructors take an `ILoggerFactory`. The log says when a stopped run could not stop its work on the server.
 - Uses `OpenCodeDotNet.Sdk` 2.2.0, which is built for OpenCode 2.6.6.
 - Updated the downlevel `System.Text.Json` pin to 10.0.16 to address

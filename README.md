@@ -39,7 +39,7 @@ project reference to the app's project file:
 ```
 
 Connect to the server that you started. Replace the example endpoint if yours is another one.
-To choose the repository for a new session, set `OpenCodeAgentOptions.Directory` to its path
+To choose the repository, set `OpenCodeAgentOptions.Directory` to its path
 on the server and pass the options to the agent as shown under **Answer permission requests**.
 If you omit `Directory`, the new session uses the server process's working directory.
 Put the server's password in the app's `OPENCODE_PASSWORD` environment variable.
@@ -160,8 +160,14 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
 });
 ```
 
-- **In every run:** `Model`, `Agent` and `McpServers` also apply when you continue a session. `Directory`,
-  `Permissions` and `Title` apply only to a session that the agent creates.
+- **In every run:** `Model`, `Agent`, `Permissions` and `McpServers` also apply when you continue a session.
+  `Title` applies only to a session that the agent creates.
+- **Your permission rules win:** each run puts them after the rules that the session already has, and keeps
+  those. They stay in the session.
+- **The directory of a continued session:** the agent moves the session only when `Directory` belongs to another
+  project: another repository, or a directory outside one. In the same project the session stays where it is, even
+  if you set another subdirectory, because OpenCode's model can move its session into a worktree. A move is
+  permanent.
 - **An MCP server belongs to a directory:** OpenCode runs it on its own machine, and every session in the same
   directory can use it, also after your run. A server with the same name is replaced, so give different servers
   different names.
