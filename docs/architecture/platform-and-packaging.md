@@ -1,6 +1,6 @@
 # Platform and Packaging Architecture
 
-Date: 2026-11-14
+Date: 2026-12-13
 
 Canonical current rules for product identity, projects, the build toolchain, dependencies,
 versioning, NuGet packaging, and licensing. The agent boundary lives in `agent-integration.md`.
@@ -85,8 +85,19 @@ document. A polyfilled member whose downlevel behaviour is a hazard is banned in
   package is added for a capability no scheduled work consumes.
 - The provider consumes the OpenCode .NET SDK only as the published package `OpenCodeDotNet.Sdk`,
   never its source or internals; it is added with its first consumer.
+- On `netstandard2.0` and `net472` the library declares directly the packages its source uses
+  that the modern targets carry inbox: `System.Text.Json`, `Microsoft.Bcl.AsyncInterfaces`,
+  `System.Threading.Channels` and `System.Diagnostics.DiagnosticSource`. The highest minimum
+  declared by the OpenCode .NET SDK and MAF for those targets is the floor when they declare
+  one. Neither declares a DiagnosticSource minimum; the provider uses the approved central pin.
+  The advisory pin-bump path below and class 2 of
+  the [dependency refresh](../engineering/workflow.md#dependency-refresh) govern updates.
 - MAF packages are added with their first consumer. The dependency direction and the MAF boundary
   are owned by `agent-integration.md`.
+- `Microsoft.Extensions.Logging.Abstractions` serves the constructors' `ILoggerFactory`, as in
+  Microsoft's GitHub Copilot provider.
+- The clone detector is the repository's one npm dependency, pinned exactly in
+  `tools/jscpd/package.json` with its own `bun.lock`.
 - Restore uses `nuget.config` with a cleared source list and nuget.org only, unless a concrete new
   source is approved. NuGetAudit fails restore on an advisory (`../engineering/quality-gates.md`),
   and the remedy is a prompt pin bump (`../engineering/workflow.md`).

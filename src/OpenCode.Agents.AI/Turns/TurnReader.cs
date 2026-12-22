@@ -1,0 +1,196 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.Agents.AI;
+using OpenCode.Agents.AI.Forms;
+using OpenCode.Agents.AI.Permissions;
+using OpenCode.Agents.AI.Telemetry;
+using OpenCode.Sdk.Models;
+
+namespace OpenCode.Agents.AI.Turns;
+
+internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, PermissionResponder permissions, FormResponder forms,
+    TurnRefresh refresh, BackgroundJobs jobs, RunTags tags)
+{
+    private readonly HashSet<string> _notices = new(StringComparer.Ordinal);
+    /// <summary>The prompt and the notices that opened a turn or that the stored messages have; their delivery opens no turn again.</summary>
+    private readonly HashSet<string> _taken = new(StringComparer.Ordinal);
+    /// <summary>The root session's current turn belongs to the response: the prompt or a job's notice started it.</summary>
+    private bool _open;
+    /// <summary>When the stored messages opened the turn; events still waiting from before belong to another prompt.</summary>
+    private double _openedAt;
+    /// <summary>How many turns of the response have ended; the first is the prompt's own.</summary>
+    private int _ended;
+    /// <summary>The first failure wins; one from before the prompt's delivery counts only while the prompt stays queued.</summary>
+    private ExceptionDispatchInfo? _failure;
+
+    /// <summary>The session took the prompt.</summary>
+    public bool Delivered { get; private set; }
+
+    /// <summary>The run ended on the server, so nothing has to be stopped there.</summary>
+    public bool Finished { get; private set; }
+
+    public async IAsyncEnumerable<AgentResponseUpdate> ReadAsync(ChannelReader<IEvent> events,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        while (!Finished)
+        {
+            IReadOnlyList<AgentResponseUpdate> updates;
+            try
+            {
+                updates = await jobs.NextAsync(events).ConfigureAwait(false) is { } current
+                    ? await ReadEventAsync(current, cancellationToken).ConfigureAwait(false)
+                    : await ReadStoredRestAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is not OperationCanceledException cancelled || cancelled.CancellationToken != cancellationToken)
+            {
+                _failure ??= ExceptionDispatchInfo.Capture(error);
+                break;
+            }
+            foreach (var update in updates)
+            {
+                if (update.AdditionalProperties?.TryGetValue(TurnEventMapper.CostKey, out double cost) is true) { tags.StepCost(cost); }
+                yield return update;
+            }
+        }
+        foreach (var closingResult in mapper.CloseOpenCalls()) { yield return closingResult; }
+        _failure?.Throw();
+    }
+
+    private async ValueTask<IReadOnlyList<AgentResponseUpdate>> ReadEventAsync(IEvent current, CancellationToken cancellationToken)
+    {
+        switch (current)
+        {
+            case PermissionAsked asked:
+                await permissions.RespondAsync(asked, cancellationToken).ConfigureAwait(false);
+                break;
+            case FormCreated created:
+                await forms.CancelAsync(created.Data.Form, cancellationToken).ConfigureAwait(false);
+                break;
+            case { Type: "server.connected" }:
+                return await RecoverAsync(current, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (current is ExperimentalJobUpdated { Data.Info: { } job } && Delivered && !_open) { jobs.ObserveJob(job); }
+        var sessionId = GetEventSessionId(current);
+        var ends = sessionId is not null && TurnOutcome.EndsTurn(current);
+        var updates = sessionId is null || sessionId == prompt.SessionId ? ReadRootEvent(current, ends) : [];
+        // While the root turn is open, its own end starts the check. A prompt that still waits needs one only after a failure.
+        if (sessionId is not null && !_open && (Delivered || _failure is not null)
+            && (ends || current.Type == "session.execution.started"))
+        {
+            jobs.ObserveTurn(sessionId, ends);
+        }
+        return updates;
+    }
+
+    private IReadOnlyList<AgentResponseUpdate> ReadRootEvent(IEvent current, bool ends)
+    {
+        ObserveInbox(current);
+        var created = EventOrigin.Of(current).Created;
+        if (ends && !Delivered && created >= prompt.AdmittedAt && TurnOutcome.FailureBeforeDelivery(current) is { } stranded)
+        {
+            _failure ??= ExceptionDispatchInfo.Capture(stranded);
+        }
+        if (!_open || created < _openedAt) { return []; }
+        if (ends && created <= _openedAt)
+        {
+            // An earlier turn's end or, within the same millisecond, this one's. The stored messages tell once the session is idle.
+            jobs.RequestCheck();
+            return [];
+        }
+        if (current is SessionStepStarted stepStarted) { tags.Step(stepStarted.Data.Model); }
+        if (ends) { EndTurn(current); }
+        return [mapper.Map(current)];
+    }
+
+    private void ObserveInbox(IEvent current)
+    {
+        if (current is SessionInboxEnqueued enqueued && BackgroundNotice.Is(enqueued))
+        {
+            _notices.Add(enqueued.Data.InboxId);
+        }
+        else if (current is SessionInboxDelivered { Data.InboxId: var inboxId })
+        {
+            var ours = inboxId == prompt.Id;
+            if (ours) { TakeDelivery(); }
+            if (!_open && (ours || (Delivered && _notices.Contains(inboxId))) && _taken.Add(inboxId))
+            {
+                (_open, _openedAt) = (true, 0);
+                jobs.KeepWaiting();
+            }
+        }
+        else if (current is SessionInboxCancelled cancelled && cancelled.Data.InboxId == prompt.Id && !Delivered)
+        {
+            _failure ??= ExceptionDispatchInfo.Capture(TurnOutcome.PromptCancelled());
+            Finished = true;
+        }
+    }
+
+    private void TakeDelivery()
+    {
+        if (Delivered) { return; }
+        Delivered = true;
+        _failure = null;
+        jobs.FollowJobs();
+    }
+
+    private void EndTurn(IEvent terminal)
+    {
+        if (TurnOutcome.Failure(terminal) is { } failure)
+        {
+            _failure ??= ExceptionDispatchInfo.Capture(failure);
+            // A shutdown ends everything. A failed reply to a job's notice leaves the other jobs running.
+            Finished = _ended == 0 || terminal.Type == "session.execution.interrupted";
+        }
+        _open = false;
+        _ended++;
+    }
+
+    private async ValueTask<IReadOnlyList<AgentResponseUpdate>> RecoverAsync(IEvent connected, CancellationToken cancellationToken)
+    {
+        var recovered = await refresh.RefreshAsync(cancellationToken).ConfigureAwait(false);
+        TakeStored(recovered);
+        Finished = recovered.OriginalFailed;
+        // An open turn still runs or waits for a restarted server to resume it, so its own end starts the check.
+        if (!_open && (Delivered || _failure is not null)) { jobs.RequestCheck(); }
+        return Delivered ? [mapper.Map(connected), .. recovered.Updates] : [];
+    }
+
+    private async ValueTask<IReadOnlyList<AgentResponseUpdate>> ReadStoredRestAsync(CancellationToken cancellationToken)
+    {
+        var known = _ended;
+        var stored = await refresh.ReadAsync(cancellationToken).ConfigureAwait(false);
+        TakeStored(stored);
+        if (!Delivered) { _failure!.Throw(); } // Only a failure starts a check before the delivery.
+        // A turn that opened after the check still has to end, and one that also ended may have started a job.
+        Finished = !_open && _ended == known;
+        if (!_open && !Finished) { jobs.RequestCheck(); }
+        return stored.Updates;
+    }
+
+    private void TakeStored(TurnRefreshResult stored)
+    {
+        if (stored.Delivered) { TakeDelivery(); }
+        else if (Delivered) { throw new InvalidOperationException("Session error: the admitted prompt is missing from stored messages."); }
+        if (stored.Failure is { } failure) { _failure ??= ExceptionDispatchInfo.Capture(failure); }
+        _ended = Math.Max(_ended, stored.Ended);
+        _taken.UnionWith(stored.Taken);
+        (_open, _openedAt) = (stored.Open, stored.OpenedAt);
+        if (_open) { jobs.KeepWaiting(); }
+    }
+
+    private static string? GetEventSessionId(IEvent current) => current switch
+    {
+        ISessionScopedEvent scoped => scoped.SessionId,
+        FormCreated created => created.Data.Form.SessionId,
+        FormReplied replied => replied.Data.SessionId,
+        FormCancelled cancelled => cancelled.Data.SessionId,
+        UnknownEvent unknown when unknown.Payload.TryGetProperty("data", out var data)
+            && data.ValueKind == JsonValueKind.Object
+            && data.TryGetProperty("sessionID", out var id)
+            && id.ValueKind == JsonValueKind.String => id.GetString(),
+        _ => null,
+    };
+}

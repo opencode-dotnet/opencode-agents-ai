@@ -10,16 +10,23 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="TUnit"/>
-    <PackageReference Include="Microsoft.Testing.Extensions.HangDump"/>
-    <PackageReference Include="PublicApiGenerator"/>
-    <PackageReference Include="System.Reflection.MetadataLoadContext"/>
-    <PackageReference Include="Testably.Abstractions"/>
-    <PackageReference Include="Verify.TUnit"/>
+    <PackageReference Include="NSubstitute" />
+    <PackageReference Include="NSubstitute.Analyzers.CSharp">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="TUnit" />
+    <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
+    <PackageReference Include="PublicApiGenerator" />
+    <PackageReference Include="System.Reflection.MetadataLoadContext" />
+    <PackageReference Include="Testably.Abstractions" />
+    <PackageReference Include="Verify.TUnit" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj"/>
+    <ProjectReference Include="../../src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
+    <EmbeddedResource Include="../../docs/architecture/agent-integration.md" LogicalName="Fixtures.AgentIntegration.md" />
+    <EmbeddedResource Include="../../docs/architecture/feature-parity.md" LogicalName="Fixtures.FeatureParity.md" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -27,8 +34,9 @@
   </PropertyGroup>
   <Import Project="Support/ShippedAssets.targets" />
 
-  <!-- Implicit usings apply only on net6.0+; the net472 leg needs these globally too. -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <PackageReference Include="System.Diagnostics.DiagnosticSource" />
+    <!-- Implicit usings apply only on net6.0+; the net472 leg needs these globally too. -->
     <Using Include="System.Linq" />
     <!-- The test packages bring 10.0.10 on net472, which has known vulnerabilities (CVE-2026-128145). -->
     <PackageReference Include="System.Text.Json"/>

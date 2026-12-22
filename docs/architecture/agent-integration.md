@@ -1,77 +1,359 @@
 # Agent Integration Architecture
 
-Date: 2026-11-14
+Date: 2026-12-22
 
-Canonical current rules for the agent contract, session ownership, the harness and orchestration
-boundary, dependencies, and upstream parity. Projects and packaging live in
-`platform-and-packaging.md`. This document states the decided contract; which parts are
-implemented is operational state in `../ROADMAP.md`.
+How `OpenCodeAgent` meets the features in `feature-parity.md`: what a run sends to OpenCode, when it
+ends, and what the caller gets. Projects, packages and dependencies live in
+`platform-and-packaging.md`.
 
-## Integration contract
+Checked against OpenCodeDotNet.Sdk 2.2.0, which is built for OpenCode 2.6.6.
 
-`OpenCodeAgent` derives from MAF's `AIAgent`, so one OpenCode coding session can be a node in an
-MAF workflow. `HarnessAgent` is a peer harness, not a host for OpenCode; wrapping one harness in
-another would duplicate their responsibilities
+## Boundaries
+
+`OpenCodeAgent` derives from MAF's `AIAgent`, so an OpenCode session can be a node in a MAF workflow
 ([ADR-0001](../adr/0001-the-integration-contract-is-aiagent-not-harnessagent.md)).
 
-## Session ownership
+- OpenCode stays the harness: its tool loop, context, compaction, permissions and sessions are not
+  rebuilt here. MAF stays the orchestration runtime: its workflows, checkpoints and human-in-the-loop
+  are not rebuilt either.
+- The MAF agent session holds the OpenCode session ID, beside the `StateBag` that MAF keeps there.
+  The conversation itself lives only in OpenCode.
+- MAF moves monthly and breaks its API. MAF types stay inside this package, so a break is absorbed
+  here. The OpenCode SDK never depends on MAF.
 
-One `OpenCodeAgent` drives OpenCode sessions. The MAF agent session holds only the OpenCode session
-reference, beside the `StateBag` that MAF itself keeps there; OpenCode stays the source of truth for conversation state, so this package does not
-keep a second conversation state.
-
-## Harness and orchestration boundary
-
-OpenCode stays the harness: its tool loop, context, compaction, permissions and session state are
-not reproduced here. MAF stays the orchestration runtime: its workflows, checkpoints, fan-out and
-human-in-the-loop are not reimplemented here. Each runtime keeps the responsibilities it already
-owns; the layer above MAF belongs to a separate, later repository.
+Two first-party sources decide how things behave. For the agent contract it is Microsoft's GitHub
+Copilot provider. For everything about a session it is OpenCode's own client, `opencode run`
+(`packages/cli/src/run/noninteractive.ts`, "the CLI" below). A difference from either is the
+maintainer's decision and is written down here with its reason.
 
 ## A run
 
-One run sends one prompt and ends on exactly one turn-end event of that prompt's turn:
-`session.execution.succeeded`, `session.execution.failed` or `session.execution.interrupted`. A
-failed turn and a `Shutdown` interruption throw; any other interruption ends the run normally. A
-prompt to a busy OpenCode session is queued behind its current turn, never steered into it.
+A run sends one prompt and returns every answer that the prompt leads to.
+
+1. The run subscribes to the server's events and waits for the first `server.connected`. When the agent
+   has instructions or functions, it sets them in the session.
+2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first. The CLI
+   steers instead: its prompt joins the running turn.
+3. It answers the permission requests and forms that the session has pending.
+4. The delivery of the prompt opens the response; the end of that turn closes it.
+5. A subagent or a shell in the background outlives the turn. When it ends, OpenCode puts a notice in
+   the session's inbox, and the delivery of that notice opens the response again. The caller also gets
+   the answer that the model gives after the job.
+6. When nothing of the run is left, the run reads the stored messages once and adds what the live
+   events missed.
+
+Every update keeps its event or stored item as `RawRepresentation`, and every turn keeps its own
+message IDs. The text of a subagent's session is not part of the response.
+
+### What the prompt contains
+
+The prompt's text is the text of all input messages. A `DataContent` goes with it as an inline file, and
+a `UriContent` with a `file:` or `data:` URI goes as it is. The server reads and checks both. OpenCode
+accepts the bytes, so this package writes no temporary file. Another link or a hosted file fails the run
+before anything is sent. Content that records an agent's work, such as a tool call or its result, is not
+sent: a workflow passes it on with every earlier agent's messages. Without any text the prompt is empty,
+as in Microsoft's provider: the model goes on with what the session holds. A new session holds nothing,
+and the run fails when the model's provider refuses that.
+
+### When a run ends
+
+After each end of a turn the run checks what is left: it waits until the session is idle, then looks
+for jobs, then for queued messages, then for running sessions. Work moves in that order, so the check
+cannot miss it.
+
+- Only jobs that started after the server admitted the prompt count, in the session and its
+  subagents. Only the sessions of those jobs count when the run looks for queued messages and running
+  sessions: an older subagent can itself be waiting for this run.
+- A persistent shell does not hold the run and is not stopped. It is meant for the session's next
+  turns. The CLI does not wait for it either, but stops it because its own process ends.
+- A queued message starts its turn within moments. One that was queued without waking the session
+  never does, so the run waits two seconds for a turn to start and then ends. OpenCode's client does
+  the same since commit [`e7d1671f`](https://github.com/anomalyco/opencode/commit/e7d1671f), which is
+  newer than 2.6.6.
+- A job that somebody cancels sends its notice, or none when the cancellation was quiet, and the server
+  does not tell which. The run waits the same two seconds for it. A notice that takes longer is missed.
+- The attribution goes by time and kind, as in the CLI, not by cause. The job of another client that
+  starts in the same session during the run also counts, and so does a synthetic message that another
+  client sends while the run waits for a job. The messages of scheduled tasks and watched events do not
+  open the response.
+
+Limit: OpenCode reports one end for everything that a session does without a pause. When another client
+queues a prompt while this run's turn is still going, OpenCode answers both and then reports one end. The
+run then also returns the other answer, and fails when that part fails. The CLI does the same.
+
+### When a run fails
+
+- A failed turn and a server that shuts down throw. The first failure wins over a later one. A failed
+  prompt turn ends the run at once, without waiting for its background jobs; after a failed answer to
+  a notice the other jobs still count.
+- The session can stop before it takes the prompt, for example because its agent does not exist. The
+  prompt then stays queued. The run waits until the session is idle, takes the prompt back and throws
+  the session's error. If the session took the prompt after all, the run goes on.
+- When another client removes the prompt from the queue, the run throws. The CLI waits on.
+- When a user interrupts the turn, the run ends normally with the partial answer. The CLI exits with
+  an error.
+- A failure of one of the run's own requests ends the run. The CLI ignores a failed permission list,
+  a failed form list and a failed permission reply; here an answer that got lost would block the
+  session without a trace.
+- Tool calls that are still open at the end get the result `Tool execution interrupted: <tool>`.
+
+### When a run stops early
+
+When the caller cancels, stops reading, or the run fails on this side, the run stops its work on the
+server and then returns. Microsoft's provider gives up its session at the same moments; an OpenCode
+session would go on working unattended.
+
+1. It takes the prompt back from the queue. If the session never took the prompt, that is all: the
+   running turn belongs to someone else.
+2. It interrupts the session's turn.
+3. It cancels the subagents, scripts and shells that the run started, except persistent shells, and
+   asks OpenCode not to announce it: a notice would start a new turn.
+
+All steps together get ten seconds. A step that fails does not replace the error that the caller already
+gets, and it is not repeated; the log says that the session can still be working. The caller's token does
+not go to the prompt request: a request that is cancelled halfway leaves open whether the server took the
+prompt. A cancelled run gives it ten seconds for the answer. When the answer is lost, also behind a
+gateway, the run takes the prompt back or interrupts its turn in the same way. It misses a prompt that the
+server takes only afterwards.
+
+Limits:
+
+- An image or video job cannot be cancelled.
+- An interrupt goes to the session, so it can also hit a turn that another client started there in the
+  meantime. It also holds back a prompt that another client has queued, until something wakes the session.
+- OpenCode stops everything that a cancelled subagent has running, its older jobs and persistent shells
+  included.
+- A job that starts while the interrupt still takes effect can be missed. The CLI follows the session
+  until it is quiet; here the caller gets control back.
 
 ## Permission requests
 
-The caller's callback answers a permission request; with no callback the agent rejects it, so
-nothing is approved and nothing throws
-([ADR-0002](../adr/0002-permission-requests-go-to-a-caller-callback.md)). The agent answers only
-requests of its own OpenCode session and of that session's children, because one OpenCode server
-carries the requests of every client.
+The application's callback answers a permission request. Without a callback the run rejects it with a
+message, so the model continues without the action
+([ADR-0002](../adr/0002-permission-requests-go-to-a-caller-callback.md)).
 
-## Cancellation
+- One server carries the requests of all its clients. The run answers only those of its own session
+  and of that session's subagents, whichever prompt caused them. When it cannot look up whose session
+  it is, it does not answer, and looks again at that session's next request or after a reconnect. The
+  CLI looks once.
+- Each request goes to the callback once and one after the other, also after a reconnect. The CLI
+  answers the requests that it finds pending in parallel.
+- The callback's reply goes to OpenCode unchanged. A rejection without a message stops the turn; a
+  message lets the model continue. OpenCode applies a rejection also to the other open requests of
+  the same step, and the callback does not get those any more.
+- When the callback throws, is cancelled or returns nothing, the run rejects the request and throws
+  the callback's exception. A cancelled run does not wait for the callback.
+- The run reads no events while the callback runs, so it notices only afterwards that the server is gone.
+- A reply to a request that is no longer pending is ignored.
 
-A cancelled run interrupts the turn on the server. This is the one step beyond
-`GitHubCopilotAgent`, which only passes the token to its calls: without the interrupt, a cancelled
-run would leave the turn running on the server. The step is dropped if OpenCode starts ending a
-turn when its client goes away.
+Limits:
+
+- A request that a subagent of a continued session opened before the run is answered only after a
+  reconnect. The CLI looks for such requests in the session itself only, too.
+- After a reconnect the run looks for open requests in the session's own directory. One from a subagent that
+  moved to another directory is missed when it was opened during the gap.
+- The server owns the permissions. Every client that can reach it can also answer a request, and the
+  first answer counts. It can change a session's rules too; OpenCode replaces them as a whole, so of two
+  changes at the same moment one gets lost.
+
+## Forms and questions
+
+Nobody is there to fill in a form, so the run does what the CLI does, for the same sessions as above:
+
+- A question of the agent is cancelled with a message, and the model goes on without an answer.
+- Any other form is cancelled and fails the run, also when another client answered it first. The run then
+  [stops early](#when-a-run-stops-early); the CLI first waits until the session is idle.
+
+Limit: a form that belongs to no session, such as an MCP server's own request for input, can come from
+any client's work. The run leaves it alone and waits until it is answered or the caller cancels. The CLI
+cancels it only on a server that it started itself.
+
+## The application's functions
+
+`tools` are functions that run in the application's process. OpenCode reaches them through the SDK's
+client-hosted MCP connection, which each run opens and closes.
+
+- OpenCode offers the functions of a connection to every session in the directory and puts the
+  connection's name before the function's. Each session has its own connection name, `app_` and ten
+  characters made from the session ID, so concurrent runs do not mix. The updates show the function's
+  own name.
+- Only the run's session and the sessions below it, its subagents, can call the functions. Another
+  session in the directory sees them while the run lasts and gets an error when it calls one.
+- The model gets text and images. A function that throws returns `Error: Function failed.`, and the
+  exception goes to the log: its text can hold what the model must not see. A run that ends cancels the
+  functions that still run.
+- A tool without code, an `AIFunctionDeclaration` alone, is refused when the agent is created. OpenCode
+  runs the tool loop, so nobody could answer the call.
+
+### Rules in the session
+
+Before the prompt the run adds what is missing to the session's permission rules, after the
+application's own:
+
+- `execute: deny`. OpenCode normally gives the model one tool, `execute`, that runs a script which calls
+  the MCP functions (Code Mode). With this rule the functions are the model's own tools, as in
+  Microsoft's provider. In three tasks with 15 runs each way and GLM-5.4, the model needed one step less
+  for each task and was right as often (43 of 45, and 44 of 45 with Code Mode). The price is a longer
+  prompt, about 9,000 instead of 5,000 tokens for each step and mostly cached, because every tool is then
+  listed, also those of all configured MCP servers. An application that wants Code Mode allows `execute`.
+- `ask` for each `ApprovalRequiredAIFunction`. The request reaches the permission callback before the
+  function runs. The last rule that matches decides, as in OpenCode: when that is the application's rule
+  for the function, it wins, and the log gets a warning when it allows the function. A rule that allows
+  or asks for every action (`*`) does not count: it says nothing about this function. One that denies
+  every action does, so a function that the application closed stays closed. The rule that the run adds,
+  also after an `ask` of the application, names the resource `?` and not `*`: OpenCode runs a scheduled
+  script without asking anybody and then passes over an `ask` for every resource, but not over a narrower
+  one, so the script gets a refusal.
+
+The rules stay in the session. They also apply to its later runs and to its other clients. A subagent
+takes them over when it starts. One from before a rule was added cannot ask, so it is refused a function
+that requires approval.
+
+Limit: when a callback answers `always`, OpenCode saves that for the project and the function's name. The
+name belongs to the session, so OpenCode does not ask again in it and its subagents, also in a later run.
+
+### When the functions are ready
+
+A connection's functions reach the model 45 to 490 milliseconds after it opened, and OpenCode tells
+nobody when. The run reads the session's own prompt until it lists them, and only then sends the
+prompt. The read leaves nothing in the session. After ten seconds the run fails. That also happens when a
+rule of the OpenCode agent denies one of the functions, because OpenCode does not offer it then, and for an
+agent name that OpenCode does not know. A function that the session's own rules deny is not served, and the
+run does not wait for it.
+
+With Code Mode the run asks a short helper session instead, because Code Mode names the functions in a
+text that a continued session does not renew before its next step. The helper session has its own rules,
+so with Code Mode a rule of the OpenCode agent does not fail the run; the model just does not have the
+function. The run deletes the helper session on success, failure and cancellation. A process that is killed in that moment
+leaves it behind, and so does a deletion that fails, which the log reports. Its title is "Waiting for an
+agent's functions".
+
+Limits:
+
+- OpenCode gives a function ten minutes.
+- A session in an OpenCode workspace does not get the functions, because the SDK's connection names only the
+  directory. The run then fails after ten seconds.
+- When the model moves the session to another directory, which OpenCode offers for worktrees, the functions
+  are gone until the next run.
+- Two runs in one session at the same time share the instructions, the callbacks and, from the newest
+  connection, the functions. Agents that differ in these need their own sessions, or one run after the
+  other.
+- The caller gets the text of a function's result. An image reaches the model, but not the caller's
+  `FunctionResultContent`; its `RawRepresentation` has it.
+- After a server restart the connection comes back within about a second. A model step in between does
+  not have the functions.
+
+## Instructions
+
+`instructions` go into the session as an instruction entry with the key `agent-framework`. OpenCode adds it
+to the system prompt of a new session, and tells a continued one about the change with its next step.
+Each run sets it, because another agent can have used the session in between. An agent without instructions leaves the entry as it is.
+
+## Usage and time
+
+- `InputTokenCount` contains the cached input and the cache writes, and `OutputTokenCount` contains
+  the reasoning, as MAF counts them; OpenCode reports them separately. Cached input and reasoning have
+  their own MAF fields, and `AdditionalCounts["CacheWriteTokens"]` has the cache writes.
+- `AdditionalProperties["Cost"]` of the message in which a model step ended is what that step cost in
+  dollars, as OpenCode recorded it. Microsoft's provider rounds the cost to a whole number among the
+  token counts, which would lose it here.
+- A failed step counts when the model had answered, for example before a refused permission. The work of
+  subagents is not counted.
+- `CreatedAt` is the time at which OpenCode recorded the event. Updates for a few
+  short-lived events, such as a tool's progress, have none: the SDK exposes their time only per type.
+
+## A lost connection
+
+The SDK reconnects by itself, and a second `server.connected` tells the run that events may be missing.
+The CLI ends there; the run goes on, because the gap would lose the answer.
+
+- The run answers the requests and forms that are pending at the session's location, then reads the
+  stored messages back to its prompt and follows them by the same rules as live events.
+- A part that was open during the gap comes as a whole when it ends; a part that starts afterwards
+  streams normally. Nothing comes twice. When the stored text does not continue what was already
+  returned, for example after a retried step, the rest is left out, as in the CLI.
+- Events of an earlier turn that arrive after the stored messages opened the response are skipped.
+- After six failed attempts in a row, about 5 to 15 seconds after the drop, the run throws. The session
+  can continue when the server is back. When the network disappears without closing the connection, the
+  SDK notices it only after 45 seconds.
+- An event stream that ends or fails before a check found nothing left fails the run. The SDK holds at
+  most 4,096 unread events; the run reads them at once into its own queue.
+
+Limit: a turn that a server restart interrupted. A managed OpenCode service resumes it, while a plain
+`opencode serve` never does, and the run cannot see which one it talks to. An idle session proves
+nothing either: a restarted service accepts requests before it resumes the turn. In five kills of a
+service it answered 20 to 31 times that the session was idle, and resumed the turn 116 to 231
+milliseconds after its first answer. The run therefore waits for the end of an open turn, and with a
+plain server it lasts until the caller cancels it.
+
+## Run activity
+
+The run adds OpenCode's facts to the `Activity` that is current at its first pull. It never creates,
+renames or ends one; MAF's `OpenTelemetryAgent` owns the invocation's span.
+
+| Tag | Value |
+|---|---|
+| `gen_ai.conversation.id` | The OpenCode session ID |
+| `gen_ai.response.model` | The model of the response's latest step |
+| `opencode.model.provider_id` | That model's provider in OpenCode |
+| `opencode.cost` | The sum of the step costs of the response, in dollars |
+
+There are no paths, URLs, host names or contents in the tags.
 
 ## Not supported
 
-`AgentRunOptions` is ignored, `ResponseFormat` included. OpenCode forms and questions are not MAF
-content.
+`AgentRunOptions` is ignored, `ResponseFormat` included, as in Microsoft's provider.
 
-## Thin boundary
+## Behaviour copied from OpenCode
 
-MAF moves monthly and ships breaking changes. MAF types stay inside this one package, so a MAF
-break is absorbed here.
+Each row was compared with OpenCode 2.6.6. `../engineering/workflow.md` ("When the OpenCode .NET SDK
+moves") says when to do it again. Paths are below `packages/`; the CLI is
+`cli/src/run/noninteractive.ts`.
 
-## Dependency direction
+| Behaviour | Source | Here |
+|---|---|---|
+| A session belongs to the run when its parents lead to it | CLI 84–95 | Same; a failed lookup is not remembered |
+| Requests and forms are answered before events are filtered by session | CLI 153–173 | Same |
+| Pending requests and forms are read after the prompt is admitted | CLI 241–252 | Same |
+| A question is cancelled with feedback, any other form fails the run | CLI 115–141 | Same, without forms that belong to no session |
+| A rejection also settles the other requests of the same step | `core/src/permission.ts` 405–427 | OpenCode does it; a reply that comes later is ignored |
+| Work belongs to the run when it started after the admission | CLI 185–201 | Same |
+| Jobs, then queued messages, then running sessions; only sessions of the run's jobs | CLI 182–210 | Same, plus the two seconds for a queued message |
+| Persistent shells do not hold the run | CLI 194–197 | Same, and they are not stopped |
+| Subagents always run in the background and announce their end | `core/src/tool/plugin/subagent.ts` 26–62 | The run follows them |
+| The end of a session is noted before the check reads anything | CLI 165–172, 258, 269 | Same; an end in a session that is not known yet repeats a check that is about to run |
+| An error before the delivery counts only while the prompt stays queued | CLI 175–176, 262–264 | Same, and the run takes the prompt back |
+| Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 275–303 | Quietly, and without following the session until it is quiet |
+| The stored messages are read once more at the end and add only what is missing | CLI 261, 317, 360–376, 395–411, 616–660 | Same, with live text as it streams; not after a failed prompt turn, which ends the run at once |
+| A tool's name comes from the start of its input, otherwise `tool` | CLI 547–553 | Same |
+| A function's name is its connection's name, `_`, and its own name, with other characters than letters, digits, `_` and `-` replaced | `core/src/tool/mcp.ts` 26–28, `core/src/tool/runtime.ts` 403 | Same |
+| The last matching permission rule wins, and a rule of the session comes after those of its agent | `core/src/permission/policy.ts` 105–136 | The run adds its rules after the application's |
+| Reading a session's prompt changes nothing in it | `core/src/session/context-usage.ts` 155–175 | The run waits for its functions with it |
+| Text for a tool that was interrupted | `core/src/session/runner/llm.ts` 604 | Same, without the subagent's session ID |
 
-This package depends on the published OpenCode .NET SDK; the SDK never depends on MAF. The
-dependency runs one way so the OpenCode client remains independent of the orchestration runtime.
-`platform-and-packaging.md` owns the published-package-only dependency rule.
+## Experimental SDK declarations used by the provider
 
-## Upstream as the north star
+The SDK marks these as experimental: the job list and job cancellation, the session wait, the read of a
+session's prompt, instruction entries, and client-hosted functions. The provider opts in at each use
+with a pragma pair, never for a whole project. A test compares this list with the SDK's markers; review
+the use when a marker changes.
 
-Hand-written behaviour follows the first-party behaviour at the pinned versions. For the agent
-contract, that is MAF's first-party external-runtime providers: `GitHubCopilotAgent` in
-`Microsoft.Agents.AI.GitHub.Copilot`. For session behaviour, it is OpenCode's first-party clients.
-These are the behaviour consumers of each runtime already meet, rather than a second contract
-invented by this adapter. `feature-parity.md` lists the provider's features and the proof for each.
-
-A divergence is the maintainer's decision, recorded in this document with its reason and the
-trigger that reverses it.
+```text
+OpenCode.Sdk.OpenCodeClient.Experimental
+OpenCode.Sdk.ExperimentalClient
+OpenCode.Sdk.ExperimentalJobListRequest
+OpenCode.Sdk.ExperimentalJobListResponse
+OpenCode.Sdk.ExperimentalJobCancelRequest
+OpenCode.Sdk.ExperimentalJobCancelResponse
+OpenCode.Sdk.ExperimentalSessionWaitResponse
+OpenCode.Sdk.ExperimentalSessionContextUsageRequest
+OpenCode.Sdk.ExperimentalSessionContextUsageResponse
+OpenCode.Sdk.Models.ExperimentalSessionInstructionsEntryPutRequest
+OpenCode.Sdk.ExperimentalSessionInstructionsEntryPutResponse
+OpenCode.Sdk.ClientMcpConnection
+OpenCode.Sdk.ClientMcpOptions
+OpenCode.Sdk.ClientMcpTool
+OpenCode.Sdk.ClientMcpToolContext
+OpenCode.Sdk.ClientMcpToolResult
+OpenCode.Sdk.ClientMcpContent
+```

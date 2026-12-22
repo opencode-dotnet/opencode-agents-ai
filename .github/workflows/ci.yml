@@ -147,6 +147,19 @@ jobs:
           dotnet pack src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj --no-build --no-restore --configuration Release -p:EnablePackageValidation=true --output "${{ runner.temp }}/package-validation"
           exit $LASTEXITCODE
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: tools/jscpd/package.json
+
+      - name: Detect clones
+        run: |
+          $ErrorActionPreference = 'Stop'
+          bun install --cwd tools/jscpd --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun tools/jscpd/node_modules/jscpd/run-jscpd.js
+          exit $LASTEXITCODE
+
   build-and-test:
     name: Build and test (${{ matrix.os }})
     needs: changes

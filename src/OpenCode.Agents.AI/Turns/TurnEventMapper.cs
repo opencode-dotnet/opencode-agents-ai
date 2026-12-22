@@ -1,0 +1,222 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+using OpenCode.Sdk.Models;
+
+namespace OpenCode.Agents.AI.Turns;
+
+internal sealed class TurnEventMapper(string agentId, string promptId, Func<string, string>? displayName = null)
+{
+    /// <summary>What a model step cost, in dollars; the update with its token usage carries it into the step's message.</summary>
+    internal const string CostKey = "Cost";
+
+    private readonly Dictionary<(string MessageId, string CallId), string> _toolNames = [];
+    private readonly Dictionary<(string MessageId, string CallId), string> _openCalls = [];
+    private readonly Dictionary<(bool Reasoning, string MessageId, long Ordinal), StringBuilder> _emitted = [];
+    private readonly HashSet<(bool Reasoning, string MessageId, long Ordinal)> _completed = [];
+    private readonly HashSet<(bool Reasoning, string MessageId, long Ordinal)> _streamable = [];
+    private readonly HashSet<(string MessageId, string CallId)> _calls = [];
+    private readonly HashSet<(string MessageId, string CallId)> _results = [];
+    private readonly HashSet<string> _usage = new(StringComparer.Ordinal);
+    private bool _recovering;
+
+    public void BeginRecovery()
+    {
+        _recovering = true;
+        _streamable.Clear();
+    }
+
+    public AgentResponseUpdate Map(IEvent current)
+    {
+        var origin = EventOrigin.Of(current);
+        return Update(Content(current) ?? new AIContent(), current, origin.MessageId, origin.Created);
+    }
+
+    public IReadOnlyList<AgentResponseUpdate> Reconcile(IReadOnlyList<ISessionMessageInfo> messages)
+    {
+        var updates = new List<AgentResponseUpdate>();
+        foreach (var assistant in messages.OfType<SessionMessageAssistant>())
+        {
+            long textOrdinal = 0;
+            long reasoningOrdinal = 0;
+            foreach (var part in assistant.Content)
+            {
+                switch (part)
+                {
+                    case SessionMessageAssistantText text:
+                        Add(Full((false, assistant.Id, textOrdinal++), text.Text), text);
+                        break;
+                    case SessionMessageAssistantReasoning reasoning:
+                        Add(Full((true, assistant.Id, reasoningOrdinal++), reasoning.Text), reasoning);
+                        break;
+                    case SessionMessageAssistantTool tool:
+                        foreach (var content in StoredTool((assistant.Id, tool.Id), tool)) { Add(content, tool); }
+                        break;
+                }
+            }
+            if (assistant.Finish is not null && assistant.Tokens is { } tokens)
+            {
+                Add(Usage(assistant.Id, tokens, assistant.Cost), assistant);
+            }
+
+            void Add(AIContent? content, object raw)
+            {
+                if (content is not null) { updates.Add(Update(content, raw, assistant.Id, assistant.Time.Created)); }
+            }
+        }
+        return updates;
+    }
+
+    public IReadOnlyList<AgentResponseUpdate> CloseOpenCalls()
+    {
+        var updates = _openCalls.Select(call => Update(
+            new FunctionResultContent(call.Key.CallId, $"Tool execution interrupted: {call.Value}"),
+            raw: null, call.Key.MessageId, created: null)).ToArray();
+        _openCalls.Clear();
+        return updates;
+    }
+
+    /// <summary>What the event adds to the response, or null when it adds nothing or the response already has it.</summary>
+    private AIContent? Content(IEvent current)
+    {
+        switch (current)
+        {
+            case SessionTextStarted { Data: var data }:
+                Authorize((false, data.AssistantMessageId, data.Ordinal));
+                return null;
+            case SessionReasoningStarted { Data: var data }:
+                Authorize((true, data.AssistantMessageId, data.Ordinal));
+                return null;
+            case SessionTextDelta { Data: var data }:
+                return Delta((false, data.AssistantMessageId, data.Ordinal), data.Delta);
+            case SessionReasoningDelta { Data: var data }:
+                return Delta((true, data.AssistantMessageId, data.Ordinal), data.Delta);
+            case SessionTextEnded { Data: var data }:
+                return Full((false, data.AssistantMessageId, data.Ordinal), data.Text);
+            case SessionReasoningEnded { Data: var data }:
+                return Full((true, data.AssistantMessageId, data.Ordinal), data.Text);
+            case SessionToolInputStarted { Data: var data }:
+                _toolNames[(data.AssistantMessageId, data.Id)] = Display(data.Name);
+                return null;
+            case SessionToolCalled { Data: var data }:
+                return Call((data.AssistantMessageId, data.Id), data.Input);
+            case SessionToolSuccess { Data: var data }:
+                return Result((data.AssistantMessageId, data.Id), ToolText(data.Content));
+            case SessionToolFailed { Data: var data }:
+                return Result((data.AssistantMessageId, data.Id), data.Error.Message);
+            case SessionStepEnded { Data: var data }:
+                return Usage(data.AssistantMessageId, data.Tokens, data.Cost);
+            case SessionStepFailed { Data: { Tokens: { } tokens } data }:
+                // The model had answered, and then a tool failed or a permission was refused.
+                return Usage(data.AssistantMessageId, tokens, data.Cost);
+            default:
+                return null;
+        }
+    }
+
+    private void Authorize((bool Reasoning, string MessageId, long Ordinal) key)
+    {
+        if (!_completed.Contains(key)) { _streamable.Add(key); }
+    }
+
+    private AIContent? Delta((bool Reasoning, string MessageId, long Ordinal) key, string delta)
+    {
+        if (_recovering && !_streamable.Contains(key)) { return null; }
+        Emitted(key).Append(delta);
+        return key.Reasoning ? new TextReasoningContent(delta) : new TextContent(delta);
+    }
+
+    private AIContent? Full((bool Reasoning, string MessageId, long Ordinal) key, string full)
+    {
+        _completed.Add(key);
+        _streamable.Remove(key);
+        var emitted = Emitted(key);
+        var previous = emitted.ToString();
+        if (full.Length == previous.Length || !full.StartsWith(previous, StringComparison.Ordinal)) { return null; }
+        var rest = full[previous.Length..];
+        emitted.Append(rest);
+        return key.Reasoning ? new TextReasoningContent(rest) : new TextContent(rest);
+    }
+
+    private StringBuilder Emitted((bool Reasoning, string MessageId, long Ordinal) key)
+    {
+        if (!_emitted.TryGetValue(key, out var emitted)) { _emitted[key] = emitted = new StringBuilder(); }
+        return emitted;
+    }
+
+    private IEnumerable<AIContent?> StoredTool((string MessageId, string CallId) key, SessionMessageAssistantTool tool)
+    {
+        _toolNames[key] = Display(tool.Name);
+        switch (tool.State)
+        {
+            case SessionMessageToolStateRunning running:
+                yield return Call(key, running.Input);
+                break;
+            case SessionMessageToolStateCompleted completed:
+                yield return Call(key, completed.Input);
+                yield return Result(key, ToolText(completed.Content));
+                break;
+            case SessionMessageToolStateError error:
+                // A tool that failed while its input streamed never ran, so no call was ever made.
+                if (tool.Time.Ran is not null) { yield return Call(key, error.Input); }
+                yield return Result(key, error.Error.Message);
+                break;
+        }
+    }
+
+    private FunctionCallContent? Call((string MessageId, string CallId) key, IReadOnlyDictionary<string, JsonElement> input)
+    {
+        if (!_calls.Add(key)) { return null; }
+        var name = _toolNames.TryGetValue(key, out var startedName) ? startedName : "tool";
+        _openCalls[key] = name;
+        return new FunctionCallContent(key.CallId, name,
+            input.ToDictionary(item => item.Key, item => (object?)item.Value, StringComparer.Ordinal));
+    }
+
+    private FunctionResultContent? Result((string MessageId, string CallId) key, string result)
+    {
+        if (!_results.Add(key)) { return null; }
+        _openCalls.Remove(key);
+        return new FunctionResultContent(key.CallId, result);
+    }
+
+    private string Display(string name) => displayName?.Invoke(name) ?? name;
+
+    private static string ToolText(IReadOnlyList<IToolContent> content) => string.Join('\n', content.OfType<ToolTextContent>().Select(item => item.Text));
+
+    /// <summary>OpenCode counts cached input and reasoning beside the input and the output; here they are part of them.</summary>
+    private UsageContent? Usage(string messageId, TokenUsageInfo tokens, double? cost)
+    {
+        if (!_usage.Add(messageId)) { return null; }
+        var input = Count(tokens.Input + tokens.Cache.Read + tokens.Cache.Write);
+        var output = Count(tokens.Output + tokens.Reasoning);
+        return new UsageContent(new UsageDetails
+        {
+            InputTokenCount = input,
+            OutputTokenCount = output,
+            TotalTokenCount = input + output,
+            ReasoningTokenCount = Count(tokens.Reasoning),
+            CachedInputTokenCount = Count(tokens.Cache.Read),
+            AdditionalCounts = new() { ["CacheWriteTokens"] = Count(tokens.Cache.Write) },
+        })
+        {
+            AdditionalProperties = cost is { } dollars ? new() { [CostKey] = dollars } : null,
+        };
+    }
+
+    private static long Count(double tokens) => (long)Math.Round(tokens, MidpointRounding.AwayFromZero);
+
+    private AgentResponseUpdate Update(AIContent content, object? raw, string? messageId, double? created)
+    {
+        content.RawRepresentation = raw;
+        return new(content is FunctionResultContent ? ChatRole.Tool : ChatRole.Assistant, [content])
+        {
+            AgentId = agentId,
+            ResponseId = promptId,
+            MessageId = messageId,
+            CreatedAt = created is { } time ? DateTimeOffset.FromUnixTimeMilliseconds((long)time) : null,
+            AdditionalProperties = content.AdditionalProperties?.Clone(),
+        };
+    }
+}

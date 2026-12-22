@@ -4,3 +4,24 @@ This document outlines the changes, updates, and important notes for the OpenCod
 Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
+
+- Added `OpenCodeAgent` for Microsoft Agent Framework workflows, with regular and streaming
+  runs, session reuse and resume by ID, a permission callback and tags on the caller's activity.
+  A run waits for the background work that its prompt starts and returns the answers that follow it.
+  It throws when the session fails, also before it took the prompt, and when the server goes away and
+  does not come back. A run that is cancelled, abandoned or failed stops its work on the server.
+- A question of the agent is cancelled and the model goes on without an answer. Any other form is
+  cancelled and fails the run.
+- The usage follows Microsoft Agent Framework's counting, and each message has its step's cost.
+- Message attachments go with the prompt: `DataContent`, and `UriContent` with a `file:` or `data:` URI.
+- `client.AsAIAgent(...)` creates the agent, with the parameters of Microsoft's GitHub Copilot provider.
+- `tools` gives the model the application's own functions, and `ApprovalRequiredAIFunction` makes
+  OpenCode ask the permission callback before one runs. `instructions` go into the system prompt.
+  With `tools`, the session's rules deny OpenCode's Code Mode unless the application allows `execute`.
+- The constructors take an `ILoggerFactory`. The log says when a stopped run could not stop its work on the server.
+- Uses `OpenCodeDotNet.Sdk` 2.2.0, which is built for OpenCode 2.6.6.
+- Updated the downlevel `System.Text.Json` pin to 10.0.16 to address
+  [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
+  [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89).
+  `Microsoft.Bcl.AsyncInterfaces` moves to 10.0.16 to meet the updated JSON package's downlevel
+  requirement. `System.Threading.Channels` moves to 10.0.16 to keep the downlevel servicing pins current.

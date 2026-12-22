@@ -1,0 +1,83 @@
+using OpenCode.Agents.AI.Forms;
+using OpenCode.Agents.AI.Permissions;
+using OpenCode.Sdk;
+using OpenCode.Sdk.Models;
+
+namespace OpenCode.Agents.AI.Turns;
+
+internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
+    PermissionResponder permissions, FormResponder forms, TurnEventMapper mapper)
+{
+    /// <summary>Answers what was asked while the stream was away, then reads the stored messages.</summary>
+    public async ValueTask<TurnRefreshResult> RefreshAsync(CancellationToken cancellationToken)
+    {
+        var root = await client.Sessions.GetSessionClient(prompt.SessionId).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        var location = new LocationSelector { Directory = root.Session.Location.Directory };
+        await permissions.ReconcileLocationAsync(client.Permissions, location, cancellationToken).ConfigureAwait(false);
+        await forms.ReconcileLocationAsync(location, cancellationToken).ConfigureAwait(false);
+        var stored = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (stored.Delivered) { return stored; }
+
+        var inbox = await client.Sessions.GetSessionClient(prompt.SessionId).ListInboxAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (inbox.Inbox.Any(item => item.Id == prompt.Id)) { return stored; }
+
+        // Neither queued nor delivered: the session took it in between, or another client cancelled it.
+        stored = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        return stored.Delivered ? stored : stored with { Failure = stored.Failure ?? TurnOutcome.PromptCancelled() };
+    }
+
+    /// <summary>Reads the stored messages back to the run's prompt.</summary>
+    public async ValueTask<TurnRefreshResult> ReadAsync(CancellationToken cancellationToken)
+    {
+        var messages = new List<ISessionMessageInfo>();
+        var newestFirst = client.Sessions.GetSessionClient(prompt.SessionId).EnumerateMessagesAsync(
+            new SessionMessageListRequest { Limit = 200, Order = ListOrder.Descending }, cancellationToken: cancellationToken);
+        await foreach (var message in newestFirst.ConfigureAwait(false))
+        {
+            messages.Add(message);
+            if (message is SessionMessageUser user && user.Id == prompt.Id)
+            {
+                messages.Reverse();
+                return Reconcile(messages);
+            }
+        }
+        // The prompt is still queued.
+        var end = messages.OfType<SessionMessageIdle>().FirstOrDefault(idle => idle.Time.Created >= prompt.AdmittedAt);
+        return new(false, false, 0, 0, [], false, [], end is null ? null : TurnOutcome.FailureBeforeDelivery(end));
+    }
+
+    private TurnRefreshResult Reconcile(List<ISessionMessageInfo> messages)
+    {
+        // Live events for the same content can still arrive.
+        mapper.BeginRecovery();
+        var open = false;
+        var openedAt = 0d;
+        var ended = 0;
+        var taken = new List<string>();
+        var originalFailed = false;
+        Exception? failure = null;
+        var selected = new List<ISessionMessageInfo>();
+        foreach (var message in messages)
+        {
+            if (Opener(message) is { } opener)
+            {
+                taken.Add(opener.Id);
+                if (!open) { (open, openedAt) = (true, opener.Created); }
+            }
+            if (!open) { continue; }
+            selected.Add(message);
+            if (message.Type != "idle") { continue; }
+            open = false;
+            failure ??= TurnOutcome.Failure(message);
+            originalFailed |= ended++ == 0 && failure is not null;
+        }
+        return new(true, open, openedAt, ended, taken, originalFailed, mapper.Reconcile(selected), failure);
+    }
+
+    private (string Id, double Created)? Opener(ISessionMessageInfo message) => message switch
+    {
+        SessionMessageUser user when user.Id == prompt.Id => (user.Id, user.Time.Created),
+        SessionMessageSynthetic notice when BackgroundNotice.Is(notice) => (notice.Id, notice.Time.Created),
+        _ => null,
+    };
+}

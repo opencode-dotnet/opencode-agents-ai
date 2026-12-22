@@ -21,7 +21,8 @@ proven. When a test is needed:
 - extend an existing test, or add a case to it, before writing a new one;
 - test a behaviour at one layer, the cheapest one that shows the defect.
 
-The last test for a distinct failure in one of these always stays:
+The last test for a distinct failure in one of these always stays, unless another enforced check shows
+the same failure:
 
 - the public API and the contract of `AIAgent`;
 - secrets and the user's own machine;
@@ -70,6 +71,8 @@ sized to need:
   and fixtures used by several slices stay in the test project's root `Support/` and `Fixtures/`.
   Embedded fixtures retain their `Fixtures.` resource-name prefix through explicit `LogicalName`
   metadata. There is no separate test-support project and no shared test library.
+  Exception: `CanonTests` and `SdkExperimentalSurfaceTests` check facts in `docs/architecture/`
+  pages. The project embeds those pages themselves, not copies.
 - Where a test helper earns its own test (above), the mirror rule applies: `Support/X.cs` is
   tested in `Support/XTests.cs`. A subject with several test files keeps those files beside the
   subject.
@@ -89,6 +92,8 @@ analyzer enforces it wherever an abstractions assembly is referenced — even te
   introduced — one canonical fake per repository. Fault injection decorates that fake: an
   NSubstitute `IFileSystem` that delegates to the Testably double and fails the chosen calls is
   the same fake with a failure, not a second one.
+  Exception: a `StreamReader` over a `Stream` obtained from an embedded resource or from
+  `IFileSystem` is permitted; filesystem acquisition remains through `IFileSystem`.
 - Tests consume `IFileSystem` directly. Product code that touches the filesystem does so through
   an injected `IFileSystem` seam (`coding-style.md` §2), so its test double is the same fake.
 
@@ -118,7 +123,7 @@ the observed fixture count rather than projecting completeness onto it.
 
 ## 4. Fakes and mocks
 
-- **Substitute at seams only** (NSubstitute over interfaces). Records and
+- **Substitute at seams only** (NSubstitute over interfaces, or over the OpenCode .NET SDK's documented mocking seam: its clients' protected constructors and virtual members). Records and
   pure classes are constructed, never mocked.
 - **Never hand-build types you do not own** where a published contract can be exercised
   instead. This is the authorship side of the fakes-only-for-published-contracts posture
@@ -221,6 +226,8 @@ service; a fixture that cannot own its server fails.
 
 - Inline data dumps (§3), or the same literal appearing in two test methods.
 - Real file I/O in a unit or contract test; raw `System.IO` anywhere in tests.
+  Exception: a `StreamReader` over a `Stream` obtained from an embedded resource or from
+  `IFileSystem` is permitted; filesystem acquisition remains through `IFileSystem`.
 - `Skip`. This document sanctions no skip mechanism; a missing prerequisite is an instructive
   failure (§6). A platform-gated leg is not a skip: it asserts the arm the platform can reach,
   names the branch it took, and both branches assert.
@@ -231,6 +238,9 @@ service; a fixture that cannot own its server fails.
   in case" — deleted code is recoverable from git.
 - Testing library internals (MAF, the OpenCode .NET SDK, TUnit itself, the BCL)
   — test our rules at our boundaries.
+  Exception: SdkExperimentalSurfaceTests may inspect only ExperimentalAttribute metadata and the
+  OPENCODE001 diagnostic id on SDK declarations in the provider's canonical usage inventory; SDK
+  implementation behavior remains outside this exception.
 
 ## 8. Mutation proofs
 
@@ -249,7 +259,21 @@ restore it. A proof counts only when:
 4. it fails on every target framework the rule ships on;
 5. a test run that prints no total, or a total of 0, is not a result.
 
-This product's critical rules: none exists yet.
+This product's critical rules:
+
+- A session with an id is continued, not created again.
+- The response contains the turns that the prompt and its background jobs' notices started, and no other turn. The run ends after a check finds no work left.
+- A run answers its session's pending permission requests after the prompt is admitted, before it reads the turn.
+- A tool result closes its call.
+- With no callback a permission request is rejected.
+- The callback's reply reaches OpenCode unchanged.
+- A run that does not finish by itself takes its prompt back or stops its turn and jobs on the server.
+- A run whose session stops before it takes the prompt throws.
+- A question or a form of the run's own sessions never holds it.
+- A reconnect recovers pending owned permission requests through one root-location list.
+- A turn that the live stream missed is recovered from the stored messages after the exact prompt.
+- Recovery does not duplicate semantic text, reasoning, calls, results or usage across snapshot/live overlap.
+- A reconnect starts one new check, and a server that does not come back ends the run.
 
 Mutation-tool scores are advisory. A tool that compiles mutants without the analyzer wall reports
 kills that the real build would reject, so its results are replayed through the full build before

@@ -99,6 +99,7 @@ dotnet tool run slopwatch analyze --exclude ".scratchpad/**" --fail-on warning
 dotnet build OpenCode.Agents.AI.slnx --configuration Release
 dotnet format whitespace OpenCode.Agents.AI.slnx --verify-no-changes --no-restore
 dotnet format style OpenCode.Agents.AI.slnx --verify-no-changes --no-restore --severity warn
+bun tools/jscpd/node_modules/jscpd/run-jscpd.js
 dotnet test --solution OpenCode.Agents.AI.slnx --configuration Release --no-build --report-trx --results-directory artifacts/test-results --minimum-expected-tests 1
 ```
 
@@ -126,8 +127,10 @@ rerun.
 
 A change limited to Markdown and `LICENSE` needs no local check.
 
-A fresh clone or worktree runs `dotnet tool restore` once before its first local check, which
-makes the repository's local tools, Slopwatch among them, available.
+A fresh clone or worktree needs Bun and runs `dotnet tool restore` once before its first local
+check, which makes the repository's local tools, Slopwatch among them, available. It also runs
+`bun install --cwd tools/jscpd --frozen-lockfile --ignore-scripts` to install the pinned clone
+detector.
 
 The build is the semantic analyzer wall: compiler diagnostics, build-enforceable IDE rules, SDK CA
 rules, third-party analyzers, and source-generator diagnostics run there for every compilation. The
@@ -156,8 +159,8 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   Git supplies NUL-separated paths with rename detection disabled, so a source-to-Markdown rename
   still selects code. Only an ordinal `.md` suffix or the exact root `LICENSE` path is exempt.
 - **Lint job.** One Linux job restores the local tools, runs Slopwatch, the Release build with the
-  analyzer wall, both format passes, and the library pack with validation. `IncludeNet472Tests`
-  adds the net472 test targets to this build.
+  analyzer wall, both format passes, the library pack with validation, and the clone gate.
+  `IncludeNet472Tests` adds the net472 test targets to this build.
 - **Build/test legs.** Windows, Linux and macOS legs (`windows-2025`, `ubuntu-24.04`, `macos-15`)
   build in Release with `-p:RunAnalyzers=false` and run every test project under the session timeout
   and hang dump below, with `fail-fast: false`. Each sets `TUNIT_DISABLE_ARTIFACT_UPLOAD: true` on
@@ -187,8 +190,8 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   steps. The BadgeSmith steps run on master pushes only; the update step reads
   `secrets.TESTDATASECRET` and posts the test counts. A failed badge post never fails CI.
 - **Actions.** Most actions are referenced by major version tag (`actions/checkout@v7`,
-  `actions/setup-dotnet@v6`, `actions/upload-artifact@v7`); a major tag is not an immutable SHA pin.
-  Two actions are pinned by commit SHA, as in the OpenCode .NET SDK: `dorny/test-reporter` (v3.0.0),
+  `actions/setup-dotnet@v6`, `actions/upload-artifact@v7`, `oven-sh/setup-bun@v2`); a major tag
+  is not an immutable SHA pin. Two actions are pinned by commit SHA, as in the OpenCode .NET SDK: `dorny/test-reporter` (v3.0.0),
   and the BadgeSmith action, checked out from `localstack-dotnet/badge-smith` at the commit its live
   API runs.
 - **Dependency review.** The `dependency-review` workflow (Dependency audit, above) runs on every
@@ -236,6 +239,22 @@ Every test project references the extension: `--hangdump` exits with code 5 in a
 An expired session exits with code 7 and keeps the TRX of the rows that finished, but it doesn't
 name the rows still in flight. When a test step fails, the job also writes that step's test listing
 to the job log, and the rows in flight are among those listed but not recorded.
+
+## Clone gate
+
+The lint job and the local check run the pinned jscpd in `tools/jscpd/` from the repository root. Its
+configuration, `.jscpd.json`, covers the C# code in `src/` and `tests/` with clones of at least 50
+tokens. A clone that `tools/jscpd/baseline.json` does not hold fails the check, and the output names its
+two places.
+
+The configuration ignores using directives and three lines that only guard an argument: the constructor
+assignment `_name = name ?? throw new ArgumentNullException(nameof(name));`,
+`ArgumentNullException.ThrowIfNull(name);` and `ArgumentException.ThrowIfNullOrWhiteSpace(name);`.
+jscpd skips a pattern that it cannot compile without failing, so a change to a pattern is tried once
+with a clone that it must hide.
+
+`--update-baseline` rewrites the baseline. A pull request that adds an entry says in its body why the
+clone stays.
 
 ## Package compatibility
 

@@ -1,0 +1,296 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using OpenCode.Agents.AI.Forms;
+using OpenCode.Agents.AI.Permissions;
+using OpenCode.Agents.AI.Prompts;
+using OpenCode.Agents.AI.Telemetry;
+using OpenCode.Agents.AI.Tools;
+using OpenCode.Agents.AI.Turns;
+using OpenCode.Sdk;
+using OpenCode.Sdk.Models;
+
+namespace OpenCode.Agents.AI;
+
+/// <summary>
+/// Represents an <see cref="AIAgent"/> that uses OpenCode to provide agentic capabilities.
+/// </summary>
+public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
+{
+    private const string DefaultName = "OpenCode Agent";
+    private const string InstructionsKey = "agent-framework";
+    private const string DefaultDescription = "An AI agent powered by OpenCode";
+
+    private readonly OpenCodeClient _client;
+    private readonly string? _id;
+    private readonly string _name;
+    private readonly string _description;
+    private readonly OpenCodeAgentOptions _options;
+    private readonly bool _ownsClient;
+    private readonly AgentTools _tools;
+    private readonly ILogger _logger;
+
+    /// <summary>How long a queued message may wait for its turn to start; OpenCode's own client waits as long.</summary>
+    internal TimeSpan InboxGrace { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long a server that is gone or stuck may hold a run that has to stop.</summary>
+    internal TimeSpan StopLimit { get; init; } = TimeSpan.FromSeconds(10);
+
+#pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
+    /// <summary>Opens the connection that serves the application's functions; it needs a real client.</summary>
+    internal Func<ClientMcpOptions, IAsyncDisposable> ConnectTools { get; init; }
+#pragma warning restore OPENCODE001
+
+    /// <summary>Initializes a new instance of the <see cref="OpenCodeAgent"/> class.</summary>
+    /// <param name="client">The OpenCode client used to interact with the server.</param>
+    /// <param name="options">The session configuration, tools, instructions and permission callback.</param>
+    /// <param name="ownsClient">Whether the agent owns and disposes the client. Defaults to false.</param>
+    /// <param name="id">The unique identifier for the agent.</param>
+    /// <param name="name">The name of the agent.</param>
+    /// <param name="description">The description of the agent.</param>
+    /// <param name="loggerFactory">Optional logger factory used to create the agent's logger.</param>
+    /// <exception cref="ArgumentException">A tool is only a declaration, or two tools have the same name.</exception>
+    public OpenCodeAgent(OpenCodeClient client, OpenCodeAgentOptions options, bool ownsClient = false,
+        string? id = null, string? name = null, string? description = null, ILoggerFactory? loggerFactory = null)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(options);
+        _client = client;
+        _options = options;
+        _tools = new AgentTools(options.Tools);
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<OpenCodeAgent>();
+#pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
+        ConnectTools = client.Experimental.ConnectClientMcp;
+#pragma warning restore OPENCODE001
+        _ownsClient = ownsClient;
+        _id = id;
+        _name = name ?? DefaultName;
+        _description = description ?? DefaultDescription;
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="OpenCodeAgent"/> class.</summary>
+    /// <param name="client">The OpenCode client used to interact with the server.</param>
+    /// <param name="ownsClient">Whether the agent owns and disposes the client. Defaults to false.</param>
+    /// <param name="id">The unique identifier for the agent.</param>
+    /// <param name="name">The name of the agent.</param>
+    /// <param name="description">The description of the agent.</param>
+    /// <param name="tools">The application's own functions that the agent can call.</param>
+    /// <param name="instructions">Optional instructions to add to the system prompt.</param>
+    /// <param name="loggerFactory">Optional logger factory used to create the agent's logger.</param>
+    /// <exception cref="ArgumentException">A tool is only a declaration, or two tools have the same name.</exception>
+    public OpenCodeAgent(OpenCodeClient client, bool ownsClient = false, string? id = null, string? name = null,
+        string? description = null, IList<AIFunctionDeclaration>? tools = null, string? instructions = null, ILoggerFactory? loggerFactory = null)
+        : this(client, new OpenCodeAgentOptions { Tools = tools?.ToArray(), Instructions = instructions }, ownsClient, id, name, description, loggerFactory)
+    {
+    }
+
+    /// <inheritdoc/>
+    protected override ValueTask<AgentSession> CreateSessionCoreAsync(CancellationToken cancellationToken = default) =>
+        new(new OpenCodeAgentSession());
+
+    /// <summary>Creates an agent session that continues an existing OpenCode conversation.</summary>
+    /// <param name="sessionId">The OpenCode session ID to continue.</param>
+    /// <returns>A new agent session referring to that conversation.</returns>
+    public ValueTask<AgentSession> CreateSessionAsync(string sessionId) =>
+        new(new OpenCodeAgentSession { SessionId = sessionId });
+
+    /// <inheritdoc/>
+    protected override ValueTask<JsonElement> SerializeSessionCoreAsync(AgentSession session, JsonSerializerOptions? jsonSerializerOptions = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (session is not OpenCodeAgentSession typedSession)
+        {
+            throw new InvalidOperationException($"The provided session type '{session.GetType().Name}' is not compatible with this agent. Only sessions of type '{nameof(OpenCodeAgentSession)}' can be serialized by this agent.");
+        }
+
+        return new(typedSession.Serialize(jsonSerializerOptions));
+    }
+
+    /// <inheritdoc/>
+    protected override ValueTask<AgentSession> DeserializeSessionCoreAsync(JsonElement serializedState, JsonSerializerOptions? jsonSerializerOptions = null, CancellationToken cancellationToken = default) =>
+        new(OpenCodeAgentSession.Deserialize(serializedState, jsonSerializerOptions));
+
+    /// <inheritdoc/>
+    protected override Task<Microsoft.Agents.AI.AgentResponse> RunCoreAsync(IEnumerable<ChatMessage> messages, AgentSession? session = null, AgentRunOptions? options = null, CancellationToken cancellationToken = default) =>
+        RunCoreStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken);
+
+    /// <inheritdoc/>
+    protected override IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
+        IEnumerable<ChatMessage> messages, AgentSession? session = null, AgentRunOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        return RunTurnAsync(messages, session, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<AgentResponseUpdate> RunTurnAsync(
+        IEnumerable<ChatMessage> messages, AgentSession? session,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var activity = Activity.Current;
+        var input = messages.ToArray();
+        var texts = input.Select(message => message.Text).ToArray();
+        var files = PromptFiles.From(input);
+        session ??= await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+        if (session is not OpenCodeAgentSession typedSession)
+        {
+            throw new InvalidOperationException($"The provided session type '{session.GetType().Name}' is not compatible with this agent. Only sessions of type '{nameof(OpenCodeAgentSession)}' can be used by this agent.");
+        }
+
+        var sessionId = typedSession.SessionId ??= await CreateServerSessionAsync(cancellationToken).ConfigureAwait(false);
+        var tags = new RunTags(activity);
+        tags.Session(sessionId);
+        var pump = EventPump.Start(_client.Events, cancellationToken);
+        await using var pumpLifetime = pump.ConfigureAwait(false);
+        if (!await pump.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)
+            || !pump.Reader.TryRead(out var first) || first.Type != "server.connected")
+        {
+            throw new InvalidOperationException("The event stream did not start with a server.connected frame.");
+        }
+
+        await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
+        var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
+        await using var toolsLifetime = tools.ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var promptId = $"msg_{Guid.NewGuid():N}";
+        var prompt = await SendAsync(sessionId, new SessionPromptRequest
+        {
+            Id = promptId,
+            Text = string.Join('\n', texts),
+            Files = files,
+            Delivery = SessionInboxDelivery.Queue,
+        }, cancellationToken).ConfigureAwait(false);
+        var ownership = new SessionOwnership(_client.Sessions, sessionId);
+        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, StopLimit, _logger);
+        var forms = new FormResponder(_client, sessionId, ownership);
+        var mapper = new TurnEventMapper(Id, promptId, name => _tools.DisplayName(sessionId, name));
+        var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
+        var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, tags);
+        try
+        {
+            await using var jobsLifetime = jobs.ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            await permissions.ReconcileAsync(cancellationToken).ConfigureAwait(false);
+            await forms.ReconcileAsync(cancellationToken).ConfigureAwait(false);
+            await foreach (var update in reader.ReadAsync(pump.Reader, cancellationToken).ConfigureAwait(false))
+            {
+                yield return update;
+            }
+        }
+        finally
+        {
+            // The caller cancelled or stopped reading, or the run failed on this side: nothing of it may go on unattended.
+            if (!reader.Finished) { await new RunCancellation(_client, prompt, StopLimit, _logger).CancelAsync(reader.Delivered).ConfigureAwait(false); }
+        }
+    }
+
+    private async Task<RunPrompt> SendAsync(string sessionId, SessionPromptRequest request, CancellationToken cancellationToken)
+    {
+        using var limit = new CancellationTokenSource();
+        try
+        {
+            var sending = _client.Sessions.GetSessionClient(sessionId).PromptAsync(request, cancellationToken: limit.Token);
+            try
+            {
+                await sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A request that stops halfway leaves open whether the server took the prompt, so it gets time for its answer.
+                limit.CancelAfter(StopLimit);
+            }
+
+            var admission = await sending.ConfigureAwait(false);
+            return new RunPrompt(sessionId, request.Id.Value!, admission.Prompt.Time.Created); // The caller of this method sets the id.
+        }
+        catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException or OpenCodeApiException { Status: >= 500 })
+        {
+            // The server can have taken the prompt although its answer was lost, also behind a gateway. Its stored message then has the time.
+            await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), StopLimit, _logger).CancelAsync(delivered: false).ConfigureAwait(false); // As above.
+            cancellationToken.ThrowIfCancellationRequested();
+            throw;
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override string? IdCore => _id;
+
+    /// <inheritdoc/>
+    public override string Name => _name;
+
+    /// <inheritdoc/>
+    public override string Description => _description;
+
+    /// <inheritdoc/>
+    public override object? GetService(Type serviceType, object? serviceKey = null)
+    {
+        ArgumentNullException.ThrowIfNull(serviceType);
+        return serviceKey is null && serviceType == typeof(AIAgentMetadata)
+            ? new AIAgentMetadata("opencode")
+            : base.GetService(serviceType, serviceKey);
+    }
+
+    /// <summary>Releases the client when this agent owns it.</summary>
+    /// <returns>A value task representing the completed disposal.</returns>
+    public ValueTask DisposeAsync()
+    {
+        if (_ownsClient)
+        {
+            _client.Dispose();
+        }
+
+        return default;
+    }
+
+    private async Task<string> CreateServerSessionAsync(CancellationToken cancellationToken)
+    {
+        var created = await _client.Sessions.CreateSessionAsync(CreateSessionRequest(), cancellationToken: cancellationToken).ConfigureAwait(false);
+        return created.Session.Id;
+    }
+
+    /// <summary>Sets them in every run, because another agent can have used the session in between.</summary>
+    private async Task SetInstructionsAsync(string sessionId, CancellationToken cancellationToken)
+    {
+        if (_options.Instructions is not { Length: > 0 } instructions) { return; }
+        var value = JsonSerializer.SerializeToElement(instructions, OpenCodeAgentJsonUtilities.StringType);
+#pragma warning disable OPENCODE001 // The SDK marks a session's instruction entries as experimental.
+        await _client.Experimental.SetSessionInstructionsEntryAsync(sessionId, InstructionsKey,
+            new ExperimentalSessionInstructionsEntryPutRequest { Value = value }, cancellationToken: cancellationToken).ConfigureAwait(false);
+#pragma warning restore OPENCODE001
+    }
+
+    private SessionCreateRequest CreateSessionRequest()
+    {
+        var request = new SessionCreateRequest();
+        if (_options.Model is { } model)
+        {
+            request = request with { Model = model };
+        }
+
+        if (_options.Agent is { } agent)
+        {
+            request = request with { Agent = agent };
+        }
+
+        if (_options.Directory is { } directory)
+        {
+            request = request with { Location = new LocationPublicRef { Directory = directory } };
+        }
+
+        if (_options.Title is { } title)
+        {
+            request = request with { Title = title };
+        }
+
+        if (_options.Permissions is { } permissions)
+        {
+            request = request with { Permissions = permissions.ToList() };
+        }
+
+        return request;
+    }
+}

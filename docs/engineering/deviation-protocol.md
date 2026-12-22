@@ -50,8 +50,8 @@ contradicting it is level 2, and the mechanism is never swapped without the main
 ### Level 3 — Locked-decision challenge
 
 New evidence contradicts the vision, a normative architecture or engineering decision, or an ADR. A
-feature that `../architecture/feature-parity.md` lists and a design or plan leaves out is this level
-too: leaving it out in silence is the deviation.
+design, plan or brief that silently leaves out a feature that `../architecture/feature-parity.md` lists
+is this level too. One that names what it leaves for later is not.
 **Stop the slice.**
 Bring the evidence to the maintainer; the decision is re-litigated in a research/grill
 pass — from mechanisms and sources, per the working agreements. The outcome is either a

@@ -15,7 +15,6 @@ public sealed class PublicApiBaselineTests
     [Test]
     public async Task PublicApi_Should_Match_The_Reviewed_Baseline()
     {
-        // The first public type replaces this assembly-name load.
         var api = System.Reflection.Assembly.Load(new AssemblyName("OpenCode.Agents.AI")).GeneratePublicApi(new ApiGeneratorOptions
         {
             IncludeAssemblyAttributes = false,

@@ -5,21 +5,233 @@
 > **Unofficial.** This project is not affiliated with or endorsed by the
 > [opencode](https://opencode.ai) team.
 
-`opencode-agents-ai` is a Microsoft Agent Framework (MAF) provider for
-[OpenCode](https://github.com/anomalyco/opencode). Its `OpenCodeAgent` derives from MAF's `AIAgent`
-and makes one OpenCode coding session one MAF agent, so it can be a node in MAF workflows. It is a
-thin library adapter over the published OpenCode .NET SDK, intended for the NuGet package
-`OpenCodeDotNet.Agents.AI`, not a framework. The integration boundary is described in
-[`docs/architecture/agent-integration.md`](docs/architecture/agent-integration.md).
+Use an [OpenCode](https://github.com/anomalyco/opencode) coding session as a node in your
+Microsoft Agent Framework (MAF) workflow. `OpenCodeAgent` derives from MAF's `AIAgent` and
+uses the published OpenCode .NET SDK. Your graph decides which agent runs next. OpenCode
+manages the conversation history and runs the tools.
 
-## Status
+## Install and start OpenCode
 
-**Pre-release bootstrap. Nothing is installable yet, and no package is published.**
+The agent talks to an OpenCode server. The server is a separate program that you install yourself, on
+your machine or another one. This version is built for OpenCode 2.6.6 and was checked against it:
 
-[`docs/ROADMAP.md`](docs/ROADMAP.md) has the current state and what comes next. Usage arrives with
-the first version.
+```bash
+npm i -g @opencode/cli@2.6.6
+```
 
-### Build & Test Matrix
+The [OpenCode README](https://github.com/anomalyco/opencode#installation) lists the other ways to
+install it. Then connect a model once and start the server:
+
+1. Run `opencode`, enter `/connect`, sign in to a model provider, and close it again.
+2. Set the environment variable `OPENCODE_PASSWORD` to a password of your choice and run
+   `opencode serve --port 4096`.
+
+## Use the provider from source
+
+`OpenCodeDotNet.Agents.AI` is not published yet. Use the .NET SDK selected by this repository's
+`global.json`. For a .NET 10 console app in a folder next to `opencode-agents-ai`, add this
+project reference to the app's project file:
+
+```xml
+<ItemGroup>
+  <ProjectReference Include="../opencode-agents-ai/src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
+</ItemGroup>
+```
+
+Connect to the server that you started. Replace the example endpoint if yours is another one.
+To choose the repository for a new session, set `OpenCodeAgentOptions.Directory` to its path
+on the server and pass the options to the agent as shown under **Answer permission requests**.
+If you omit `Directory`, the new session uses the server process's working directory.
+Put the server's password in the app's `OPENCODE_PASSWORD` environment variable.
+This example gives the agent ownership of the client, so disposing the agent disposes the client.
+
+```csharp
+using System;
+using System.Threading;
+using OpenCode.Agents.AI;
+using OpenCode.Sdk;
+
+var client = new OpenCodeClient(new OpenCodeClientOptions
+{
+    Endpoint = new Uri("http://127.0.0.1:4096"),
+    Password = Environment.GetEnvironmentVariable("OPENCODE_PASSWORD"),
+});
+await using var agent = new OpenCodeAgent(client, ownsClient: true);
+var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+var response = await agent.RunAsync("Summarize this repository.", session,
+    cancellationToken: deadline.Token);
+Console.WriteLine(response.Text);
+var savedSessionId = session.SessionId!;
+```
+
+### Continue a conversation
+
+Keep a separate session for each conversation. When a loop returns to a role, pass its
+`session` and only the new input. Each run combines the input messages' text into one prompt.
+A run without a message lets the agent go on with what the session holds. Use `RunStreamingAsync` to read
+updates as they arrive.
+
+The first run creates the OpenCode session. Save its ID to resume the conversation
+later on the same server. For example, after the code above:
+
+```csharp
+var resumed = await agent.CreateSessionAsync(savedSessionId);
+using var nextDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+var followUp = await agent.RunAsync("Which file should I read first?", resumed,
+    cancellationToken: nextDeadline.Token);
+Console.WriteLine(followUp.Text);
+```
+
+### Attach files
+
+Add a `DataContent` to a message to send bytes, such as an image or a PDF, with the prompt:
+
+```csharp
+using Microsoft.Extensions.AI;
+
+var screenshot = new DataContent(await File.ReadAllBytesAsync("error.png"), "image/png") { Name = "error.png" };
+var answer = await agent.RunAsync(
+    [new ChatMessage(ChatRole.User, [new TextContent("What does this error mean?"), screenshot])], session);
+```
+
+A `UriContent` with a `file:` URI names a file on the OpenCode server's machine. OpenCode accepts up
+to 20 MB for each attachment. The agent throws a `NotSupportedException` for other links and for
+hosted files, because OpenCode cannot receive them.
+
+### Add your own functions and instructions
+
+`AsAIAgent` creates the agent from the client. Its `tools` are functions that run in your app, and
+`instructions` go into OpenCode's system prompt:
+
+```csharp
+using System.ComponentModel;
+using Microsoft.Extensions.AI;
+
+[Description("Returns the number of crates in a warehouse.")]
+static int GetStock(string warehouse) => 42;
+
+var clerk = client.AsAIAgent(
+    tools: [AIFunctionFactory.Create(GetStock, "get_stock")],
+    instructions: "You are a stock clerk. Answer in one sentence.");
+Console.WriteLine(await clerk.RunAsync("How many crates are in the warehouse north?"));
+```
+
+To choose a model, a directory or a permission callback as well, set `Tools` and `Instructions` in
+`OpenCodeAgentOptions` and pass the options instead.
+
+- **Ask before a function runs:** wrap it in `ApprovalRequiredAIFunction`. OpenCode then asks your
+  permission callback first. A rule in `Permissions` that names or denies the function wins, and the agent
+  logs a warning when that rule allows it without asking. If your callback answers `Always`, OpenCode does not
+  ask again for that function in the same session.
+- **What the model gets:** text, JSON and images. When a function throws, the model gets a general error
+  message and your logger gets the exception. Pass an `ILoggerFactory` to the `OpenCodeAgent`
+  constructor to see it.
+- **Who can call it:** only the run's session and its subagents, and only while the run lasts. OpenCode
+  gives a function ten minutes.
+- **A longer prompt:** with your functions, the model gets every tool directly, also those of all MCP
+  servers in the OpenCode configuration. In our measurement a step's prompt had about 9,000 instead of
+  5,000 tokens, mostly cached. To keep OpenCode's Code Mode, where the model writes scripts that call the
+  tools, add a rule that allows `execute` to `Permissions`.
+- **One run at a time:** two agents that use one session at the same moment share their functions,
+  instructions and callbacks. Give each agent its own session.
+- **The session keeps the rules:** the agent adds these permission rules to the OpenCode session, so
+  they also apply when another client continues it.
+
+### Answer permission requests
+
+Without a callback, the agent rejects permission requests with an explanation. To choose
+the reply in your app, add `using OpenCode.Sdk.Models;` and replace the agent construction
+above. This callback declines every request it receives. To approve an action once, return
+a reply with `Decision = PermissionReply.Once`.
+
+```csharp
+var options = new OpenCodeAgentOptions
+{
+    OnPermissionRequest = (request, token) =>
+    {
+        token.ThrowIfCancellationRequested();
+        return System.Threading.Tasks.ValueTask.FromResult(new SessionPermissionReplyRequest
+        {
+            Decision = PermissionReply.Reject,
+            Message = "This review must not change the workspace.",
+        });
+    },
+};
+await using var agent = new OpenCodeAgent(client, options, ownsClient: true);
+```
+
+The callback gets the requests of the session and of its subagents, one after the other and each
+request once. Your reply goes to OpenCode unchanged. A rejection without a message stops the turn;
+with a message the model continues without the action. If your callback throws, is cancelled or
+returns no reply, the agent rejects the request and the run throws your exception.
+
+### Questions and forms
+
+When the agent asks the user a question, the run cancels it with an explanation and the model goes
+on without an answer. Any other request for input, such as a sign-in form, is cancelled and fails
+the run. An MCP server's own form can belong to no session; the run leaves it to other clients and
+waits for it.
+
+### Usage and cost
+
+`response.Usage` counts cached input and cache writes as input, and reasoning as output. Each
+message in which a model step ended has the step's cost in dollars:
+
+```csharp
+var cost = response.Messages.Sum(message => message.AdditionalProperties?["Cost"] as double? ?? 0);
+```
+
+The cost of subagents is not included.
+
+### Set a deadline and plan for reconnects
+
+A busy session queues your prompt, and background work can take long, so give each run a
+cancellation token. A network inactivity timeout is not a run deadline.
+
+When you cancel, stop reading the stream, or your callback fails, the run stops its work on the
+server: the prompt if it is still queued, otherwise the turn and the subagents and shells that it
+started. That takes at most ten seconds. It can also stop a turn that another client started in the
+same session in the meantime.
+
+If the server goes away, the SDK reconnects and the run goes on with the stored messages. After six
+failed attempts in a row (about 5 to 15 seconds after a drop) the run ends with an
+`InvalidOperationException`, and you can continue the session when the server is back. If the network
+fails without closing the connection, the SDK needs up to 45 seconds to notice. A managed OpenCode
+service resumes a turn that its restart interrupted. A plain `opencode serve` does not, and the run
+then waits until you cancel it.
+
+While you pause iteration or a permission callback waits, the run buffers events without a limit, so
+keep reading.
+
+### Get the answer after background work
+
+OpenCode can start a subagent or a shell in the background and answer again when it ends. The run
+waits for that work and returns all of these answers. Each answer is a separate message with its
+own ID, so `response.Messages[^1].Text` is the last one. The run does not wait for persistent
+shells, such as a development server that the agent started, and does not stop them.
+
+### Trace each invocation
+
+Use a distinct `Activity` for each invocation. Sharing one can mix tags from different turns.
+The agent captures `Activity.Current` once, on the first pull for streaming. It creates no
+activity. With no current activity or no input text, it adds no tags.
+
+| Tag | What it records |
+|---|---|
+| `gen_ai.conversation.id` | Resolved OpenCode session ID. |
+| `gen_ai.response.model` | Model ID of the latest step in the response. |
+| `opencode.model.provider_id` | Provider ID of that model. |
+| `opencode.cost` | Sum of the step costs of the response in dollars, without subagents. It is not a bill. |
+
+### Not supported
+
+- The provider ignores `AgentRunOptions`, including `ResponseFormat`.
+- Reconnect recovery cannot guarantee complete text or reasoning. A turn can continue while
+  some output is missing.
+
+## Build & Test Matrix
 
 | Category | Platform/Type | Status | Description |
 |----------|---------------|--------|-------------|
@@ -30,7 +242,8 @@ the first version.
 
 ## Developing
 
-Building the repository needs the .NET SDK that `global.json` selects.
+See [Agent integration](docs/architecture/agent-integration.md) for the boundary between
+MAF and OpenCode.
 
 Before a pull request opens, run the local check that
 [`docs/engineering/quality-gates.md`](docs/engineering/quality-gates.md) describes; it has the
@@ -40,9 +253,9 @@ Contributors and coding agents start at [`AGENTS.md`](AGENTS.md), which routes e
 its canon; [`GLOSSARY.md`](GLOSSARY.md) defines the terms this repository uses.
 
 See [Contributing](.github/CONTRIBUTING.md) for issues, review and pull requests. CI checks Release
-builds and the test module on Windows, Linux and macOS, with net472 on Windows; these checks do
+builds and both test projects on Windows, Linux and macOS, with net472 on Windows; these checks do
 not prove package publication. [Quality gates](docs/engineering/quality-gates.md#continuous-integration)
-own the CI contract, and the [roadmap](docs/ROADMAP.md) records hosted verification and protection status.
+own the CI contract, and the [roadmap](docs/ROADMAP.md) records current status and next steps.
 
 ## License
 

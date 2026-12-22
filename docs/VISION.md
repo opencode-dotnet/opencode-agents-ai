@@ -25,8 +25,8 @@ it because OpenCode cannot support it.
 
 ## How it is used
 
-- A design, a plan and a brief for delegated work each start with the bold sentence above, word for
-  word, and name the parity rows they serve.
+- Every design, plan and brief starts with the bold sentence above, word for word, and names the
+  parity rows it serves.
 - Work that serves no row starts only when the maintainer decides so.
-- A missing row is said out loud, before anything beside it grows.
+- What a design, plan or brief leaves out or leaves for later is written in it.
 - Only the maintainer changes this page.

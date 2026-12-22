@@ -9,25 +9,21 @@ as GitHub Issues in this repository; there is no project board. No date is promi
 
 ## Status
 
-**Bootstrap complete. Nothing is installable yet, and no package is published.**
+**The provider is available from source. No package is published yet.**
 
-The canon, build backbone and CI workflows exist: the empty library, public API baseline on every
-shipped asset, analyzer wall, format gates, Slopwatch, package validation, three-OS CI with its
-`CI result` check, dependency review and contribution files. Everything lands on `master` through
-the merge queue, which requires `CI result`. No provider behavior exists yet; the first version is
-next.
+`OpenCodeAgent` supports regular and streaming runs, session reuse, permission callbacks,
+reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
 
-## Bootstrap, in order
+The [quality gates](engineering/quality-gates.md) cover the public API of every shipped asset,
+analyzers, formatting, Slopwatch, duplicated code and package validation. The repository has
+dependency review, contribution files and three-OS CI. Changes land on `master` through the merge
+queue, which requires `CI result` (`engineering/workflow.md`).
 
-1. **Canon** - done.
-2. **Target frameworks** - done (decided from the published assets of the dependencies).
-3. **Build backbone** - done: the library project and the test project with the public API baseline,
-   the analyzer wall, the format gates, Slopwatch and package validation.
-4. **CI** - done: the CI workflow with its `CI result` check, dependency review, contribution files,
-   and the merge queue and branch protection on `master` (`engineering/workflow.md`).
-5. **First version** - `OpenCodeAgent` with the features of Microsoft's GitHub Copilot provider.
+## Next
+
+1. **First version** - `OpenCodeAgent` with the features of Microsoft's GitHub Copilot provider.
    [Feature parity](architecture/feature-parity.md) lists each one and its proof.
-6. **One small example** - two OpenCode agents and a .NET step in a MAF workflow, short enough to
+2. **One small example** - two OpenCode agents and a .NET step in a MAF workflow, short enough to
    read in five minutes.
 
 ## Later
@@ -39,10 +35,3 @@ next.
     runtime.
   - Add the packaging tests for both mechanisms.
 - The layer above MAF is out of this repository's scope.
-
-## Known Gaps
-
-- **No provider behavior yet.** The library's public surface is empty; the build backbone and local
-  check in `engineering/quality-gates.md` are in place.
-- **No clone gate yet.** It is deferred to the first version, no later than its first pull
-  request that adds hand-written production or test code.
