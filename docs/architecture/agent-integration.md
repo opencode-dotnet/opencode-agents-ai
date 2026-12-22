@@ -196,7 +196,8 @@ session. This is a difference from Microsoft's provider, approved on 2026-12-22,
   afterwards, logs a warning, and goes on without those tools, as OpenCode's ACP adapter does. The warning
   leaves out OpenCode's reason, which can repeat the configured URL or the server's own output, and with them
   a key. `client.McpServers.ListMcpServersAsync` returns it.
-- A session in an OpenCode workspace does not get the servers, because the SDK names only the directory.
+- A session in an OpenCode workspace does not get the servers, because OpenCode's API lets a client name only
+  the directory.
 - The tools run without asking, like most of OpenCode's own tools, unless a permission rule such as `ask` on
   `docs_*` says otherwise.
 
@@ -268,8 +269,8 @@ agent's functions".
 Limits:
 
 - OpenCode gives a function ten minutes.
-- A session in an OpenCode workspace does not get the functions, because the SDK's connection names only the
-  directory. The run then fails after ten seconds.
+- A session in an OpenCode workspace does not get the functions, because OpenCode's API lets a client name
+  only the directory. The run then fails after ten seconds.
 - When the model moves the session to another directory, which OpenCode offers for worktrees, the functions
   are gone until the next run.
 - Two runs in one session at the same time share the agent, the model, the instructions, the callbacks and,
