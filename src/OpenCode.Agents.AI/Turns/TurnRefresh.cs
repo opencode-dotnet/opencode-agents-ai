@@ -18,9 +18,27 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
         // An item moves from the inbox to the stored messages, so reading in this order cannot miss it.
         var inbox = (await client.Sessions.GetSessionClient(prompt.SessionId).ListInboxAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Inbox;
         var stored = await ReadAsync(cancellationToken).ConfigureAwait(false);
-        stored = stored with { Queued = [.. inbox.OfType<SessionInboxSynthetic>().Where(BackgroundNotice.Is).Select(notice => notice.Id)] };
+        stored = stored with
+        {
+            Directory = root.Session.Location.Directory,
+            Queued = [.. inbox.OfType<SessionInboxSynthetic>().Where(BackgroundNotice.Is).Select(notice => notice.Id)],
+        };
         // Neither queued nor delivered: another client cancelled it.
         return stored.Delivered || inbox.Any(item => item.Id == prompt.Id) ? stored : stored with { Failure = stored.Failure ?? TurnOutcome.PromptCancelled() };
+    }
+
+    /// <summary>Where a subagent works, or null when its session was deleted.</summary>
+    public async ValueTask<string?> FindDirectoryAsync(string subagentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var found = await client.Sessions.GetSessionClient(subagentId).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            return found.Session.Location.Directory;
+        }
+        catch (OpenCodeApiException error) when (error.Status == 404)
+        {
+            return null;
+        }
     }
 
     /// <summary>Reads the stored messages back to the run's prompt.</summary>

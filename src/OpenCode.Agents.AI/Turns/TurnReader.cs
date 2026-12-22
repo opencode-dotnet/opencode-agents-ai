@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Agents.AI;
+using OpenCode.Agents.AI.Bridge;
 using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Permissions;
 using OpenCode.Agents.AI.Telemetry;
@@ -11,7 +12,7 @@ using OpenCode.Sdk.Models;
 namespace OpenCode.Agents.AI.Turns;
 
 internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, PermissionResponder permissions, FormResponder forms,
-    TurnRefresh refresh, BackgroundJobs jobs, RunTags tags)
+    TurnRefresh refresh, BackgroundJobs jobs, SessionOwnership ownership, HookConnection hooks, RunTags tags)
 {
     private readonly HashSet<string> _notices = new(StringComparer.Ordinal);
     /// <summary>The prompt and the notices that opened a turn or that the stored messages have; their delivery opens no turn again.</summary>
@@ -30,6 +31,8 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
 
     /// <summary>The run ended on the server, so nothing has to be stopped there.</summary>
     public bool Finished { get; private set; }
+
+    public bool Failed => _failure is not null;
 
     public async IAsyncEnumerable<AgentResponseUpdate> ReadAsync(ChannelReader<IEvent> events,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -67,6 +70,9 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
                 break;
             case FormCreated created:
                 await forms.RespondAsync(created.Data.Form, created.Location is { WorkspaceId: null } location ? location.Directory : null, cancellationToken).ConfigureAwait(false);
+                break;
+            case SessionMoved moved when hooks.IsOpen:
+                if (await ownership.OwnsOrFailsAsync(moved.Data.SessionId, cancellationToken).ConfigureAwait(false)) { await hooks.CheckArrivalAsync(moved.Data.Location.Directory, cancellationToken).ConfigureAwait(false); }
                 break;
             case { Type: "server.connected" }:
                 return await RecoverAsync(current, cancellationToken).ConfigureAwait(false);
@@ -151,6 +157,12 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
     private async ValueTask<IReadOnlyList<AgentResponseUpdate>> RecoverAsync(IEvent connected, CancellationToken cancellationToken)
     {
         var recovered = await refresh.RefreshAsync(cancellationToken).ConfigureAwait(false);
+        // The event of a move can be among those that were missed.
+        await hooks.CheckArrivalAsync(recovered.Directory, cancellationToken).ConfigureAwait(false);
+        foreach (var subagent in hooks.IsOpen ? jobs.Subagents : [])
+        {
+            if (await refresh.FindDirectoryAsync(subagent, cancellationToken).ConfigureAwait(false) is { } directory) { await hooks.CheckArrivalAsync(directory, cancellationToken).ConfigureAwait(false); }
+        }
         TakeStored(recovered);
         Finished = recovered.OriginalFailed;
         // An open turn still runs or waits for a restarted server to resume it, so its own end starts the check.

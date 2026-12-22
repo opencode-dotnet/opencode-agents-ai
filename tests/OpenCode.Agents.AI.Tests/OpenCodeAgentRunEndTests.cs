@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
 using NSubstitute;
+using OpenCode.Agents.AI.Bridge;
 using OpenCode.Agents.AI.Forms;
+using OpenCode.Agents.AI.Internal.Threading;
 using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
@@ -308,6 +311,162 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RunAsync_Should_Keep_Its_Hooks_Until_Its_Work_Has_Stopped(bool stops)
+    {
+        var bridge = new FakeBridge();
+        _fake.Client.Rpc.Returns(bridge.Rpc);
+        using var cancellation = new CancellationTokenSource();
+        var interrupted = 0;
+        _fake.Session.InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (!bridge.Calls.Contains("unregister")) { interrupted++; }
+            return stops ? new SessionInterruptResponse { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } } : throw new OpenCodeTransportException("no way through");
+        });
+        var registeredFirst = false;
+        _fake.OnPrompt(prompt =>
+        {
+            registeredFirst = bridge.Registered is not null;
+            StorePrompt(prompt);
+            bridge.Ask("1", "tool.execute.before", new { tool = "shell", input = new { }, codemode = false, sessionID = FakeOpenCode.SessionId, agent = "a", messageID = "m", id = "c" });
+            return [TurnEvents.Delivered(prompt.Id.Value!)];
+        });
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Hooks = new OpenCodeHooks { OnToolExecuteBefore = async (_, token) => { await cancellation.CancelOnWorkerAsync(); token.ThrowIfCancellationRequested(); } } });
+
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await agent.RunAsync("hello", cancellationToken: cancellation.Token));
+
+        await Assert.That(registeredFirst).IsTrue();
+        await Assert.That(interrupted).IsEqualTo(1);
+        await Assert.That(bridge.Unregistered?.GetProperty("keep").GetBoolean()).IsEqualTo(!stops);
+    }
+
+    /// <summary>OpenCode does not end a turn before its hook is answered, so the stop would wait for a callback that nobody ends.</summary>
+    [Test]
+    public async Task RunAsync_Should_Release_A_Waiting_Hook_Before_It_Stops_The_Session()
+    {
+        var bridge = new FakeBridge();
+        _fake.Client.Rpc.Returns(bridge.Rpc);
+        using var never = new SemaphoreSlim(0);
+        var order = new ConcurrentQueue<string>();
+        _fake.Session.InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(async _ =>
+        {
+            await bridge.AnswerAsync();
+            order.Enqueue("stopped");
+            return new SessionInterruptResponse { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } };
+        });
+        _fake.OnPrompt(prompt =>
+        {
+            StorePrompt(prompt);
+            bridge.Ask("1", "tool.execute.before", new { tool = "shell", input = new { }, codemode = false, sessionID = FakeOpenCode.SessionId, agent = "a", messageID = "m", id = "c" });
+            return [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("part")];
+        });
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Hooks = new OpenCodeHooks { OnToolExecuteBefore = async (_, token) => await never.WaitAsync(token) } });
+
+        await foreach (var update in agent.RunStreamingAsync("hello"))
+        {
+            if (update.Text.Length != 0) { break; }
+        }
+
+        await Assert.That(order).Count().IsEqualTo(1);
+    }
+
+    /// <summary>The prompt names a skill that only the bridge takes out, so the server refuses it where the bridge is not.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RunAsync_Should_Fail_Before_The_Prompt_Where_The_Bridge_Is_Not(bool hooks)
+    {
+        var bridge = new FakeBridge();
+        _fake.Client.Rpc.Returns(bridge.Rpc);
+        _fake.OnPrompt(prompt => prompt.Skills is [{ } proof] && proof.Id == $"opencode-agents-ai-bridge-1-{bridge.Registered?.GetProperty("registration").GetString()}"
+            ? throw new OpenCodeApiException("no skill", 400, new InvalidRequestError { Message = "Skill not found", Field = "skills" }, null)
+            : [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()]);
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Hooks = hooks ? new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default } : null });
+
+        if (hooks) { await AssertRunFailsAsync(agent, HookConnection.ElsewhereText); }
+        else { await agent.RunAsync("hello"); }
+
+        await _fake.Session.DidNotReceive().InterruptAsync(null, null, Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>The bridge does not see a move that somebody asks for from another directory, so the run looks where its session has landed.</summary>
+    [Test]
+    [Arguments("the session", true)]
+    [Arguments("a subagent", true)]
+    [Arguments("the session, while the stream was away", true)]
+    [Arguments("a subagent, while the stream was away", true)]
+    [Arguments("a deleted subagent, while the stream was away", false)]
+    [Arguments("the session, to a place with the bridge", false)]
+    [Arguments("another session", false)]
+    [Arguments("the session, without hooks", false)]
+    public async Task RunAsync_Should_Fail_When_Its_Session_Lands_Where_The_Bridge_Is_Not(string moved, bool fails)
+    {
+        var bridge = new FakeBridge();
+        _fake.Client.Rpc.Returns(bridge.Rpc);
+        _fake.Client.Plugins.Returns(bridge.Plugins);
+        bridge.Without.Add("elsewhere");
+        _fake.AddSession("child", FakeOpenCode.SessionId);
+        _fake.AddSession("other", parentId: null);
+        var session = moved switch { "a subagent" => "child", "another session" => "other", _ => FakeOpenCode.SessionId };
+        var away = moved.EndsWith("while the stream was away", StringComparison.Ordinal);
+        var directory = moved.EndsWith("with the bridge", StringComparison.Ordinal) ? "test-directory" : "elsewhere";
+        _fake.OnPrompt(prompt =>
+        {
+            StorePrompt(prompt);
+            if (moved == "the session, while the stream was away") { _fake.Relocate("elsewhere"); }
+            if (moved == "a subagent, while the stream was away") { _fake.AddSession("child", FakeOpenCode.SessionId, "elsewhere"); }
+            if (moved == "a deleted subagent, while the stream was away") { _fake.DeleteSession("child"); }
+            var subagent = TurnEvents.JobUpdated(TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", double.MaxValue, JobStatus.Completed));
+            return [TurnEvents.Delivered(prompt.Id.Value!), subagent, away ? TurnEvents.Connected() : TurnEvents.Moved(session, directory), TurnEvents.Succeeded()];
+        });
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Hooks = moved.EndsWith("without hooks", StringComparison.Ordinal) ? null : new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default } });
+
+        if (fails)
+        {
+            await AssertRunFailsAsync(agent, HookConnection.MovedText);
+            await _fake.Session.Received(1).InterruptAsync(null, null, Arg.Any<CancellationToken>());
+        }
+        else
+        {
+            await agent.RunAsync("hello");
+        }
+    }
+
+    /// <summary>The event of a move comes only once, so a run that cannot find out whose session it was does not go on.</summary>
+    [Test]
+    public async Task RunAsync_Should_Fail_When_It_Cannot_Tell_Whose_Session_Was_Moved()
+    {
+        var bridge = new FakeBridge();
+        _fake.Client.Rpc.Returns(bridge.Rpc);
+        _fake.Client.Plugins.Returns(bridge.Plugins);
+        _fake.AddSession("child", FakeOpenCode.SessionId).GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<SessionResponse>(new OpenCodeTransportException("lookup failed")));
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Moved("child", "elsewhere"), TurnEvents.Succeeded()]);
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Hooks = new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default } });
+
+        await Assert.That(async () => await agent.RunAsync("hello")).Throws<OpenCodeTransportException>();
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Fail_When_Its_Hooks_Are_Not_Asked_Any_More()
+    {
+        var bridge = new FakeBridge();
+        _fake.Client.Rpc.Returns(bridge.Rpc);
+        _fake.OnPrompt(prompt =>
+        {
+            StorePrompt(prompt);
+            bridge.Lost = true;
+            bridge.Ask("1", "tool.execute.before", new { });
+            return [TurnEvents.Delivered(prompt.Id.Value!)];
+        });
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Hooks = new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default } });
+
+        await AssertRunFailsAsync(agent, HookConnection.LostText);
+        await _fake.Session.Received(1).InterruptAsync(null, null, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     [Arguments("event", true)]
     [Arguments("reconnect", true)]
     [Arguments("event of a workspace", false)]
@@ -489,6 +648,11 @@ public sealed class OpenCodeAgentRunEndTests
 
     private static SessionMessageListResponse Page(IReadOnlyList<ISessionMessageInfo> newestFirst) =>
         new() { Status = 200, Messages = newestFirst, Cursor = new ListCursor() };
+
+    /// <summary>A run can end before it has read that the session took the prompt. The server knows it by then.</summary>
+    private void StorePrompt(SessionPromptRequest prompt) =>
+        _fake.Session.GetMessageAsync(prompt.Id.Value!, Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionMessageResponse { Status = 200, Message = TurnEvents.StoredUser(prompt.Id.Value!) });
 
     private string PromptId() => _fake.Session.ReceivedCalls().Select(call => call.GetArguments()[0]).OfType<SessionPromptRequest>().Single().Id.Value!;
 }

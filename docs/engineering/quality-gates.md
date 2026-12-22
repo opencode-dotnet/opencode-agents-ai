@@ -145,6 +145,19 @@ organization and every configured Roslyn style error, including rules classified
 `EnforceOnBuild.Never`, without rerunning the SDK CA and third-party analyzer set. It deliberately
 uses no diagnostic allow-list so future warning/error style rules remain covered automatically.
 
+## Server tests
+
+The bridge runs inside OpenCode, so only a real server shows that a hook holds. `tests/OpenCode.Agents.AI.ServerTests`
+starts its own servers with a scripted model: it needs an OpenCode executable of the release that the
+SDK is built against, and no key. The solution builds it, and `dotnet test` on the solution does not run
+it. CI does not run it either, so a change of `opencode-plugin/` or of `Bridge/`, a new version of the SDK, and a release
+each need this run, on Windows with every target framework and on Linux:
+
+```powershell
+$env:OPENCODE_CLI = '<path of the OpenCode executable>'
+dotnet run --project tests/OpenCode.Agents.AI.ServerTests --configuration Release --framework net10.0
+```
+
 ## Continuous integration
 
 This is the decided CI contract; `../ROADMAP.md` records whether it is in place.

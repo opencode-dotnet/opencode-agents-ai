@@ -1,0 +1,7 @@
+<Project>
+  <!-- OpenCode loads the bridge from a folder, so it lies beside the application, also beside a single file. -->
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)../opencode-plugin/index.ts" Link="opencode-plugin/index.ts" Visible="false" Pack="false"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+</Project>

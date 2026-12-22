@@ -138,6 +138,14 @@ internal sealed class FakeOpenCode
 
     private static CallerCallback Callback(ILogger? logger) => new(TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
 
+    /// <summary>Somebody has moved the run's session.</summary>
+    public void Relocate(string directory) => Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+        .Returns(new SessionResponse { Status = 200, Session = SessionInfo(SessionId, parentId: null, directory) });
+
+    public void DeleteSession(string sessionId) =>
+        Sessions.GetSessionClient(sessionId).GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<SessionResponse>(new OpenCodeApiException("not found", 404, error: null, rawBody: null)));
+
     /// <summary>What the server answers for every directory that somebody asks for.</summary>
     public void Location(string directory, string projectId) =>
         Client.GetLocationAsync(Arg.Any<LocationRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(new LocationResponse

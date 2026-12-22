@@ -24,8 +24,9 @@ prefix for an unrelated owner.
 |---|---|
 | `src/OpenCode.Agents.AI` | The MAF provider library; the only distributed product |
 | `tests/OpenCode.Agents.AI.Tests` | Product tests, including the public API baseline |
+| `tests/OpenCode.Agents.AI.ServerTests` | Tests of the hooks and their bridge against a real OpenCode server |
 
-The test project is not a package artifact.
+The test projects are not package artifacts.
 
 A project under `playground/` is a consumer example. It references the library by project
 reference, follows the library's quality rules, is never packed, and nothing under `src/` depends
@@ -116,6 +117,9 @@ identities. This package versions on its own. A preview version authorizes no pu
   `Directory.Packages.props`. Documentation records policy, not a second version inventory.
 - A future package is added only for a real distribution boundary; repository layout alone does
   not justify another artifact.
+- The package carries the bridge, `opencode-plugin/index.ts`, and the targets that copy it beside an application, also
+  for one that references the package through another project. OpenCode loads a folder, so the file is never part of
+  a single file.
 - The public surface is held to one reviewed public API baseline (`../engineering/testing-style.md`).
   Package validation and its published-release baseline follow `../engineering/quality-gates.md`.
 

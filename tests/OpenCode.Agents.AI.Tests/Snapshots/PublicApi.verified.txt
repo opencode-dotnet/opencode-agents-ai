@@ -21,6 +21,8 @@
         public OpenCodeAgentOptions() { }
         public string? Agent { get; set; }
         public string? Directory { get; set; }
+        public OpenCode.Agents.AI.OpenCodeHooks? Hooks { get; set; }
+        public bool InstallBridge { get; set; }
         public string? Instructions { get; set; }
         public System.Collections.Generic.IReadOnlyDictionary<string, OpenCode.Sdk.Models.IMcpServerConfig>? McpServers { get; set; }
         public OpenCode.Sdk.Models.ModelRef? Model { get; set; }
@@ -35,6 +37,72 @@
     {
         [System.Text.Json.Serialization.JsonPropertyName("sessionId")]
         public string? SessionId { get; }
+    }
+    public sealed class OpenCodeHooks
+    {
+        public OpenCodeHooks() { }
+        public System.Func<OpenCode.Agents.AI.PermissionEvaluateHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnPermissionEvaluate { get; set; }
+        public System.Func<OpenCode.Agents.AI.ToolExecuteAfterHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteAfter { get; set; }
+        public System.Func<OpenCode.Agents.AI.ToolExecuteBeforeHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteBefore { get; set; }
+    }
+    public static class OpenCodeServerOptionsExtensions
+    {
+        public static OpenCode.Sdk.OpenCodeServerOptions AddAgentBridge(this OpenCode.Sdk.OpenCodeServerOptions options) { }
+    }
+    public sealed class OpenCodeToolException : System.Exception
+    {
+        public OpenCodeToolException() { }
+        public OpenCodeToolException(string message) { }
+        public OpenCodeToolException(string message, System.Exception innerException) { }
+    }
+    public sealed class PermissionEvaluateHook
+    {
+        public PermissionEvaluateHook() { }
+        public required string Action { get; init; }
+        public string? Agent { get; init; }
+        public required OpenCode.Sdk.Models.PermissionEffect Effect { get; set; }
+        public string? Message { get; set; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement>? Metadata { get; init; }
+        public required System.Collections.Generic.IReadOnlyList<string> Resources { get; init; }
+        public required string SessionId { get; init; }
+        public OpenCode.Sdk.Models.PermissionSourceTool? Source { get; init; }
+    }
+    public sealed class ToolExecuteAfterError : System.IEquatable<OpenCode.Agents.AI.ToolExecuteAfterError>
+    {
+        public ToolExecuteAfterError() { }
+        public required string Message { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement>? Metadata { get; init; }
+    }
+    public sealed class ToolExecuteAfterHook
+    {
+        public ToolExecuteAfterHook() { }
+        public required string Agent { get; init; }
+        public bool CodeMode { get; init; }
+        public OpenCode.Agents.AI.ToolExecuteAfterError? Error { get; set; }
+        public required string Id { get; init; }
+        public required System.Text.Json.JsonElement Input { get; init; }
+        public required string MessageId { get; init; }
+        public OpenCode.Agents.AI.ToolExecuteAfterResult? Result { get; set; }
+        public required string SessionId { get; init; }
+        public required string Tool { get; init; }
+    }
+    public sealed class ToolExecuteAfterResult : System.IEquatable<OpenCode.Agents.AI.ToolExecuteAfterResult>
+    {
+        public ToolExecuteAfterResult() { }
+        public System.Collections.Generic.IReadOnlyList<OpenCode.Sdk.Models.IToolContent> Content { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement>? Metadata { get; init; }
+        public System.Text.Json.JsonElement? Output { get; init; }
+    }
+    public sealed class ToolExecuteBeforeHook
+    {
+        public ToolExecuteBeforeHook() { }
+        public required string Agent { get; init; }
+        public bool CodeMode { get; init; }
+        public required string Id { get; init; }
+        public required System.Text.Json.JsonElement Input { get; set; }
+        public required string MessageId { get; init; }
+        public required string SessionId { get; init; }
+        public required string Tool { get; set; }
     }
 }
 namespace OpenCode.Sdk

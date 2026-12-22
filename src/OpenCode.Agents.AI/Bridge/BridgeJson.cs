@@ -1,0 +1,15 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace OpenCode.Agents.AI.Bridge;
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(BridgeEmpty))]
+[JsonSerializable(typeof(BridgeRegister))]
+[JsonSerializable(typeof(BridgeNext))]
+[JsonSerializable(typeof(BridgeDelivery))]
+[JsonSerializable(typeof(BridgeAnswer))]
+[JsonSerializable(typeof(BridgeUnregister))]
+[JsonSerializable(typeof(BridgeToolCall))]
+[JsonSerializable(typeof(BridgePermission))]
+internal sealed partial class BridgeJson : JsonSerializerContext;

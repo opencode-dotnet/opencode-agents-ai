@@ -57,6 +57,21 @@ public sealed class OpenCodeAgentOptions
     /// <summary>Gets or sets the callback that answers an OpenCode permission request.</summary>
     public Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? OnPermissionRequest { get; set; }
 
+    /// <summary>Gets or sets the hooks that OpenCode runs while the agent works. They need this package's bridge in the server.</summary>
+    /// <remarks>
+    /// A server that the application starts gets it with <see cref="OpenCodeServerOptionsExtensions.AddAgentBridge"/>, and one that runs
+    /// already with <see cref="InstallBridge"/>. Without it, a run with hooks fails before the prompt.
+    /// </remarks>
+    public OpenCodeHooks? Hooks { get; set; }
+
+    /// <summary>Gets or sets whether a run with <see cref="Hooks"/> may install this package's bridge in a server that runs already. The default is false.</summary>
+    /// <remarks>
+    /// When the bridge does not answer, the run writes it into <c>.opencode/plugins</c> of the session's directory, on the server's machine.
+    /// OpenCode then loads it for every session in that directory. The folder stays there, and git ignores it. When the
+    /// session is moved to a directory without the bridge, the run ends with an error.
+    /// </remarks>
+    public bool InstallBridge { get; set; }
+
     /// <summary>Gets or sets the callback that answers a form: a question of the agent, or another request for input.</summary>
     /// <remarks>
     /// Return null when nobody answers; the run then goes on. Without a callback, a question is cancelled and the run goes on, any other

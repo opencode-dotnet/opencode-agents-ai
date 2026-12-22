@@ -14,6 +14,7 @@
     <Project Path="src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/OpenCode.Agents.AI.ServerTests/OpenCode.Agents.AI.ServerTests.csproj" />
     <Project Path="tests/OpenCode.Agents.AI.Tests/OpenCode.Agents.AI.Tests.csproj" />
   </Folder>
 </Solution>

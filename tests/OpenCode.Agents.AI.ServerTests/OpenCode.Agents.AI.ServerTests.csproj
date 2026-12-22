@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>$(TestTargetFrameworks)</TargetFrameworks>
+    <TargetFrameworks Condition="'$(BuildOs)' == 'windows' Or '$(IncludeNet472Tests)' == 'true'">net472;$(TargetFrameworks)</TargetFrameworks>
+    <!-- These tests need an OpenCode executable, so `dotnet test` on the solution builds them and does not run them.
+         quality-gates.md has the command that does. -->
+    <IsTestProject>false</IsTestProject>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <GenerateTestingPlatformEntryPoint>true</GenerateTestingPlatformEntryPoint>
+    <GenerateSelfRegisteredExtensions>true</GenerateSelfRegisteredExtensions>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" />
+    <PackageReference Include="Testably.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <!-- Implicit usings apply only on net6.0+; the net472 leg needs these globally too. -->
+    <Using Include="System.Linq" />
+    <Using Include="System.Net.Http" />
+    <!-- The test packages bring 10.0.10 on net472, which has known vulnerabilities (CVE-2026-128145). -->
+    <PackageReference Include="System.Text.Json"/>
+  </ItemGroup>
+
+</Project>

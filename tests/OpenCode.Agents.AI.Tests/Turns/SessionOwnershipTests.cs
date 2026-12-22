@@ -45,4 +45,16 @@ public sealed class SessionOwnershipTests
         await Assert.That(await ownership.OwnsAsync("ses_child", CancellationToken.None)).IsFalse();
         await Assert.That(await ownership.OwnsAsync("ses_child", CancellationToken.None)).IsTrue();
     }
+
+    [Test]
+    public async Task OwnsOrFailsAsync_Should_Tell_A_Deleted_Session_From_A_Failed_Lookup()
+    {
+        _fake.DeleteSession("ses_deleted");
+        _fake.AddSession("ses_child", FakeOpenCode.SessionId).GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<SessionResponse>(new OpenCodeTransportException("lookup failed")));
+        var ownership = new SessionOwnership(_fake.Sessions, FakeOpenCode.SessionId);
+
+        await Assert.That(await ownership.OwnsOrFailsAsync("ses_deleted", CancellationToken.None)).IsFalse();
+        await Assert.That(async () => await ownership.OwnsOrFailsAsync("ses_child", CancellationToken.None)).Throws<OpenCodeTransportException>();
+    }
 }

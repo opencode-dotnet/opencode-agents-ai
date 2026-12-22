@@ -20,6 +20,19 @@ internal sealed class SessionOwnership(SessionsClient sessions, string sessionId
         }
     }
 
+    /// <summary>Like <see cref="OwnsAsync"/> for a question that is asked only once: a failed request is an error. A deleted session does no work.</summary>
+    public async ValueTask<bool> OwnsOrFailsAsync(string candidateId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await LookUpAsync(candidateId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OpenCodeApiException error) when (error.Status == 404)
+        {
+            return false;
+        }
+    }
+
     private async ValueTask<bool> LookUpAsync(string candidateId, CancellationToken cancellationToken)
     {
         if (!_owned.TryGetValue(candidateId, out var owned))

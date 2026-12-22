@@ -13,6 +13,10 @@ Each released version links straight to its GitHub Release tag.
 - `OnFormRequest` answers the agent's questions and other forms, also those of an MCP server. Without it, a
   question is cancelled and the model goes on without an answer, any other form of the session fails the run,
   and an MCP server's form waits for another client.
+- `Hooks` runs the application's code before a tool, after it, and when OpenCode decides a permission. It can change or
+  refuse a call, replace a result and decide a permission, also in subagents and scripts. The hooks need a small
+  plugin in the server, which this package brings: `AddAgentBridge()` loads it in a server that the application
+  starts, and `InstallBridge` in one that runs already.
 - A tool's result is its text, and its images and files are in `AdditionalProperties["Files"]` of the
   `FunctionResultContent`.
 - The usage follows Microsoft Agent Framework's counting, and each message has its step's cost. The

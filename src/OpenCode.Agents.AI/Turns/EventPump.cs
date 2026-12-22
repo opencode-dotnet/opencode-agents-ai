@@ -26,6 +26,9 @@ internal sealed class EventPump : IAsyncDisposable
 
     public ChannelReader<IEvent> Reader => _channel.Reader;
 
+    /// <summary>Ends the run with an error that does not come from the events.</summary>
+    public void Fail(Exception error) => _channel.Writer.TryComplete(error);
+
     public async ValueTask DisposeAsync()
     {
         try
