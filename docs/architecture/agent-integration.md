@@ -131,6 +131,8 @@ Limits:
 - An image or video job cannot be cancelled.
 - An interrupt goes to the session, so it can also hit a turn that another client started there in the
   meantime. It also holds back a prompt that another client has queued, until something wakes the session.
+  While the run stops its subagents, it interrupts whatever starts in its session, also another client's
+  prompt. The CLI does the same while it follows the session.
 - OpenCode stops everything that a cancelled subagent has running, its older jobs and persistent shells
   included.
 - A job that starts while the interrupt still takes effect can be missed. The CLI follows the session
