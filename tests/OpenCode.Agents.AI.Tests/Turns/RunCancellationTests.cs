@@ -10,9 +10,10 @@ namespace OpenCode.Agents.AI.Tests.Turns;
 
 public sealed class RunCancellationTests : IDisposable
 {
-    private static readonly string[] Steps = ["cancel-inbox:prompt", "interrupt", "jobs", "cancel-job:child", "cancel-job:code", "cancel-job:shell"];
+    private static readonly string[] Steps = ["cancel-inbox:prompt", "interrupt", "jobs", "cancel-job:child", "cancel-job:code", "cancel-job:shell", "active"];
     private readonly FakeOpenCode _fake = new();
     private readonly ConcurrentQueue<string> _trace = new();
+    private readonly ConcurrentDictionary<string, SessionActive> _active = new(StringComparer.Ordinal) { ["other"] = Running() };
     private readonly RecordingLogger _logger = new();
     private string? _failure;
 
@@ -27,7 +28,7 @@ public sealed class RunCancellationTests : IDisposable
     {
         ArrangeSweep(failure);
 
-        await Cancellation().CancelAsync(delivered: true);
+        await Cancellation().CancelAsync(delivered: true, []);
 
         await Assert.That(_trace).IsEquivalentTo(failure == "jobs" ? Steps.Take(3) : Steps, CollectionOrdering.Matching);
         await Assert.That(_logger.Entries.Count).IsEqualTo(1);
@@ -38,7 +39,7 @@ public sealed class RunCancellationTests : IDisposable
     {
         ArrangeSweep();
 
-        await Cancellation().CancelAsync(delivered: false);
+        await Cancellation().CancelAsync(delivered: false, []);
 
         await Assert.That(_trace).IsEquivalentTo(["cancel-inbox:prompt"], CollectionOrdering.Matching);
         await Assert.That(_logger.Entries).IsEmpty();
@@ -52,10 +53,47 @@ public sealed class RunCancellationTests : IDisposable
         _fake.Session.GetMessageAsync("prompt", Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionMessageResponse { Status = 200, Message = TurnEvents.StoredUser("prompt") with { Time = new SessionMessageUserTime { Created = 100 } } });
 
-        await Cancellation(double.MaxValue).CancelAsync(delivered: false);
+        await Cancellation(double.MaxValue).CancelAsync(delivered: false, []);
 
         await Assert.That(_trace).IsEquivalentTo(Steps, CollectionOrdering.Matching);
     }
+
+    /// <summary>A subagent that works again after its report has no job. OpenCode wakes the parent when it stops, with or without a job.</summary>
+    [Test]
+    [Arguments(null, null, "")]
+    [Arguments("child-session", null, "interrupt:child-session wait:child-session active interrupt wait:ses_test active")]
+    [Arguments(FakeOpenCode.SessionId, null, "interrupt wait:ses_test active")]
+    [Arguments("child", null, "interrupt:child wait:child active interrupt wait:ses_test active")]
+    [Arguments("child", "interrupt:child", "interrupt:child wait:child")]
+    [Arguments("child", "wait:child", "interrupt:child wait:child")]
+    [Arguments("child", "active", "")]
+    public async Task CancelAsync_Should_Stop_The_Subagents_That_Work_Without_A_Job(string? working, string? failure, string expected)
+    {
+        ArrangeSweep(failure);
+        if (working is not null) { _active[working] = Running(); }
+        foreach (var id in new[] { "child", "child-session" })
+        {
+            _fake.AddSession(id, FakeOpenCode.SessionId).InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+                .Returns(call => Record("interrupt:" + id, Interrupted(), call.Arg<CancellationToken>()));
+        }
+#pragma warning disable OPENCODE001 // The SDK marks its session wait as experimental.
+        _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            _active.TryRemove(call.Arg<string>(), out _);
+            if (call.Arg<string>() != FakeOpenCode.SessionId) { _active[FakeOpenCode.SessionId] = Running(); }
+            return Record("wait:" + call.Arg<string>(), new ExperimentalSessionWaitResponse { Status = 204 }, call.Arg<CancellationToken>());
+        });
+#pragma warning restore OPENCODE001
+
+        await Cancellation().CancelAsync(delivered: true, ["child"]);
+
+        await Assert.That(string.Join(' ', _trace)).IsEqualTo((string.Join(' ', Steps) + " " + expected).TrimEnd());
+        await Assert.That(_logger.Entries.Count).IsEqualTo(failure is null ? 0 : 1);
+    }
+
+    private static SessionActive Running() => new() { Type = "running" };
+
+    private static SessionInterruptResponse Interrupted() => new() { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } };
 
     private RunCancellation Cancellation(double admittedAt = 100) => new(_fake.Client, new RunPrompt(FakeOpenCode.SessionId, "prompt", admittedAt), TimeSpan.FromHours(1), _logger);
 
@@ -65,8 +103,9 @@ public sealed class RunCancellationTests : IDisposable
         _fake.Session.CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(call => Record("cancel-inbox:" + call.Arg<string>(), new SessionInboxCancelResponse { Status = 204 }, call.Arg<CancellationToken>()));
         _fake.Session.InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(call => Record("interrupt",
-                new SessionInterruptResponse { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } }, call.Arg<CancellationToken>()));
+            .Returns(call => Record("interrupt", Interrupted(), call.Arg<CancellationToken>()));
+        _fake.Sessions.GetActiveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(call => Record("active",
+            new SessionActiveResponse { Status = 200, Active = new Dictionary<string, SessionActive>(_active, StringComparer.Ordinal) }, call.Arg<CancellationToken>()));
 #pragma warning disable OPENCODE001 // The SDK marks its job list and job cancellation as experimental.
         _fake.Experimental.ListJobsAsync(Arg.Is<ExperimentalJobListRequest>(request => request.SessionId == FakeOpenCode.SessionId && request.Descendants == true),
                 Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

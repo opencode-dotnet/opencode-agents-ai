@@ -114,6 +114,10 @@ session would go on working unattended.
 2. It interrupts the session's turn.
 3. It cancels the subagents, scripts and shells that the run started, except persistent shells, and
    asks OpenCode not to announce it: a notice would start a new turn.
+4. OpenCode announces a subagent that was working all the same, and a subagent that works again after its
+   report has no job that could be cancelled. So the run also interrupts every subagent that is still
+   active, and then the session that its report has woken, until none of them is. The history keeps the
+   report "Subagent cancelled".
 
 All steps together get ten seconds. A step that fails does not replace the error that the caller already
 gets, and it is not repeated; the log says that the session can still be working. The caller's token does
@@ -129,10 +133,8 @@ Limits:
   meantime. It also holds back a prompt that another client has queued, until something wakes the session.
 - OpenCode stops everything that a cancelled subagent has running, its older jobs and persistent shells
   included.
-- A subagent that works again after its report has no job, so it is not stopped. It finishes that round,
-  and its report starts another turn in the session. The CLI does not find it either.
 - A job that starts while the interrupt still takes effect can be missed. The CLI follows the session
-  until it is quiet; here the caller gets control back.
+  until it is quiet; here the caller gets control back unless a subagent has to stop.
 
 ## Permission requests
 
@@ -401,7 +403,7 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | Subagents always run in the background and announce their end | `core/src/tool/plugin/subagent.ts` 26–62 | The run follows them |
 | The end of a session is noted before the check reads anything | CLI 165–172, 258, 269 | Same; an end in a session that is not known yet repeats a check that is about to run |
 | An error before the delivery counts only while the prompt stays queued | CLI 175–176, 262–264 | Same, and the run takes the prompt back |
-| Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 275–303 | Quietly, and without following the session until it is quiet |
+| Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 275–303 | Quietly, and it follows the session only while a subagent stops. It also stops a subagent without a job, which the CLI does not find |
 | The stored messages are read once more at the end and add only what is missing | CLI 261, 317, 360–376, 395–411, 616–660 | Same, with live text as it streams; not after a failed prompt turn, which ends the run at once |
 | A tool's name comes from the start of its input, otherwise `tool` | CLI 547–553 | Same |
 | A function's name is its connection's name, `_`, and its own name, with other characters than letters, digits, `_` and `-` replaced | `core/src/tool/mcp.ts` 26–28, `core/src/tool/runtime.ts` 403 | Same |
