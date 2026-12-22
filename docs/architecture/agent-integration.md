@@ -51,11 +51,13 @@ message IDs. The text of a subagent's session is not part of the response.
 
 The prompt's text is the text of all input messages. A `DataContent` goes with it as an inline file, and
 a `UriContent` with a `file:` or `data:` URI goes as it is. The server reads and checks both. OpenCode
-accepts the bytes, so this package writes no temporary file. Another link or a hosted file fails the run
-before anything is sent. Content that records an agent's work, such as a tool call or its result, is not
-sent: a workflow passes it on with every earlier agent's messages. Without any text the prompt is empty,
-as in Microsoft's provider: the model goes on with what the session holds. A new session holds nothing,
-and the run fails when the model's provider refuses that.
+accepts the bytes, so this package writes no temporary file. Any other URI and a hosted file or vector
+store fail the run before anything is sent. OpenCode's prompt API takes no web link and has no hosted
+files; an OpenCode plugin could pass them on, and this package has none. The API also takes a `media:`
+reference to a file of an earlier message, which this package does not send. Microsoft's provider leaves
+all of these out without an error. Content that records an agent's work, such as a tool call or its
+result, is not sent: a workflow passes it on with every earlier agent's messages. Without any text the prompt is empty, as in Microsoft's provider: the model goes on with what
+the session holds. A new session holds nothing, and the run fails when the model's provider refuses that.
 
 ### When a run ends
 
@@ -131,7 +133,9 @@ server takes only afterwards.
 
 Limits:
 
-- An image or video job cannot be cancelled.
+- The run does not cancel an image or video job, and neither does the CLI. OpenCode's API can, so this is a
+  gap here ([#25](https://github.com/opencode-dotnet/opencode-agents-ai/issues/25)): the job goes on, and
+  its notice wakes the session.
 - An interrupt goes to the session, so it can also hit a turn that another client started there in the
   meantime. It also holds back a prompt that another client has queued, until something wakes the session.
   While the run stops its subagents, it interrupts whatever starts in its session, also another client's
@@ -230,8 +234,9 @@ move.
   so another slash or a last separator makes no difference, and neither does upper or lower case in a Windows
   path.
 
-An MCP server that an application adds belongs to a directory, because OpenCode has none for a single
-session. This is a difference from Microsoft's provider, approved on 2026-12-22, and it has consequences:
+An MCP server that an application adds belongs to a directory, because OpenCode's API adds one only there.
+An OpenCode plugin could limit its tools to a session; this package has none. This is a difference from Microsoft's
+provider, approved on 2026-12-22, and it has consequences:
 
 - Every session in the directory can use the server. The run never removes it, because another session can be
   using it.
@@ -248,10 +253,12 @@ session. This is a difference from Microsoft's provider, approved on 2026-12-22,
 - The tools run without asking, like most of OpenCode's own tools, unless a permission rule such as `ask` on
   `docs_*` says otherwise.
 
-Skills and custom agents have no option here, because OpenCode has none for a single session either. It reads
-them from the project, `.opencode/skills`, `.claude/skills`, `.agents/skills` and `.opencode/agents` in the
-session's directory and its parents, and notices a new file without a restart. An application that starts the
-server itself can also give them in the server's configuration.
+Skills and custom agents have no option here. OpenCode's HTTP API has no request that adds one; an OpenCode
+plugin could, and this package has none. OpenCode reads them from `.opencode/skills`, `.claude/skills`,
+`.agents/skills` and `.opencode/agents` in the session's directory and its parents, and from `skills` and
+`agents` in the project's and the user's configuration, and notices a change without a restart. An application
+that starts the server itself can also give them in the server's configuration. An MCP server can serve skills
+too, also one from `McpServers`; that is from OpenCode's source and was not tried here.
 
 ## The application's functions
 
@@ -264,11 +271,13 @@ client-hosted MCP connection, which each run opens and closes.
   own name.
 - Only the run's session and the sessions below it, its subagents, can call the functions. Another
   session in the directory sees them while the run lasts and gets an error when it calls one.
-- The model gets text and images. A function that throws returns `Error: Function failed.`, and the
-  exception goes to the log: its text can hold what the model must not see. A run that ends cancels the
-  functions that still run.
+- A function can return text and images. The SDK's client-hosted connection has only these two, and so has
+  OpenCode's own client library. The server takes more on such a connection: it reads audio, embedded files
+  and resource links there as from every MCP server.
+- A function that throws returns `Error: Function failed.`, and the exception goes to the log: its text can
+  hold what the model must not see. A run that ends cancels the functions that still run.
 - A tool without code, an `AIFunctionDeclaration` alone, is refused when the agent is created. OpenCode
-  runs the tool loop, so nobody could answer the call.
+  runs the tool loop and waits for the function's result, and this package has nothing to run.
 
 ### Rules in the session
 

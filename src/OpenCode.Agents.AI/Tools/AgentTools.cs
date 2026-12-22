@@ -24,7 +24,7 @@ internal sealed class AgentTools
         {
             if (tool is not AIFunction function)
             {
-                throw new ArgumentException($"The tool '{tool.Name}' is only a declaration. OpenCode cannot call a tool without its code.", nameof(tools));
+                throw new ArgumentException($"The tool '{tool.Name}' is only a declaration, so this agent has no code to run when OpenCode calls it. Pass an AIFunction.", nameof(tools));
             }
 
             var name = Normalize(function.Name);

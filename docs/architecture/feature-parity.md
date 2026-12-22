@@ -21,7 +21,7 @@ same for OpenCode. This file owns the state of each feature; the roadmap only li
 | 11 | `ApprovalRequiredAIFunction`: such a tool asks through the permission callback; a rule that the application set itself wins, with a warning in the log | Proven | `RunAsync_Should_Complete_The_Sessions_Rules`; real server 2026-12-22: approved and rejected |
 | 12 | `instructions` added to the system prompt | Proven | `AsAIAgent_Should_Set_The_Instructions_In_Every_Run`; real server 2026-12-22 |
 | 13 | `AsAIAgent` on the client, both overloads | Proven | The parameters and their order are the same; `options` is required, so that a call without arguments is not ambiguous. `AsAIAgent_Should_Set_The_Instructions_In_Every_Run`, `AsAIAgent_Should_Use_The_Options` |
-| 14 | The session's configuration, for a new and for a continued session: model, working directory, tools, MCP servers, skills, custom agents and hooks | Partly: hooks are missing. A continued session stays in its directory when the option names the same project. Skills and custom agents come from the project or the server's configuration | `OpenCodeAgentConfigurationTests`, `SessionRulesTests`, `RunAsync_Should_Create_A_Session_With_The_Options_When_The_Session_Has_No_Id`; real server 2026-12-22: model, agent and an MCP tool in a new and a continued session, with and without Code Mode, after a restart, and with a server that cannot start; permission rules and the directory of a continued session, in a worktree, in another repository, outside one, and while the session is busy |
+| 14 | The session's configuration, for a new and for a continued session: model, working directory, tools, MCP servers, skills, custom agents and hooks | Partly: hooks are missing, and so are options for skills and custom agents, which come from the project or OpenCode's configuration. A continued session stays in its directory when the option names the same project | `OpenCodeAgentConfigurationTests`, `SessionRulesTests`, `RunAsync_Should_Create_A_Session_With_The_Options_When_The_Session_Has_No_Id`; real server 2026-12-22: model, agent and an MCP tool in a new and a continued session, with and without Code Mode, after a restart, and with a server that cannot start; permission rules and the directory of a continued session, in a worktree, in another repository, outside one, and while the session is busy |
 | 15 | The application's own model endpoint and key | Planned | |
 | 16 | A callback for the agent's questions to the user | Planned | |
 | 17 | An `ILoggerFactory` parameter | Proven | `RunAsync_Should_Complete_The_Sessions_Rules`, `RunAsync_Should_Warn_And_Go_On_When_An_Mcp_Server_Is_Not_Usable` |
@@ -33,11 +33,26 @@ same for OpenCode. This file owns the state of each feature; the roadmap only li
 How OpenCode meets a row is in `agent-integration.md`: when a turn ends, what happens without a
 permission callback, and what a cancelled run does on the server.
 
-MAF's workflows, checkpoints and middleware work with any `AIAgent`, so they need no row. The proof of
-runs, sessions and `tools` includes one inside a MAF workflow.
+MAF's workflows, checkpoints and agent middleware take any `AIAgent`, so they need no row. The proof of
+runs, sessions and `tools` includes one inside a MAF workflow. Two parts of MAF are made for agents over an
+`IChatClient`, and neither this package nor Microsoft's provider has them:
+
+- In a handoff workflow another agent can hand off to an OpenCode agent, but an OpenCode agent cannot hand
+  off. MAF gives the handoff functions and their instructions in the run options, which both providers
+  ignore (row 18). Real server 2026-12-22: a handoff to an OpenCode agent worked, one from it did not, and a
+  group chat with turns in a fixed order worked.
+- Function middleware refuses an agent without MAF's own tool loop. OpenCode runs the tool loop here, as
+  Copilot does there. Real server 2026-12-22: function middleware refused, and agent middleware worked for
+  both kinds of run.
+
+Web links and hosted files as attachments have no row, because `DataContent` is the only attachment that
+Microsoft's provider sends, and it leaves the others out without an error. This package fails the run instead.
 
 ## Rules
 
+- The abstractions come from MAF, and the list of capabilities comes from Microsoft's provider. The shape of
+  what the harness owns, such as hooks, agent profiles, skills and model providers, is OpenCode's: its names
+  and its meaning, not Copilot's translated.
 - The state is `Proven`, `Partly` with what is missing, `Planned`, or `Dropped` with the date and the
   reason. Only the maintainer drops a row, because OpenCode cannot support it, and the reason links
   the checks (`../engineering/workflow.md`, Claims about OpenCode). A row without a state is a defect.

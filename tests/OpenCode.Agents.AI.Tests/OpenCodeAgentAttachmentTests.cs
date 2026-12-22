@@ -30,7 +30,7 @@ public sealed class OpenCodeAgentAttachmentTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task RunAsync_Should_Refuse_Content_That_OpenCode_Cannot_Receive(bool hosted)
+    public async Task RunAsync_Should_Refuse_An_Attachment_It_Cannot_Send(bool hosted)
     {
         await using var agent = new OpenCodeAgent(_fake.Client);
         AIContent content = hosted ? new HostedFileContent("file_1") : new UriContent("https://example.com/a.png", "image/png");
