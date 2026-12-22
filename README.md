@@ -230,9 +230,9 @@ foreach (var result in response.Messages.SelectMany(message => message.Contents)
 {
     if (result.AdditionalProperties?["Files"] is IReadOnlyList<AIContent> files)
     {
-        foreach (var image in files.OfType<DataContent>())
+        foreach (var image in files.OfType<DataContent>().Where(file => file.HasTopLevelMediaType("image")))
         {
-            await File.WriteAllBytesAsync("screenshot.png", image.Data.ToArray());
+            Console.WriteLine($"{image.Name}: {image.MediaType}, {image.Data.Length} bytes");
         }
     }
 }

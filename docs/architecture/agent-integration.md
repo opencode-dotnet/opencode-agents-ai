@@ -372,14 +372,16 @@ Each run sets it, because another agent can have used the session in between. An
 `AdditionalProperties["Files"]` of the same content, an `IReadOnlyList<AIContent>` that is missing when there are
 none. Microsoft's provider gives the text only.
 
-- OpenCode's own tools, MCP servers and functions send the bytes, and those are `DataContent`. Everything else is
-  `UriContent`: `media:` references, which come from the stored messages when the client asks for them, and what
-  a plugin's tool returns.
-- What is no media type, no absolute URI and no base64 data is left out. `RawRepresentation` has all of it.
+- OpenCode's own tools, MCP servers and functions send the bytes, and those are `DataContent`. A link is
+  `UriContent`: a `media:` reference, which comes from the stored messages when OpenCode stores media that way and
+  the client asks for references, or another address that a plugin's tool returns.
+- A file is left out when its media type is not valid, or when its address is neither base64 data nor an
+  absolute URI. `RawRepresentation` has all of them.
 - The files are not contents of the message. There they would be what the agent says: MAF's hosted chat endpoint
   sends a `DataContent` to its remote caller as an answer, and the next OpenCode agent of a workflow would get
-  it as an attachment. `Result` is not a list of contents either, although MAF's MCP tools return one: whoever
-  reads the result as text would get the name of a type, and OpenAI's chat client would send the bytes as text.
+  it as an attachment. `Result` is not a list of contents either, although the tools of the C# MCP SDK can
+  return one: whoever reads the result as text would get the name of a type, and OpenAI's chat client would send
+  the bytes as text.
 - So no other agent gets the files by itself. State that is saved and restored has them as JSON.
 
 ## Usage and time

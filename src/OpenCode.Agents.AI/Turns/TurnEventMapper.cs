@@ -210,23 +210,40 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
     private string Display(string name) => displayName?.Invoke(name) ?? name;
 
     /// <summary>
-    /// Returns null for what is no media type, no absolute address and no base64 data: a plugin's tool can give any text there. The
-    /// original of the result has every file.
+    /// Returns null for a file without a valid media type, and for an address that is neither base64 data nor an absolute URI: a
+    /// plugin's tool can give any text there. The original of the result has every file.
     /// </summary>
     private static AIContent? ToolFile(ToolFileContent file)
     {
-        const string marker = ";base64,";
         if (!MediaTypeHeaderValue.TryParse(file.Mime, out _)) { return null; }
-        if (!file.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        if (file.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
-            return Uri.TryCreate(file.Uri, UriKind.Absolute, out var address) ? new UriContent(address, file.Mime) : null;
+            return IsBase64Data(file.Uri.AsSpan("data:".Length)) ? new DataContent(file.Uri, file.Mime) { Name = file.Name } : null;
         }
 
-        var start = file.Uri.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-        if (start < 0) { return null; }
-        var encoded = file.Uri.AsSpan(start + marker.Length);
-        var bytes = new byte[(encoded.Length / 4 * 3) + 3];
-        return Convert.TryFromBase64Chars(encoded, bytes, out var length) ? new DataContent(bytes.AsMemory(0, length), file.Mime) { Name = file.Name } : null;
+        // Without its scheme it is a path, which counts as absolute on some systems only.
+        return Uri.TryCreate(file.Uri, UriKind.Absolute, out var address) && file.Uri.StartsWith(address.Scheme + ":", StringComparison.OrdinalIgnoreCase)
+            ? new UriContent(address, file.Mime)
+            : null;
+    }
+
+    /// <summary>Whether <see cref="DataContent"/> takes the data URI. It throws for any other, and it does not copy the text of this one.</summary>
+    private static bool IsBase64Data(ReadOnlySpan<char> data)
+    {
+        const string encoding = ";base64";
+        var comma = data.IndexOf(',');
+        if (comma < 0 || !data[..comma].EndsWith(encoding, StringComparison.OrdinalIgnoreCase)) { return false; }
+        var type = data[..(comma - encoding.Length)];
+        if (!type.IsEmpty && !MediaTypeHeaderValue.TryParse(type.ToString(), out _)) { return false; }
+        var text = data[(comma + 1)..];
+        var digits = text.TrimEnd('=');
+        if (text.Length % 4 != 0 || text.Length - digits.Length > 2) { return false; }
+        foreach (var digit in digits)
+        {
+            if (digit is not ((>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '+' or '/')) { return false; }
+        }
+
+        return true;
     }
 
     private static string ToolText(IReadOnlyList<IToolContent> content) => string.Join('\n', content.OfType<ToolTextContent>().Select(item => item.Text));

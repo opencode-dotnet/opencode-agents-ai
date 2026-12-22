@@ -109,17 +109,26 @@ public sealed class TurnEventMapperTests
 
     [Test]
     [Arguments("data:image/png;base64,not base64", "image/png")]
-    [Arguments("data:no-comma", "image/png")]
+    [Arguments("data:x", "image/png")]
+    [Arguments("data:image/png;base64,aGk", "image/png")]
+    [Arguments("data:text/plain,note;base64,aGk=", "text/plain")]
+    [Arguments("data:image;base64,aGk=", "image/png")]
+    [Arguments(" data:image/png;base64,aGk=", "image/png")]
     [Arguments("not a uri", "image/png")]
+    [Arguments("/srv/a.pdf", "application/pdf")]
+    [Arguments(@"C:\srv\a.pdf", "application/pdf")]
     [Arguments("https://example.com/a.png", "no media type")]
     public async Task Map_Should_Leave_A_File_Out_That_The_Framework_Cannot_Describe(string address, string mime)
     {
         var succeeded = (SessionToolSuccess)TurnEvents.ToolSucceeded("c1", "");
 
-        var result = (FunctionResultContent)_mapper.Map(succeeded with { Data = succeeded.Data with { Content = [new ToolTextContent { Text = "ok" }, new ToolFileContent { Uri = address, Mime = mime }] } }).Contents.Single();
+        IToolContent[] files = [new ToolFileContent { Uri = address, Mime = mime }, new ToolFileContent { Uri = "data:image/gif;base64,aGk=", Mime = "image/gif" }];
 
-        await Assert.That(result.Result).IsEqualTo("ok");
-        await Assert.That(result.AdditionalProperties).IsNull();
+        var result = (FunctionResultContent)_mapper.Map(succeeded with { Data = succeeded.Data with { Content = files } }).Contents.Single();
+
+        var given = result.AdditionalProperties?["Files"] as IReadOnlyList<AIContent>;
+        await Assert.That((given ?? []).OfType<DataContent>().Select(file => file.MediaType)).IsEquivalentTo(["image/gif"]);
+        await Assert.That(given?.Count).IsEqualTo(1);
     }
 
     [Test]
