@@ -55,7 +55,43 @@ public sealed class OpenCodeAgentRunTests
 
         await Assert.That(error?.CancellationToken).IsEqualTo(cancellation.Token);
         await Assert.That(trace).IsEquivalentTo(["cancel-inbox:" + PromptRequest().Id.Value], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await _fake.Session.Received(1).PromptAsync(Arg.Any<SessionPromptRequest>(), null, CancellationToken.None);
+    }
+
+    [Test]
+    [Arguments("prompt")]
+    [Arguments("rejection")]
+    public async Task RunAsync_Should_Not_Wait_For_A_Stuck_Server_When_Cancelled(string stuck)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var trace = ArrangeCancellationTrace();
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.PermissionAsked("cancel")]);
+        if (stuck == "prompt")
+        {
+            _fake.Session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+                .Returns(async call => { await cancellation.CancelOnWorkerAsync(); return await NeverAsync<SessionPromptResponse>(call.Arg<CancellationToken>()); });
+        }
+        else
+        {
+            _fake.Session.ReplyToPermissionAsync("cancel", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+                .Returns(call => NeverAsync<SessionPermissionReplyResponse>(call.Arg<CancellationToken>()));
+        }
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
+        {
+            OnPermissionRequest = async (_, token) => { await cancellation.CancelOnWorkerAsync(); throw new OperationCanceledException(token); },
+        })
+        { StopLimit = TimeSpan.FromMilliseconds(50) };
+
+        var error = await CaptureFailureAsync(async () => await agent.RunAsync("hello", cancellationToken: cancellation.Token));
+
+        var cancelled = stuck == "prompt" ? error : (error as AggregateException)?.InnerExceptions[0];
+        await Assert.That((cancelled as OperationCanceledException)?.CancellationToken).IsEqualTo(cancellation.Token);
+        await Assert.That(trace[0]).IsEqualTo("cancel-inbox:" + PromptRequest().Id.Value);
+
+        static async Task<T> NeverAsync<T>(CancellationToken token)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new InvalidOperationException("Not reached.");
+        }
     }
 
     [Test]
@@ -109,7 +145,7 @@ public sealed class OpenCodeAgentRunTests
             : [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("original"), TurnEvents.Succeeded()]);
         if (phase == "snapshot") { _fake.PendingPermissions(FakeOpenCode.SessionId, [TurnEvents.PendingPermission("cancel")]); }
         if (phase == "background") { ArrangeBackgroundAsk(); }
-        _fake.Session.ReplyToPermissionAsync("cancel", Arg.Any<SessionPermissionReplyRequest>(), OpenCodeRequestOptions.NoThrow, CancellationToken.None)
+        _fake.Session.ReplyToPermissionAsync("cancel", Arg.Any<SessionPermissionReplyRequest>(), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>())
             .Returns(async _ =>
             {
                 var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -147,7 +183,7 @@ public sealed class OpenCodeAgentRunTests
             if (phase != "snapshot") { expected.AddRange(["interrupt", "jobs"]); }
             await Assert.That(trace).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
             await _fake.Session.Received(1).ReplyToPermissionAsync("cancel",
-                Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
+                Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
             await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
         }
         finally { foreach (var release in releases) { release.TrySetResult(true); } await cancellation.CancelOnWorkerAsync(); await result; }
@@ -655,16 +691,16 @@ public sealed class OpenCodeAgentRunTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task RunAsync_Should_Send_No_Prompt_When_The_Messages_Hold_No_Text(bool emptyMessage)
+    public async Task RunAsync_Should_Send_An_Empty_Prompt_When_The_Messages_Hold_No_Text(bool emptyMessage)
     {
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
         await using var agent = new OpenCodeAgent(_fake.Client);
         ChatMessage[] messages = emptyMessage ? [new(ChatRole.User, string.Empty)] : [];
 
         var response = await agent.RunAsync(messages);
 
-        await Assert.That(response.Messages).IsEmpty();
-        await Assert.That(response.Text).IsEqualTo(string.Empty);
-        await _fake.Session.DidNotReceive().PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        await Assert.That(response.Text).IsEqualTo("answer");
+        await Assert.That(PromptRequest().Text).IsEqualTo(string.Empty);
     }
 
     [Test]
@@ -974,11 +1010,11 @@ public sealed class OpenCodeAgentRunTests
             _fake.Emit(scenario == "failed" ? TurnEvents.Failed("no credit") : TurnEvents.Succeeded());
         }
 
-        // A scheduled task's turn comes in between, which is another prompt's work.
+        // The turns of a scheduled task and of a watched event come in between, which are not this prompt's work.
         void FinishSecondJob()
         {
             _fake.Jobs([]);
-            foreach (var (source, text) in new[] { ("automation", "SCHEDULED"), ("subagent", "SECOND") })
+            foreach (var (source, text) in new[] { ("automation", "SCHEDULED"), ("console.watch", "WATCHED"), ("subagent", "SECOND") })
             {
                 _fake.Emit(TurnEvents.Enqueued(text, source));
                 _fake.Emit(TurnEvents.Delivered(text));

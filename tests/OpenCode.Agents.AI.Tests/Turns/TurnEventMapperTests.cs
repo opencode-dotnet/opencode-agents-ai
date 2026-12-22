@@ -371,19 +371,6 @@ public sealed class TurnEventMapperTests
     }
 
     [Test]
-    public async Task Reconcile_Should_Not_Recover_Usage_For_A_Failed_Step()
-    {
-        var step = (SessionStepEnded)TurnEvents.StepEnded(10.6, 4.4, 2.5, 3.5, 0.01);
-        var failed = TurnEvents.StoredAssistant("msg_assistant", [], step.Data.Tokens, SessionMessageAssistantFinish.Error) with
-        {
-            Error = new SessionStructuredError { Type = "provider_error", Message = "overloaded" },
-        };
-        _mapper.BeginRecovery();
-
-        await Assert.That(_mapper.Reconcile([failed])).IsEmpty(); // The live path maps usage only from an ended step.
-    }
-
-    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task Reconcile_Should_Not_Recover_A_Call_For_A_Tool_That_Failed_While_Its_Input_Streamed(bool live)

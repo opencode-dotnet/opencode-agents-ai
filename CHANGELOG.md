@@ -17,7 +17,8 @@ Each released version links straight to its GitHub Release tag.
 - `client.AsAIAgent(...)` creates the agent, with the parameters of Microsoft's GitHub Copilot provider.
 - `tools` gives the model the application's own functions, and `ApprovalRequiredAIFunction` makes
   OpenCode ask the permission callback before one runs. `instructions` go into the system prompt.
-- The constructors take an `ILoggerFactory`.
+  With `tools`, the session's rules deny OpenCode's Code Mode unless the application allows `execute`.
+- The constructors take an `ILoggerFactory`. The log says when a stopped run could not stop its work on the server.
 - Uses `OpenCodeDotNet.Sdk` 2.2.0, which is built for OpenCode 2.6.6.
 - Updated the downlevel `System.Text.Json` pin to 10.0.16 to address
   [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and

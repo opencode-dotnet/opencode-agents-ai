@@ -70,9 +70,10 @@ var savedSessionId = session.SessionId!;
 
 Keep a separate session for each conversation. When a loop returns to a role, pass its
 `session` and only the new input. Each run combines the input messages' text into one prompt.
-With no text and no attachment, it sends nothing. Use `RunStreamingAsync` to read updates as they arrive.
+A run without a message lets the agent go on with what the session holds. Use `RunStreamingAsync` to read
+updates as they arrive.
 
-The first nonempty run creates the OpenCode session. Save its ID to resume the conversation
+The first run creates the OpenCode session. Save its ID to resume the conversation
 later on the same server. For example, after the code above:
 
 ```csharp

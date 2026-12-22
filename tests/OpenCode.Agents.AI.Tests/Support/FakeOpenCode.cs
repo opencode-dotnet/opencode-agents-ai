@@ -105,7 +105,7 @@ internal sealed class FakeOpenCode
     }
 
     public PermissionResponder Responder(Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest) =>
-        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest);
+        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, TimeSpan.FromHours(1));
 
     public FormResponder Forms() => new(Client, SessionId, new SessionOwnership(Sessions, SessionId));
 

@@ -15,4 +15,7 @@ internal static partial class Log
 
     [LoggerMessage(4, LogLevel.Error, "A function's own reaction to its cancellation failed after the run.")]
     public static partial void FunctionCancellationFailed(this ILogger logger, Exception error);
+
+    [LoggerMessage(5, LogLevel.Warning, "The run stopped early, but a request to stop its work on the server failed. The session '{Session}' can still be working.")]
+    public static partial void StopFailed(this ILogger logger, Exception error, string session);
 }

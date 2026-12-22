@@ -91,7 +91,7 @@ public sealed class PermissionResponderTests
 
         await Assert.That(await outcome).IsSameReferenceAs(failure);
         await Assert.That(ReplyIds(client)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
-        await Assert.That(Replies(client).Single().GetArguments()[3]).IsEqualTo(CancellationToken.None);
+        await Assert.That(((CancellationToken)Replies(client).Single().GetArguments()[3]!).CanBeCanceled).IsTrue(); // The SDK's token parameter.
         await Assert.That(Replies(_fake.Session)).IsEmpty();
     }
 
@@ -165,7 +165,7 @@ public sealed class PermissionResponderTests
         }
 
         await Assert.That(tokens).IsEquivalentTo([cancellation.Token], CollectionOrdering.Matching);
-        await target.Received(1).ReplyToPermissionAsync("per_1", Arg.Any<SessionPermissionReplyRequest>(), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
+        await target.Received(1).ReplyToPermissionAsync("per_1", Arg.Any<SessionPermissionReplyRequest>(), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         var call = Replies(target).Single();
         var reply = (SessionPermissionReplyRequest)call.GetArguments()[1]!; // The SDK signature requires a body.
         await Assert.That(reply.Decision).IsEqualTo(PermissionReply.Reject);
@@ -190,7 +190,7 @@ public sealed class PermissionResponderTests
         await Assert.That(error!.InnerExceptions).Count().IsEqualTo(2); // ThrowsAsync proves the aggregate exists.
         await Assert.That(error.InnerExceptions[0]).IsSameReferenceAs(callbackFailure);
         await Assert.That(error.InnerExceptions[1]).IsSameReferenceAs(replyFailure);
-        await _fake.Session.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
+        await _fake.Session.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         await Assert.That(Replies(_fake.Session).Length).IsEqualTo(1);
     }
 
@@ -227,7 +227,7 @@ public sealed class PermissionResponderTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await responder.RespondAsync(request, cancellation.Token));
 
         await Assert.That(error?.Message).IsEqualTo("The permission callback returned no reply.");
-        await target.Received(1).ReplyToPermissionAsync("per_1", Arg.Any<SessionPermissionReplyRequest>(), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
+        await target.Received(1).ReplyToPermissionAsync("per_1", Arg.Any<SessionPermissionReplyRequest>(), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         var call = Replies(target).Single();
         var rejection = (SessionPermissionReplyRequest)call.GetArguments()[1]!; // The SDK signature requires a reply body.
         await Assert.That(rejection.Decision).IsEqualTo(PermissionReply.Reject);
@@ -248,7 +248,7 @@ public sealed class PermissionResponderTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await responder.RespondAsync(request, CancellationToken.None));
 
         await Assert.That(error).IsSameReferenceAs(failure);
-        await target.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
+        await target.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         await Assert.That(ReplyIds(target)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
         await Assert.That(Replies(_fake.Session)).IsEmpty();
     }
@@ -351,7 +351,7 @@ public sealed class PermissionResponderTests
         var reply = (SessionPermissionReplyRequest)cleanup.GetArguments()[1]!; // The SDK requires a reply body.
         await Assert.That(reply.Decision).IsEqualTo(PermissionReply.Reject);
         await Assert.That(reply.Message.IsSet).IsFalse();
-        await Assert.That(cleanup.GetArguments()[3]).IsEqualTo(CancellationToken.None);
+        await Assert.That(((CancellationToken)cleanup.GetArguments()[3]!).CanBeCanceled).IsTrue(); // The SDK's token parameter.
     }
 
     [Test]
@@ -493,7 +493,7 @@ public sealed class PermissionResponderTests
         await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(expected, CollectionOrdering.Matching);
         if (expected.Length != 0)
         {
-            await Assert.That(Replies(_fake.Session).Single().GetArguments()[3]).IsEqualTo(stage == "reply" ? cancellation.Token : CancellationToken.None);
+            await Assert.That(Equals(Replies(_fake.Session).Single().GetArguments()[3], cancellation.Token)).IsEqualTo(stage == "reply");
         }
     }
 

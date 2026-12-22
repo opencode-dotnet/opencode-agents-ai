@@ -16,7 +16,7 @@ public sealed class OpenCodeAgentTelemetryTests
     private const string Caller = "caller";
     private const double StepACost = .01;
     private const double StepBCost = .02;
-    private const double ExcludedCost = .05;
+    private const double FailedCost = .05;
     private const double SuccessfulTurnCost = .03;
     private const long SuccessfulTurnInputs = 37;
     private const long SuccessfulTurnOutputs = 10;
@@ -182,7 +182,7 @@ public sealed class OpenCodeAgentTelemetryTests
     [Arguments("a", .01)]
     [Arguments("b", .02)]
     [Arguments("c", null)]
-    [Arguments("e", null)]
+    [Arguments("e", FailedCost)]
     [Arguments("f", .02)]
     [Arguments("g", .02)]
     public async Task RunAsync_Should_Count_Each_Step_Cost_Once_Across_A_Reconnect(string row, double? expectedCost)
@@ -190,10 +190,10 @@ public sealed class OpenCodeAgentTelemetryTests
         const string failedMessage = "step failed";
         var stepError = new SessionStructuredError { Type = "model_error", Message = failedMessage };
         var storedText = new SessionMessageAssistantText { Text = Answer };
-        var assistant = TurnEvents.StoredAssistant(StepA, [storedText], TokensA, SessionMessageAssistantFinish.Stop) with { Cost = expectedCost };
+        var assistant = TurnEvents.StoredAssistant(StepA, [storedText], TokensA, SessionMessageAssistantFinish.Stop) with { Cost = expectedCost, Error = row == "f" ? stepError : null };
         var start = TurnEvents.StepStarted(ModelA, StepA);
         var end = TurnEvents.StepEnded(TokensA, row == "a" ? StepACost : StepBCost, StepA);
-        var failed = TurnEvents.StepFailed(TokensA, ExcludedCost, "msg_failed_live", stepError);
+        var failed = TurnEvents.StepFailed(TokensA, FailedCost, "msg_failed_live", stepError);
         var terminal = row == "e" ? TurnEvents.Failed(failedMessage) : TurnEvents.Succeeded();
         var marker = TurnEvents.Connected("event_reconnect");
         var idle = TurnEvents.StoredIdle("idle_original", SessionMessageIdleOutcome.Succeeded);
@@ -236,10 +236,10 @@ public sealed class OpenCodeAgentTelemetryTests
         object?[] expectedSource = row switch
         {
             "a" => [end],
-            "e" => [],
+            "e" => [failed],
             _ => [assistant],
         };
-        (long?, long?, long?, long?)[] expectedUsage = row == "e" ? [] : [(ExpectedInputA, ExpectedOutputA, 1, 2)];
+        (long?, long?, long?, long?)[] expectedUsage = [(ExpectedInputA, ExpectedOutputA, 1, 2)];
         UsageContent[] usage = [.. contents.OfType<UsageContent>()];
         await Assert.That(usage.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedSource, CollectionOrdering.Matching);
         await Assert.That(usage.Select(item => (item.Details.InputTokenCount, item.Details.OutputTokenCount, item.Details.ReasoningTokenCount, item.Details.CachedInputTokenCount)))
@@ -290,7 +290,7 @@ public sealed class OpenCodeAgentTelemetryTests
     private static IEvent[] IgnoredStep(string id, string sessionId) =>
     [
         TurnEvents.StepStarted(new ModelRef { Id = id, ProviderId = "ignored_provider" }, id, sessionId),
-        TurnEvents.StepEnded(TokensB, ExcludedCost, id, sessionId),
+        TurnEvents.StepEnded(TokensB, FailedCost, id, sessionId),
     ];
 
     private static List<KeyValuePair<string, object?>> ExpectedTags(

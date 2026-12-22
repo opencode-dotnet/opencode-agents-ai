@@ -1,18 +1,16 @@
+using Microsoft.Extensions.Logging;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.Turns;
 
 /// <summary>Stops on the server what a run that does not finish leaves behind.</summary>
-internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt)
+internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt, TimeSpan stopLimit, ILogger logger)
 {
-    /// <summary>All steps together: a server that is gone or stuck must not hold the caller.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
-
     public async Task CancelAsync(bool delivered)
     {
         // Not the caller's token, which is usually cancelled already.
-        using var limit = new CancellationTokenSource(Limit);
+        using var limit = new CancellationTokenSource(stopLimit);
         var token = limit.Token;
         var session = client.Sessions.GetSessionClient(prompt.SessionId);
         await AttemptAsync(() => session.CancelInboxAsync(prompt.Id, cancellationToken: token)).ConfigureAwait(false);
@@ -39,18 +37,17 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt)
 #pragma warning restore OPENCODE001
     }
 
-    private static async Task<T?> AttemptAsync<T>(Func<Task<T>> step) where T : class
+    private async Task<T?> AttemptAsync<T>(Func<Task<T>> step) where T : class
     {
-        T? response = null;
         try
         {
-            response = await step().ConfigureAwait(false);
+            return await step().ConfigureAwait(false);
         }
-        // slopwatch-ignore: SW003 Best-effort cleanup: the caller already gets the reason why the run stopped.
         catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
         {
-            // The next steps still run.
+            // The caller already gets the reason why the run stopped, and the next steps still run. What does not exist needs no stop.
+            if (error is not OpenCodeApiException { Status: 404 }) { logger.StopFailed(error, prompt.SessionId); }
+            return null;
         }
-        return response;
     }
 }

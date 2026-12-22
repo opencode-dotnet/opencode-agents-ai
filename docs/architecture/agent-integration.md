@@ -51,7 +51,9 @@ The prompt's text is the text of all input messages. A `DataContent` goes with i
 a `UriContent` with a `file:` or `data:` URI goes as it is. The server reads and checks both. OpenCode
 accepts the bytes, so this package writes no temporary file. Another link or a hosted file fails the run
 before anything is sent. Content that records an agent's work, such as a tool call or its result, is not
-sent: a workflow passes it on with every earlier agent's messages.
+sent: a workflow passes it on with every earlier agent's messages. Without any text the prompt is empty,
+as in Microsoft's provider: the model goes on with what the session holds. A new session holds nothing,
+so the model's provider refuses it and the run fails.
 
 ### When a run ends
 
@@ -71,8 +73,9 @@ cannot miss it.
 - A job that somebody cancels sends its notice, or none when the cancellation was quiet, and the server
   does not tell which. The run waits the same two seconds for it. A notice that takes longer is missed.
 - The attribution goes by time and kind, as in the CLI, not by cause. The job of another client that
-  starts in the same session during the run also counts. A scheduled task's message does not open the
-  response.
+  starts in the same session during the run also counts, and so does a synthetic message that another
+  client sends while the run waits for a job. The message of a scheduled task or of a watched event does
+  not open the response.
 
 Limit: OpenCode reports one end for everything that a session does without a pause. When another client
 queues a prompt while this run's turn is still going, OpenCode answers both and then reports one end. The
@@ -106,10 +109,11 @@ session would go on working unattended.
 3. It cancels the subagents, scripts and shells that the run started, except persistent shells, and
    asks OpenCode not to announce it: a notice would start a new turn.
 
-All steps together get ten seconds, and a step that fails does not replace the error that the caller
-already gets. The caller's token does not go to the prompt request: a request that is cancelled halfway
-leaves open whether the server took the prompt. The run checks the token right after it. When the answer
-to that request is lost, the run takes the prompt back or interrupts its turn in the same way.
+All steps together get ten seconds. A step that fails does not replace the error that the caller already
+gets, and it is not repeated; the log says that the session can still be working. The caller's token does
+not go to the prompt request: a request that is cancelled halfway leaves open whether the server took the
+prompt. A cancelled run gives it ten seconds for the answer. When the answer is lost, the run takes the
+prompt back or interrupts its turn in the same way.
 
 Limits:
 
@@ -140,12 +144,16 @@ message, so the model continues without the action
   the callback's exception.
 - A reply to a request that is no longer pending is ignored.
 
+Limit: the server owns the permissions. Every client that can reach it can also answer a request, and the
+first answer counts. It can change a session's rules too; OpenCode replaces them as a whole, so of two
+changes at the same moment one gets lost.
+
 ## Forms and questions
 
 Nobody is there to fill in a form, so the run does what the CLI does, for the same sessions as above:
 
 - A question of the agent is cancelled with a message, and the model goes on without an answer.
-- Any other form is cancelled and fails the run.
+- Any other form is cancelled and fails the run, unless another client answered it first.
 
 Limit: a form that belongs to no session, such as an MCP server's own request for input, can come from
 any client's work. The run leaves it alone and waits until it is answered or the caller cancels. The CLI
@@ -157,9 +165,9 @@ cancels it only on a server that it started itself.
 client-hosted MCP connection, which each run opens and closes.
 
 - OpenCode offers the functions of a connection to every session in the directory and puts the
-  connection's name before the function's. Each session has its own connection name, `app_` and the last
-  ten characters of the session ID, so concurrent runs do not mix. The updates show the function's own
-  name.
+  connection's name before the function's. Each session has its own connection name, `app_` and ten
+  characters made from the session ID, so concurrent runs do not mix. The updates show the function's
+  own name.
 - Only the run's session and its subagents can call the functions. Another session in the directory
   sees them while the run lasts and gets an error when it calls one.
 - The model gets text and images. A function that throws returns `Error: Function failed.`, and the
@@ -221,8 +229,8 @@ Limits:
 ## Instructions
 
 `instructions` go into the session as an instruction entry with the key `agent-framework`. OpenCode adds it
-to the system prompt of a new session, and tells a continued one about the change with its next step. Each run sets it, because another agent can have used the session in
-between. An agent without instructions leaves the entry as it is.
+to the system prompt of a new session, and tells a continued one about the change with its next step.
+Each run sets it, because another agent can have used the session in between. An agent without instructions leaves the entry as it is.
 
 ## Usage and time
 
@@ -232,7 +240,8 @@ between. An agent without instructions leaves the entry as it is.
 - `AdditionalProperties["Cost"]` of the message in which a model step ended is what that step cost in
   dollars, as OpenCode recorded it. Microsoft's provider rounds the cost to a whole number among the
   token counts, which would lose it here.
-- A failed step has no usage. The work of subagents is not counted.
+- A failed step counts when the model had answered, for example before a refused permission. The work of
+  subagents is not counted.
 - `CreatedAt` is the time at which OpenCode recorded the event. Updates for a few
   short-lived events, such as a tool's progress, have none: the SDK exposes their time only per type.
 

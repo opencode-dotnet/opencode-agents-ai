@@ -34,7 +34,8 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
             question ? new SessionFormCancelRequest { Message = QuestionCancelledMessage } : null,
             OpenCodeRequestOptions.NoThrow, cancellationToken).ConfigureAwait(false);
         response.EnsureSettled($"cancellation of form '{form.Id}'");
-        if (!question) { throw new InvalidOperationException($"Session error: cancelled a request for input that this run cannot answer: {form.Title}"); }
+        // Another client can have answered it in the meantime.
+        if (!question && !response.IsError) { throw new InvalidOperationException($"Session error: cancelled a request for input that this run cannot answer: {form.Title}"); }
     }
 
     private async ValueTask CancelAsync(IReadOnlyList<FormInfo> forms, CancellationToken cancellationToken)

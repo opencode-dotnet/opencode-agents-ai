@@ -8,7 +8,6 @@ namespace OpenCode.Agents.AI.Tools;
 internal sealed class AgentTools
 {
     private const string CodeModeAction = "execute";
-    private const int SuffixLength = 10;
 
     private readonly Dictionary<string, AIFunction> _functions = new(StringComparer.Ordinal);
 
@@ -33,8 +32,12 @@ internal sealed class AgentTools
     /// Names the connection of a session's functions. OpenCode puts the name before each function's own name and offers
     /// the functions to every session in the directory, so each session has its own name, and keeps it in every run.
     /// </summary>
-    public static string ConnectionName(string sessionId) =>
-        "app_" + Normalize(sessionId.Length > SuffixLength ? sessionId[^SuffixLength..] : sessionId);
+    public static string ConnectionName(string sessionId)
+    {
+        // FNV-1a: short, and the same in every process. An application can choose IDs that differ in one place only.
+        var hash = sessionId.Aggregate(14695981039346656037, (value, c) => unchecked((value ^ c) * 1099511628211));
+        return $"app_{hash >> 24:x10}";
+    }
 
     /// <summary>Returns the function's own name for a name that the model used.</summary>
     public string DisplayName(string sessionId, string offeredName)
@@ -66,8 +69,7 @@ internal sealed class AgentTools
         {
             if (!RequiresApproval(function)) { continue; }
             var own = DecidingRule(existing, OfferedName(sessionId, name));
-            // A rule that denies the function in another case works on Windows only. The function stays closed everywhere.
-            if (own is null) { rules.Add(Rule(OfferedName(sessionId, name), LastMatch(existing, OfferedName(sessionId, name))?.Effect == PermissionEffect.Deny ? PermissionEffect.Deny : PermissionEffect.Ask)); }
+            if (own is null) { rules.Add(Rule(OfferedName(sessionId, name), IsDenied(existing, OfferedName(sessionId, name)) ? PermissionEffect.Deny : PermissionEffect.Ask)); }
             else if (own.Effect == PermissionEffect.Allow) { logger.ApprovalOverridden(function.Name, own.Action); }
         }
 
@@ -82,13 +84,18 @@ internal sealed class AgentTools
     /// </summary>
     private static PermissionRule? DecidingRule(IReadOnlyList<PermissionRule> rules, string action)
     {
-        var last = LastMatch(rules, action);
+        var last = LastMatch(rules, action, ignoreCase: true);
         var saysNothing = last is not null && last.Effect != PermissionEffect.Deny && last.Action.Trim('*', '?', ' ').Length == 0;
         return last is null || saysNothing || !Matches(last.Action, action) ? null : last;
     }
 
-    private static PermissionRule? LastMatch(IReadOnlyList<PermissionRule> rules, string action) =>
-        rules.LastOrDefault(rule => Matches(rule.Resource, "*") && Matches(rule.Action.ToUpperInvariant(), action.ToUpperInvariant()));
+    /// <summary>Whether OpenCode denies the action on Windows or elsewhere. The function then stays closed everywhere.</summary>
+    private static bool IsDenied(IReadOnlyList<PermissionRule> rules, string action) =>
+        LastMatch(rules, action, ignoreCase: true)?.Effect == PermissionEffect.Deny || LastMatch(rules, action, ignoreCase: false)?.Effect == PermissionEffect.Deny;
+
+    private static PermissionRule? LastMatch(IReadOnlyList<PermissionRule> rules, string action, bool ignoreCase) =>
+        rules.LastOrDefault(rule => Matches(rule.Resource, "*")
+            && (ignoreCase ? Matches(rule.Action.ToUpperInvariant(), action.ToUpperInvariant()) : Matches(rule.Action, action)));
 
     /// <summary>OpenCode's wildcards: <c>*</c> stands for any text and <c>?</c> for one character. A last <c> *</c> can be missing.</summary>
     private static bool Matches(string pattern, string text) =>

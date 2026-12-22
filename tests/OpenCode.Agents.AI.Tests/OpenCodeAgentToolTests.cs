@@ -13,7 +13,7 @@ namespace OpenCode.Agents.AI.Tests;
 #pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools and its read of a session's prompt as experimental.
 public sealed class OpenCodeAgentToolTests : IDisposable
 {
-    private const string Prefix = "app_" + FakeOpenCode.SessionId;
+    private const string Prefix = "app_5d07d60851";
     private readonly FakeOpenCode _fake = new();
     private readonly List<string> _trace = [];
     private readonly RecordingLogger _logger = new();
@@ -166,6 +166,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     [Arguments("*_get_weather=allow *=deny", false, null, false)]
     [Arguments("*=deny *=allow", false, "*=deny *=allow execute=deny *_get_weather=ask", false)]
     [Arguments("APP_*=deny", false, "APP_*=deny execute=deny *_get_weather=deny", false)]
+    [Arguments("*_get_weather=deny APP_*=allow", false, "*_get_weather=deny APP_*=allow execute=deny *_get_weather=deny", false)]
     public async Task RunAsync_Should_Complete_The_Sessions_Rules(string? existing, bool withoutApproval, string? expected, bool warns)
     {
         Offered([], [Prefix + "_get_weather"]);
@@ -327,18 +328,6 @@ public sealed class OpenCodeAgentToolTests : IDisposable
             close();
             return default;
         }
-    }
-
-    private sealed class RecordingLogger : ILoggerFactory, ILogger
-    {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
-        public ILogger CreateLogger(string categoryName) => this;
-        public void AddProvider(ILoggerProvider provider) { }
-        public void Dispose() { }
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Entries.Add((logLevel, formatter(state, exception)));
     }
 }
 #pragma warning restore OPENCODE001

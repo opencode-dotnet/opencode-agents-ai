@@ -37,6 +37,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     /// <summary>How long a queued message may wait for its turn to start; OpenCode's own client waits as long.</summary>
     internal TimeSpan InboxGrace { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long a server that is gone or stuck may hold a run that has to stop.</summary>
+    internal TimeSpan StopLimit { get; init; } = TimeSpan.FromSeconds(10);
+
 #pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
     /// <summary>Opens the connection that serves the application's functions; it needs a real client.</summary>
     internal Func<ClientMcpOptions, IAsyncDisposable> ConnectTools { get; init; }
@@ -132,11 +135,6 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var input = messages.ToArray();
         var texts = input.Select(message => message.Text).ToArray();
         var files = PromptFiles.From(input);
-        if (files is null && texts.All(string.IsNullOrEmpty))
-        {
-            yield break;
-        }
-
         session ??= await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
         if (session is not OpenCodeAgentSession typedSession)
         {
@@ -165,9 +163,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             Text = string.Join('\n', texts),
             Files = files,
             Delivery = SessionInboxDelivery.Queue,
-        }).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
-        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest);
+        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, StopLimit);
         var forms = new FormResponder(_client, sessionId, ownership);
         var mapper = new TurnEventMapper(Id, promptId, name => _tools.DisplayName(sessionId, name));
         var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
@@ -186,22 +184,34 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         finally
         {
             // The caller cancelled or stopped reading, or the run failed on this side: nothing of it may go on unattended.
-            if (!reader.Finished) { await new RunCancellation(_client, prompt).CancelAsync(reader.Delivered).ConfigureAwait(false); }
+            if (!reader.Finished) { await new RunCancellation(_client, prompt, StopLimit, _logger).CancelAsync(reader.Delivered).ConfigureAwait(false); }
         }
     }
 
-    private async Task<RunPrompt> SendAsync(string sessionId, SessionPromptRequest request)
+    private async Task<RunPrompt> SendAsync(string sessionId, SessionPromptRequest request, CancellationToken cancellationToken)
     {
+        using var limit = new CancellationTokenSource();
         try
         {
-            // Not the caller's token: a request that stops halfway leaves open whether the server took the prompt.
-            var admission = await _client.Sessions.GetSessionClient(sessionId).PromptAsync(request, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            var sending = _client.Sessions.GetSessionClient(sessionId).PromptAsync(request, cancellationToken: limit.Token);
+            try
+            {
+                await sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A request that stops halfway leaves open whether the server took the prompt, so it gets time for its answer.
+                limit.CancelAfter(StopLimit);
+            }
+
+            var admission = await sending.ConfigureAwait(false);
             return new RunPrompt(sessionId, request.Id.Value!, admission.Prompt.Time.Created); // The caller of this method sets the id.
         }
-        catch (OpenCodeTransportException)
+        catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException)
         {
             // The server can have taken the prompt although its answer was lost. Its stored message then has the time.
-            await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue)).CancelAsync(delivered: false).ConfigureAwait(false); // As above.
+            await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), StopLimit, _logger).CancelAsync(delivered: false).ConfigureAwait(false); // As above.
+            cancellationToken.ThrowIfCancellationRequested();
             throw;
         }
     }

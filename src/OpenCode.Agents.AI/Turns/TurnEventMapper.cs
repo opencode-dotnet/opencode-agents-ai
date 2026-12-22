@@ -55,7 +55,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
                         break;
                 }
             }
-            if (assistant.Finish is not null && assistant.Error is null && assistant.Tokens is { } tokens)
+            if (assistant.Finish is not null && assistant.Tokens is { } tokens)
             {
                 Add(Usage(assistant.Id, tokens, assistant.Cost), assistant);
             }
@@ -107,6 +107,9 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
                 return Result((data.AssistantMessageId, data.Id), data.Error.Message);
             case SessionStepEnded { Data: var data }:
                 return Usage(data.AssistantMessageId, data.Tokens, data.Cost);
+            case SessionStepFailed { Data: { Tokens: { } tokens } data }:
+                // The model had answered, and then a tool failed or a permission was refused.
+                return Usage(data.AssistantMessageId, tokens, data.Cost);
             default:
                 return null;
         }

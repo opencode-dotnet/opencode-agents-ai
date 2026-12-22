@@ -6,7 +6,7 @@ using OpenCode.Sdk.Models;
 namespace OpenCode.Agents.AI.Permissions;
 
 internal sealed class PermissionResponder(SessionsClient sessions, string sessionId, SessionOwnership ownership,
-    Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest)
+    Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest, TimeSpan stopLimit)
 {
     public const string NoHandlerMessage = "No permission handler is configured, so the request was rejected. Continue without this action.";
 
@@ -63,7 +63,8 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
                 try
                 {
                     // Settlement must still be attempted after the caller cancels the callback.
-                    await ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, CancellationToken.None).ConfigureAwait(false);
+                    using var limit = new CancellationTokenSource(stopLimit);
+                    await ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, limit.Token).ConfigureAwait(false);
                 }
                 catch (Exception rejectionError)
                 {

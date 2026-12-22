@@ -8,12 +8,15 @@ using TUnit.Assertions.Enums;
 
 namespace OpenCode.Agents.AI.Tests.Turns;
 
-public sealed class RunCancellationTests
+public sealed class RunCancellationTests : IDisposable
 {
     private static readonly string[] Steps = ["cancel-inbox:prompt", "interrupt", "jobs", "cancel-job:child", "cancel-job:code", "cancel-job:shell"];
     private readonly FakeOpenCode _fake = new();
     private readonly ConcurrentQueue<string> _trace = new();
+    private readonly RecordingLogger _logger = new();
     private string? _failure;
+
+    public void Dispose() => _logger.Dispose();
 
     [Test]
     [Arguments("cancel-inbox:prompt")]
@@ -27,6 +30,7 @@ public sealed class RunCancellationTests
         await Cancellation().CancelAsync(delivered: true);
 
         await Assert.That(_trace).IsEquivalentTo(failure == "jobs" ? Steps.Take(3) : Steps, CollectionOrdering.Matching);
+        await Assert.That(_logger.Entries.Count).IsEqualTo(1);
     }
 
     [Test]
@@ -37,6 +41,7 @@ public sealed class RunCancellationTests
         await Cancellation().CancelAsync(delivered: false);
 
         await Assert.That(_trace).IsEquivalentTo(["cancel-inbox:prompt"], CollectionOrdering.Matching);
+        await Assert.That(_logger.Entries).IsEmpty();
     }
 
     /// <summary>The admission time is not known when the answer to the prompt request was lost.</summary>
@@ -52,7 +57,7 @@ public sealed class RunCancellationTests
         await Assert.That(_trace).IsEquivalentTo(Steps, CollectionOrdering.Matching);
     }
 
-    private RunCancellation Cancellation(double admittedAt = 100) => new(_fake.Client, new RunPrompt(FakeOpenCode.SessionId, "prompt", admittedAt));
+    private RunCancellation Cancellation(double admittedAt = 100) => new(_fake.Client, new RunPrompt(FakeOpenCode.SessionId, "prompt", admittedAt), TimeSpan.FromHours(1), _logger);
 
     private void ArrangeSweep(string? failure = null)
     {
