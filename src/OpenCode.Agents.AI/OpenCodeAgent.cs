@@ -141,9 +141,13 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException($"The provided session type '{session.GetType().Name}' is not compatible with this agent. Only sessions of type '{nameof(OpenCodeAgentSession)}' can be used by this agent.");
         }
 
+        var continues = typedSession.SessionId is not null;
         var sessionId = typedSession.SessionId ??= await CreateServerSessionAsync(cancellationToken).ConfigureAwait(false);
         var tags = new RunTags(activity);
         tags.Session(sessionId);
+        // First, because the agent profiles, the MCP servers and the functions belong to a directory. This can wait for other work in the
+        // session, whose events are not this run's.
+        if (continues) { await SessionDirectory.ApplyAsync(_client, sessionId, _options.Directory, cancellationToken).ConfigureAwait(false); }
         var pump = EventPump.Start(_client.Events, cancellationToken);
         await using var pumpLifetime = pump.ConfigureAwait(false);
         if (!await pump.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)
@@ -155,7 +159,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         await SwitchAsync(_client.Sessions.GetSessionClient(sessionId), cancellationToken).ConfigureAwait(false);
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
         await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
-        var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
+        var configured = await SessionRules.ApplyAsync(_client, sessionId, _options.Permissions, _tools, _logger, cancellationToken).ConfigureAwait(false);
+        var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, configured, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";

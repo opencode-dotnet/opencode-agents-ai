@@ -25,7 +25,8 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
     [Arguments(FakeOpenCode.SessionId)]
     public async Task RunAsync_Should_Configure_The_Session_Before_The_Prompt_In_Every_Run(string? sessionId)
     {
-        // The session's own directory counts, not the option, which only a new session follows.
+        // The session's own directory counts for the servers. It is a worktree in the project of the option, so the session stays there.
+        _fake.Location("/option", "project_test");
         _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionResponse { Status = 200, Session = FakeOpenCode.SessionInfo(FakeOpenCode.SessionId, parentId: null, "session-directory") });
         var trace = Trace();
@@ -33,7 +34,8 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         {
             Agent = "review",
             Model = Model,
-            Directory = "option-directory",
+            Directory = "/option",
+            Permissions = [new PermissionRule { Action = "webfetch", Resource = "*", Effect = PermissionEffect.Deny }],
             McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["crates"] = Local, ["docs"] = Remote },
         });
         var session = sessionId is null ? await agent.CreateSessionAsync() : await agent.CreateSessionAsync(sessionId);
@@ -42,8 +44,65 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         _fake.Emit(TurnEvents.Connected());
         await agent.RunAsync("hello again", session);
 
-        string[] run = ["agent review", "model " + Model, "add crates session-directory " + Local, "add docs session-directory " + Remote, "list session-directory", "prompt"];
+        string[] run = ["agent review", "model " + Model, "add crates session-directory " + Local, "add docs session-directory " + Remote, "list session-directory", "rules webfetch", "prompt"];
         await Assert.That(trace).IsEquivalentTo([.. run, .. run], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments("/repo", "/repo", "/repo", "project_other", 0, "")]
+    [Arguments("/repo", "/repo/", "/repo", "project_other", 0, "")]
+    [Arguments(@"C:\Repo", "c:/repo", @"c:\repo", "project_other", 0, "")]
+    [Arguments(@"\\host\Repo", @"\\HOST\repo", @"\\HOST\repo", "project_other", 0, "")]
+    [Arguments("/repo", "/worktree", "/worktree", "project_test", 0, "")]
+    [Arguments("/repo", "/Repo", "/Repo", "project_other", 0, "move /Repo queue, wait, ")]
+    [Arguments("/repo", "/other/", "/other", "project_other", 0, "move /other queue, wait, ")]
+    // The turn that the move waited for was interrupted, so the move is still queued when the session is idle.
+    [Arguments("/repo", "/other", "/other", "project_other", 1, "move /other queue, wait, move /other queue, wait, ")]
+    public async Task RunAsync_Should_Move_A_Continued_Session_Only_To_Another_Project(string current, string option, string resolved, string projectId, int parked, string moves)
+    {
+        var trace = Trace();
+        SessionIn(current, resolved, () => trace.Count(step => step == "wait") > parked);
+        _fake.Location(resolved, projectId);
+        await using var agent = Agent(new OpenCodeAgentOptions { Agent = "review", Directory = option });
+
+        await agent.RunAsync("hello", await agent.CreateSessionAsync(FakeOpenCode.SessionId));
+
+        await Assert.That(string.Join(", ", trace)).IsEqualTo(moves + "agent review, prompt");
+        // An equal text needs no question.
+        await _fake.Client.Received(option == current ? 0 : 1).GetLocationAsync(
+            Arg.Is<LocationRequest>(request => request.Location!.Directory == option), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments("other", "The directory 'other' is not an absolute path on the server.", "")]
+    [Arguments("/other", "Session error: the session stayed in '/repo' and did not move to '/other'.", "move /other queue, wait, move /other queue, wait")]
+    public async Task RunAsync_Should_Not_Send_The_Prompt_When_The_Session_Cannot_Move(string option, string message, string moves)
+    {
+        var trace = Trace();
+        SessionIn("/repo", option, () => false);
+        _fake.Location(option, "project_other");
+        await using var agent = Agent(new OpenCodeAgentOptions { Directory = option });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello", await agent.CreateSessionAsync(FakeOpenCode.SessionId)));
+
+        await Assert.That(error!.Message).IsEqualTo(message);
+        await Assert.That(string.Join(", ", trace)).IsEqualTo(moves);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Read_Events_Only_After_The_Work_That_A_Move_Waits_For()
+    {
+        // A form of that work, which somebody else answers, would fail this run.
+        var trace = Trace();
+        SessionIn("/repo", "/other", () => trace.Contains("wait", StringComparer.Ordinal));
+        _fake.Location("/other", "project_other");
+        _fake.Client.Events.When(events => events.SubscribeAsync(Arg.Any<EventSubscribeRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(_ => trace.Add("subscribe"));
+        await using var agent = Agent(new OpenCodeAgentOptions { Directory = "/other" });
+
+        await agent.RunAsync("hello", await agent.CreateSessionAsync(FakeOpenCode.SessionId));
+
+        await Assert.That(string.Join(", ", trace)).IsEqualTo("move /other queue, wait, subscribe, prompt");
     }
 
     [Test]
@@ -102,6 +161,13 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         await Assert.That(adding.Exception?.InnerException).IsTypeOf<NotSupportedException>();
     }
 
+    private void SessionIn(string directory, string destination, Func<bool> moved) =>
+        _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => new SessionResponse
+        {
+            Status = 200,
+            Session = FakeOpenCode.SessionInfo(FakeOpenCode.SessionId, parentId: null, moved() ? destination : directory),
+        });
+
     private OpenCodeAgent Agent(OpenCodeAgentOptions options) => new(_fake.Client, options, loggerFactory: _logger);
 
     /// <summary>The calls that configure a session, and the prompt, in their order.</summary>
@@ -119,6 +185,13 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         });
         _fake.McpServers.When(servers => servers.ListMcpServersAsync(Arg.Any<McpListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
             .Do(call => trace.Add("list " + call.Arg<McpListRequest>().Location?.Directory));
+        _fake.Session.When(session => session.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(call => trace.Add("rules " + string.Join(' ', call.Arg<SessionUpdateRequest>().Permissions.Value!.Select(rule => rule.Action))));
+        _fake.Session.When(session => session.MoveAsync(Arg.Any<SessionMoveRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(call => trace.Add($"move {call.Arg<SessionMoveRequest>().Directory} {call.Arg<SessionMoveRequest>().Delivery.Value}"));
+        // The run also waits for the session after its turn; only the wait before the prompt is part of the configuration.
+        _fake.Experimental.When(client => client.WaitForSessionAsync(FakeOpenCode.SessionId, Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(_ => { if (!trace.Contains("prompt", StringComparer.Ordinal)) { trace.Add("wait"); } });
         _fake.OnPrompt(prompt =>
         {
             trace.Add("prompt");
