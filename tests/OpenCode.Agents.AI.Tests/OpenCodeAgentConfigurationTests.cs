@@ -1,0 +1,110 @@
+using Microsoft.Extensions.Logging;
+using NSubstitute;
+using OpenCode.Agents.AI.Tests.Support;
+using OpenCode.Sdk;
+using OpenCode.Sdk.Models;
+using TUnit.Assertions.Enums;
+
+namespace OpenCode.Agents.AI.Tests;
+
+#pragma warning disable OPENCODE001 // The SDK marks the call that adds an MCP server as experimental.
+public sealed class OpenCodeAgentConfigurationTests : IDisposable
+{
+    private static readonly ModelRef Model = new() { Id = "model_test", ProviderId = "provider_test" };
+    private static readonly McpLocalConfig Local = new() { Command = ["crates-server"] };
+    private static readonly McpRemoteConfig Remote = new() { Url = "https://docs.example/mcp" };
+
+    private readonly FakeOpenCode _fake = new();
+    private readonly RecordingLogger _logger = new();
+
+    public void Dispose() => _logger.Dispose();
+
+    [Test]
+    [Arguments(null)]
+    [Arguments(FakeOpenCode.SessionId)]
+    public async Task RunAsync_Should_Configure_The_Session_Before_The_Prompt_In_Every_Run(string? sessionId)
+    {
+        // The session's own directory counts, not the option, which only a new session follows.
+        _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionResponse { Status = 200, Session = FakeOpenCode.SessionInfo(FakeOpenCode.SessionId, parentId: null, "session-directory") });
+        var trace = Trace();
+        await using var agent = Agent(new OpenCodeAgentOptions
+        {
+            Agent = "review",
+            Model = Model,
+            Directory = "option-directory",
+            McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["crates"] = Local, ["docs"] = Remote },
+        });
+        var session = sessionId is null ? await agent.CreateSessionAsync() : await agent.CreateSessionAsync(sessionId);
+
+        await agent.RunAsync("hello", session);
+        _fake.Emit(TurnEvents.Connected());
+        await agent.RunAsync("hello again", session);
+
+        string[] run = ["agent review", "model " + Model, "add crates session-directory " + Local, "add docs session-directory " + Remote, "list session-directory", "prompt"];
+        await Assert.That(trace).IsEquivalentTo([.. run, .. run], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Leave_The_Session_As_It_Is_When_An_Option_Is_Not_Set()
+    {
+        var trace = Trace();
+        await using var agent = Agent(new OpenCodeAgentOptions { McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) });
+
+        await agent.RunAsync("hello", await agent.CreateSessionAsync(FakeOpenCode.SessionId));
+
+        await Assert.That(trace).IsEquivalentTo(["prompt"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Warn_And_Go_On_When_An_Mcp_Server_Is_Not_Usable()
+    {
+        _fake.McpStatuses(
+        [
+            new McpServer { Name = "crates", Status = new McpStatusFailed { Error = "spawn crates-server ENOENT" } },
+            new McpServer { Name = "docs", Status = new McpStatusNeedsAuth { Error = "sign in first" } },
+            new McpServer { Name = "ready", Status = new McpStatusConnected() },
+            new McpServer { Name = "of-the-project", Status = new McpStatusFailed { Error = "not from this agent" } },
+        ]);
+        await using var agent = Agent(new OpenCodeAgentOptions
+        {
+            McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["crates"] = Local, ["docs"] = Remote, ["ready"] = Local },
+        });
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("answer");
+        await Assert.That(_logger.Entries).IsEquivalentTo(
+        [
+            (LogLevel.Warning, "The MCP server 'crates' is not usable, so the run goes on without its tools: spawn crates-server ENOENT"),
+            (LogLevel.Warning, "The MCP server 'docs' is not usable, so the run goes on without its tools: sign in first"),
+        ], CollectionOrdering.Matching);
+    }
+
+    private OpenCodeAgent Agent(OpenCodeAgentOptions options) => new(_fake.Client, options, loggerFactory: _logger);
+
+    /// <summary>The calls that configure a session, and the prompt, in their order.</summary>
+    private List<string> Trace()
+    {
+        var trace = new List<string>();
+        _fake.Session.When(session => session.SwitchAgentAsync(Arg.Any<SessionSwitchAgentRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(call => trace.Add("agent " + call.Arg<SessionSwitchAgentRequest>().Agent));
+        _fake.Session.When(session => session.SwitchModelAsync(Arg.Any<SessionSwitchModelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(call => trace.Add("model " + call.Arg<SessionSwitchModelRequest>().Model));
+        _fake.Experimental.When(client => client.AddMcpServerAsync(Arg.Any<string>(), Arg.Any<ExperimentalMcpAddRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())).Do(call =>
+        {
+            var request = call.Arg<ExperimentalMcpAddRequest>();
+            trace.Add($"add {call.Arg<string>()} {request.Location?.Directory} {request.Config}");
+        });
+        _fake.McpServers.When(servers => servers.ListMcpServersAsync(Arg.Any<McpListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(call => trace.Add("list " + call.Arg<McpListRequest>().Location?.Directory));
+        _fake.OnPrompt(prompt =>
+        {
+            trace.Add("prompt");
+            return [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()];
+        });
+        return trace;
+    }
+}
+#pragma warning restore OPENCODE001

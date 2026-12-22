@@ -4,14 +4,14 @@ using OpenCode.Sdk.Models;
 namespace OpenCode.Agents.AI;
 
 /// <summary>
-/// Configures new OpenCode sessions, the agent's tools and instructions, and the caller's permission handler.
+/// Configures the agent's OpenCode sessions, its tools and instructions, and the caller's permission handler.
 /// </summary>
 public sealed class OpenCodeAgentOptions
 {
-    /// <summary>Gets or sets the model used when creating an OpenCode session.</summary>
+    /// <summary>Gets or sets the model that every run uses, also in a continued session. Unset, the session keeps its model.</summary>
     public ModelRef? Model { get; set; }
 
-    /// <summary>Gets or sets the OpenCode agent profile used for a new session.</summary>
+    /// <summary>Gets or sets the OpenCode agent profile that every run uses, also in a continued session. Unset, the session keeps its profile.</summary>
     public string? Agent { get; set; }
 
     /// <summary>Gets or sets the working directory of a new OpenCode session.</summary>
@@ -31,6 +31,15 @@ public sealed class OpenCodeAgentOptions
     /// <c>always</c> and does not ask again for that function in the same session.
     /// </remarks>
     public IReadOnlyList<AIFunctionDeclaration>? Tools { get; set; }
+
+    /// <summary>Gets or sets the MCP servers that every run makes available in the session's directory, by name.</summary>
+    /// <remarks>
+    /// OpenCode starts and connects them, on its own machine. They belong to the directory, not to the session: every session in
+    /// that directory can use them, a server with the same name is replaced, and they stay until OpenCode restarts. A run waits
+    /// while a new server starts. When one cannot start, the run goes on without its tools and the agent logs a warning. The tools
+    /// run without asking unless a rule in <see cref="Permissions"/> or in the OpenCode configuration says otherwise.
+    /// </remarks>
+    public IReadOnlyDictionary<string, IMcpServerConfig>? McpServers { get; set; }
 
     /// <summary>Gets or sets the instructions that OpenCode adds to the system prompt.</summary>
     public string? Instructions { get; set; }

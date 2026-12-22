@@ -152,7 +152,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException("The event stream did not start with a server.connected frame.");
         }
 
+        await SwitchAsync(_client.Sessions.GetSessionClient(sessionId), cancellationToken).ConfigureAwait(false);
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
+        await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
         var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
@@ -250,6 +252,23 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     {
         var created = await _client.Sessions.CreateSessionAsync(CreateSessionRequest(), cancellationToken: cancellationToken).ConfigureAwait(false);
         return created.Session.Id;
+    }
+
+    /// <summary>
+    /// Selects the agent profile and the model in every run, in the order of OpenCode's own client. A new session has them already,
+    /// and OpenCode ignores a switch to the current one.
+    /// </summary>
+    private async Task SwitchAsync(SessionClient session, CancellationToken cancellationToken)
+    {
+        if (_options.Agent is { } agent)
+        {
+            await session.SwitchAgentAsync(new SessionSwitchAgentRequest { Agent = agent }, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
+        if (_options.Model is { } model)
+        {
+            await session.SwitchModelAsync(new SessionSwitchModelRequest { Model = model }, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Sets them in every run, because another agent can have used the session in between.</summary>

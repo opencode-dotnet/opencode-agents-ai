@@ -33,6 +33,9 @@ internal sealed class FakeOpenCode
         Client.Permissions.Returns(Permissions);
         Permissions.ListRequestsAsync(Arg.Any<PermissionRequestListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new PermissionRequestListResponse { Status = 200, Requests = [], Location = new LocationPublicRef { Directory = "test-directory" } });
+        McpServers = Substitute.For<McpServersClient>();
+        Client.McpServers.Returns(McpServers);
+        McpStatuses([]);
         var forms = Substitute.For<FormsClient>();
         Client.Forms.Returns(forms);
         forms.ListFormsAsync(Arg.Any<FormListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -48,6 +51,8 @@ internal sealed class FakeOpenCode
             .Returns(new ExperimentalJobCancelResponse { Status = 204 });
         Experimental.SetSessionInstructionsEntryAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ExperimentalSessionInstructionsEntryPutRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new ExperimentalSessionInstructionsEntryPutResponse { Status = 204 });
+        Experimental.AddMcpServerAsync(Arg.Any<string>(), Arg.Any<ExperimentalMcpAddRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new ExperimentalMcpAddResponse { Status = 204 });
 #pragma warning restore OPENCODE001 // OpenCodeClient.Experimental and ExperimentalClient arrangement ends here.
         Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal));
         Sessions.CreateSessionAsync(Arg.Any<SessionCreateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -70,6 +75,8 @@ internal sealed class FakeOpenCode
     public SessionClient Session { get; }
 
     public PermissionsClient Permissions { get; }
+
+    public McpServersClient McpServers { get; }
 
 #pragma warning disable OPENCODE001 // ExperimentalClient is the documented experimental test seam.
     public ExperimentalClient Experimental { get; }
@@ -103,6 +110,10 @@ internal sealed class FakeOpenCode
             .Returns(new SessionInboxCancelResponse { Status = 204 });
         client.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionUpdateResponse { Status = 204 });
+        client.SwitchAgentAsync(Arg.Any<SessionSwitchAgentRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionSwitchAgentResponse { Status = 204 });
+        client.SwitchModelAsync(Arg.Any<SessionSwitchModelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionSwitchModelResponse { Status = 204 });
         client.InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInterruptResponse { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } });
         return client;
@@ -112,6 +123,10 @@ internal sealed class FakeOpenCode
         new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
 
     public FormResponder Forms() => new(Client, SessionId, new SessionOwnership(Sessions, SessionId));
+
+    public void McpStatuses(IReadOnlyList<McpServer> servers) =>
+        McpServers.ListMcpServersAsync(Arg.Any<McpListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new McpListResponse { Status = 200, McpServers = servers, Location = new LocationPublicRef { Directory = "test-directory" } });
 
     public void PendingForm(FormInfo form) => _forms[form.SessionId] = [form];
 

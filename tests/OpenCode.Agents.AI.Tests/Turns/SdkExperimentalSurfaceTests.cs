@@ -29,6 +29,8 @@ public sealed class SdkExperimentalSurfaceTests
             "OpenCode.Sdk.ExperimentalSessionContextUsageResponse",
             "OpenCode.Sdk.Models.ExperimentalSessionInstructionsEntryPutRequest",
             "OpenCode.Sdk.ExperimentalSessionInstructionsEntryPutResponse",
+            "OpenCode.Sdk.Models.ExperimentalMcpAddRequest",
+            "OpenCode.Sdk.ExperimentalMcpAddResponse",
             "OpenCode.Sdk.ClientMcpConnection",
             "OpenCode.Sdk.ClientMcpOptions",
             "OpenCode.Sdk.ClientMcpTool",
