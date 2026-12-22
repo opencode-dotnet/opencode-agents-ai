@@ -38,7 +38,8 @@ runs, sessions and `tools` includes one inside a MAF workflow.
 ## Rules
 
 - The state is `Proven`, `Partly` with what is missing, `Planned`, or `Dropped` with the date and the
-  reason. Only the maintainer drops a row, because OpenCode cannot support it. A row without a state is a defect.
+  reason. Only the maintainer drops a row, because OpenCode cannot support it, and the reason links
+  the checks (`../engineering/workflow.md`, Claims about OpenCode). A row without a state is a defect.
 - `Proven` names its proof: the test that fails when the feature breaks, and the date of a run against
   a real OpenCode server for each row that depends on what the server or the model does.
 - The change that adds or breaks a feature updates its row.
