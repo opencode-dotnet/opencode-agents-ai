@@ -17,7 +17,8 @@ Each released version links straight to its GitHub Release tag.
 - A run refuses a `ContinuationToken`, because the agent never gives one.
 - Message attachments go with the prompt: `DataContent`, and `UriContent` with a `file:`, `data:` or
   `media:` URI.
-- `client.AsAIAgent(...)` creates the agent, with the parameters of Microsoft's GitHub Copilot provider.
+- `client.AsAIAgent(...)` creates the agent, with the parameters of Microsoft's GitHub Copilot provider,
+  except that a tool is an `AIFunction`.
 - `tools` gives the model the application's own functions, and `ApprovalRequiredAIFunction` makes
   OpenCode ask the permission callback before one runs. `instructions` go into the system prompt.
   With `tools`, the session's rules deny OpenCode's Code Mode unless the application allows `execute`.

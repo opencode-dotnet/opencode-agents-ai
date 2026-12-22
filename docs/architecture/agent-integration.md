@@ -34,10 +34,10 @@ A run sends one prompt and returns every answer that the prompt leads to.
    subscribes to the server's events and waits for the first `server.connected`. Then it configures the
    session: agent profile, model, instructions, MCP servers, permission rules and functions, each only
    when the application set it.
-2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first. OpenCode's
-   default, which the CLI uses, steers: the prompt joins the running turn. A run needs a turn of its own.
-   Otherwise it would return the answer to another client's prompt, and a cancelled run would stop that
-   client's work.
+2. It sends the prompt with `SessionInboxDelivery.Queue`. A busy session finishes its current turn first.
+   OpenCode's default, which the CLI uses, steers: the prompt joins the running turn. A run needs a turn of
+   its own. Otherwise it would return the answer to another client's prompt, and a cancelled run would stop
+   that client's work.
 3. It answers the permission requests and forms that the session has pending.
 4. The delivery of the prompt opens the response; the end of that turn closes it.
 5. A subagent or a shell in the background outlives the turn. When it ends, OpenCode puts a notice in
@@ -278,11 +278,11 @@ it with the client and pass its ID to `CreateSessionAsync`.
 
 | Ability | How |
 |---|---|
-| Environment variables for the session's shell commands | `SetEnvironmentAsync` before the run. They replace the server's whole environment for these commands, so include `PATH`. A subagent does not get them, and a restart of the server loses them |
-| Title, metadata and archive of a session | `UpdateAsync`. New metadata replaces the old |
-| A skill for the next prompt | Name it in the message, and the model loads it. To load it without the model's choice, call the experimental `ActivateSessionSkillAsync` with `Resume = false` before the run; `ListSkillsAsync` has the skill's ID |
+| Environment variables for the session's shell commands | `SetEnvironmentAsync` before the run. They replace the server's whole environment for these commands, so include `PATH`. OpenCode still sets its own values for commands that nobody watches, such as `TERM` and `PAGER`. They count only on the server's own machine, a subagent does not get them, and a restart of the server loses them |
+| Metadata, archive and a new title of a session | `UpdateAsync`. New metadata replaces the old. The option `Title` counts only for a new session |
+| A skill for the next prompt | Name it in the message, and the model can load it. To give the model its text in any case, call the experimental `ActivateSessionSkillAsync` with `Resume = false` while the session is idle; the model then does not learn where the skill's other files are. `ListSkillsAsync` has the skill's ID and needs the session's directory as `Location` |
 | A subagent for the next prompt | Write `@name` in the message. OpenCode gives the model only this text, also when a client attaches the agent to the prompt |
-| A command | Not through a run. `RunCommandAsync` starts a turn of its own, and its answer is in the session, not in a response. An application can send the command's text as the message instead |
+| A command | Not through a run. `RunCommandAsync` runs it in the session, and an answer to it is not in a response. A message that starts with `/name` is only text |
 | Metadata of a single prompt | Not through a run. `PromptAsync` takes it, and starts a turn of its own |
 
 ## The application's functions
