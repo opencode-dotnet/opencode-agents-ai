@@ -1,6 +1,6 @@
 # Roadmap
 
-Date: 2026-12-13
+Date: 2026-12-22
 
 Operational state: what exists today, what is queued next, what is still open, and what is known to
 be incomplete. This file is a summary and shrinks as work lands. `../AGENTS.md` routes to the
@@ -21,10 +21,10 @@ the merge queue, which requires `CI result` (`engineering/workflow.md`).
 
 ## Next
 
-1. Build the review-loop example: two OpenCode agents, a deterministic .NET executor between
-   them and workflow checkpoints.
-2. Record a proof run of the example against a real OpenCode server.
-3. Use the loop for a real change: implement, gate, review and fix.
+1. **First version** - `OpenCodeAgent` with the features of Microsoft's GitHub Copilot provider.
+   [Feature parity](architecture/feature-parity.md) lists each one and its proof.
+2. **One small example** - two OpenCode agents and a .NET step in a MAF workflow, short enough to
+   read in five minutes.
 
 ## Later
 
