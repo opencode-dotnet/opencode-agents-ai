@@ -116,8 +116,11 @@ session would go on working unattended.
    asks OpenCode not to announce it: a notice would start a new turn.
 4. OpenCode announces a subagent that was working all the same, and a subagent that works again after its
    report has no job that could be cancelled. So the run also interrupts every subagent that is still
-   active, and then the session that its report has woken, until none of them is. The history keeps the
-   report "Subagent cancelled".
+   active, and then the session that its report has woken, until none of them is. It interrupts again as
+   soon as one of them is idle: OpenCode's wait for a session goes on into the turn that a report starts.
+5. It takes back the reports "Subagent cancelled" that no turn has taken. The session's next prompt would
+   otherwise wait for an answer to them. A report that a turn has taken stays in the history, and a report
+   with a result stays in the queue.
 
 All steps together get ten seconds. A step that fails does not replace the error that the caller already
 gets, and it is not repeated; the log says that the session can still be working. The caller's token does
@@ -135,8 +138,10 @@ Limits:
   prompt. The CLI does the same while it follows the session.
 - OpenCode stops everything that a cancelled subagent has running, its older jobs and persistent shells
   included.
-- A job that starts while the interrupt still takes effect can be missed. The CLI follows the session
-  until it is quiet; here the caller gets control back unless a subagent has to stop.
+- The run lists its jobs once, so a job that starts while the interrupt still takes effect can be missed.
+  The CLI follows the session until it is quiet; here the caller gets control back unless the run had
+  subagents.
+- A subagent that cannot be stopped does not keep the others going; the log names the failure.
 
 ## Permission requests
 

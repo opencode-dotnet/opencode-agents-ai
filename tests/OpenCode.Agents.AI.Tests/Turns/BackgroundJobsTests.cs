@@ -319,8 +319,8 @@ public sealed class BackgroundJobsTests
             ["jobs:5", "inbox:parent", "inbox:child", "active"],
             ["jobs:6", "inbox:parent", "inbox:child", "active"],
         ];
-        // A run that failed also looks for the jobs and the subagents that it has to stop.
-        string[] sweep = lastStage < 6 ? ["jobs:" + (lastStage + 1).ToString(CultureInfo.InvariantCulture), "active"] : [];
+        // A run that failed also looks for the jobs and the subagents that it has to stop, and for their reports.
+        string[] sweep = lastStage < 6 ? ["jobs:" + (lastStage + 1).ToString(CultureInfo.InvariantCulture), "active", "inbox:child", "inbox:parent"] : [];
         await Assert.That(_trace).IsEquivalentTo(stages.Take(lastStage).SelectMany(items => items).Concat(sweep), CollectionOrdering.Matching);
         await child.Received(1).ReplyToPermissionAsync("decline", reply, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         if (lastStage >= 3) { await AssertLocationSnapshotAsync(); }
