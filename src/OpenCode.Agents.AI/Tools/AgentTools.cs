@@ -21,8 +21,7 @@ internal sealed class AgentTools
                 throw new ArgumentException($"The tool '{tool.Name}' is only a declaration. OpenCode cannot call a tool without its code.", nameof(tools));
             }
 
-            // OpenCode replaces the same characters.
-            var name = string.Concat(function.Name.Select(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_' or '-' ? c : '_'));
+            var name = Normalize(function.Name);
             if (_functions.ContainsKey(name)) { throw new ArgumentException($"Two tools have the name '{name}'.", nameof(tools)); }
             _functions.Add(name, function);
         }
@@ -35,7 +34,7 @@ internal sealed class AgentTools
     /// the functions to every session in the directory, so each session has its own name, and keeps it in every run.
     /// </summary>
     public static string ConnectionName(string sessionId) =>
-        "app_" + (sessionId.Length > SuffixLength ? sessionId[^SuffixLength..] : sessionId);
+        "app_" + Normalize(sessionId.Length > SuffixLength ? sessionId[^SuffixLength..] : sessionId);
 
     /// <summary>Returns the function's own name for a name that the model used.</summary>
     public string DisplayName(string sessionId, string offeredName)
@@ -46,34 +45,58 @@ internal sealed class AgentTools
             : offeredName;
     }
 
-    /// <summary>Returns the session's rules with those that the functions need, or null when it has them all.</summary>
-    public IReadOnlyList<PermissionRule>? CompleteRules(string sessionId, IReadOnlyList<PermissionRule>? existing, ILogger logger)
+    /// <summary>Whether the model calls the functions through a script, because the application wants it so.</summary>
+    public static bool UsesCodeMode(IReadOnlyList<PermissionRule> rules) => DecidingRule(rules, CodeModeAction)?.Effect != PermissionEffect.Deny;
+
+    /// <summary>Whether a session's rules make OpenCode ask before it runs the function, or say on purpose that it need not.</summary>
+    public static bool IsDecided(string sessionId, string name, IReadOnlyList<PermissionRule> rules) => DecidingRule(rules, OfferedName(sessionId, name)) is not null;
+
+    public static string OfferedName(string sessionId, string name) => $"{ConnectionName(sessionId)}_{name}";
+
+    public static bool RequiresApproval(AIFunction function) => function.GetService<ApprovalRequiredAIFunction>() is not null;
+
+    /// <summary>Returns the session's rules, followed by those that the functions need and that are not there yet.</summary>
+    public List<PermissionRule> CompleteRules(string sessionId, IReadOnlyList<PermissionRule> existing, ILogger logger)
     {
-        var rules = (existing ?? []).ToList();
-        var count = rules.Count;
+        List<PermissionRule> rules = [.. existing];
         // Without this rule the model gets no tool with the function's name. It writes a script for one tool, `execute`, that calls the function.
-        if (rules.TrueForAll(rule => rule.Action != CodeModeAction)) { rules.Add(Rule(CodeModeAction, PermissionEffect.Deny)); }
+        if (DecidingRule(existing, CodeModeAction) is null) { rules.Add(Rule(CodeModeAction, PermissionEffect.Deny)); }
 
         foreach (var (name, function) in _functions)
         {
-            if (function.GetService<ApprovalRequiredAIFunction>() is null) { continue; }
-            var action = $"{ConnectionName(sessionId)}_{name}";
-            // A rule for every action says nothing about this function.
-            var own = existing?.LastOrDefault(rule => rule.Action.Trim('*').Length != 0 && rule.Resource == "*" && Matches(rule.Action.AsSpan(), action.AsSpan()));
-            if (own is null) { rules.Add(Rule(action, PermissionEffect.Ask)); }
+            if (!RequiresApproval(function)) { continue; }
+            var own = DecidingRule(existing, OfferedName(sessionId, name));
+            if (own is null) { rules.Add(Rule(OfferedName(sessionId, name), PermissionEffect.Ask)); }
             else if (own.Effect == PermissionEffect.Allow) { logger.ApprovalOverridden(function.Name, own.Action); }
         }
 
-        return rules.Count == count ? null : rules;
+        return rules;
     }
 
     private static PermissionRule Rule(string action, PermissionEffect effect) => new() { Action = action, Resource = "*", Effect = effect };
 
-    /// <summary>OpenCode's wildcards: <c>*</c> stands for any text and <c>?</c> for one character.</summary>
-    private static bool Matches(ReadOnlySpan<char> pattern, ReadOnlySpan<char> action)
+    /// <summary>
+    /// The last rule that matches decides. The result is null when no rule does, or one for every action, which says nothing about
+    /// this one. OpenCode ignores case on Windows only, so a rule that matches in another case counts as none on purpose.
+    /// </summary>
+    private static PermissionRule? DecidingRule(IReadOnlyList<PermissionRule> rules, string action)
     {
-        if (pattern.IsEmpty) { return action.IsEmpty; }
-        if (pattern[0] == '*') { return Matches(pattern[1..], action) || (!action.IsEmpty && Matches(pattern, action[1..])); }
-        return !action.IsEmpty && (pattern[0] == '?' || pattern[0] == action[0]) && Matches(pattern[1..], action[1..]);
+        var last = rules.LastOrDefault(rule => Matches(rule.Resource, "*") && Matches(rule.Action.ToUpperInvariant(), action.ToUpperInvariant()));
+        return last is null || last.Action.Trim('*', '?', ' ').Length == 0 || !Matches(last.Action, action) ? null : last;
     }
+
+    /// <summary>OpenCode's wildcards: <c>*</c> stands for any text and <c>?</c> for one character. A last <c> *</c> can be missing.</summary>
+    private static bool Matches(string pattern, string text) =>
+        Matches(pattern.EndsWith(" *", StringComparison.Ordinal) ? pattern.AsSpan(0, pattern.Length - 2) : pattern.AsSpan(), text.AsSpan());
+
+    private static bool Matches(ReadOnlySpan<char> pattern, ReadOnlySpan<char> text)
+    {
+        if (pattern.IsEmpty) { return text.IsEmpty; }
+        if (pattern[0] == '*') { return Matches(pattern[1..], text) || (!text.IsEmpty && Matches(pattern, text[1..])); }
+        return !text.IsEmpty && (pattern[0] == '?' || pattern[0] == text[0]) && Matches(pattern[1..], text[1..]);
+    }
+
+    /// <summary>OpenCode replaces the same characters in a tool's name.</summary>
+    private static string Normalize(string name) =>
+        string.Concat(name.Select(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_' or '-' ? c : '_'));
 }

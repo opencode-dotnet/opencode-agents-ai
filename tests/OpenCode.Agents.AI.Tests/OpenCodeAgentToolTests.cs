@@ -109,6 +109,36 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     }
 
     [Test]
+    [Arguments(null, false)]
+    [Arguments("*", false)]
+    [Arguments(Prefix + "_get_weather", true)]
+    public async Task Function_Should_Not_Run_Without_Approval_In_A_Subagent_From_An_Earlier_Run(string? rule, bool expected)
+    {
+        var child = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
+        child.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(new SessionResponse
+        {
+            Status = 200,
+            Session = FakeOpenCode.SessionInfo("ses_child", FakeOpenCode.SessionId) with
+            {
+                Permissions = rule is null ? null : [new PermissionRule { Action = rule, Resource = "*", Effect = PermissionEffect.Allow }],
+            },
+        });
+
+        var result = await CallAsync(new ApprovalRequiredAIFunction(Weather()), "ses_child");
+
+        await Assert.That(result.IsError ?? false).IsEqualTo(!expected);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Close_The_Connection_When_A_Function_Fails_On_Its_Cancellation()
+    {
+        await CallAsync(AIFunctionFactory.Create((CancellationToken token) => { token.Register(() => throw new InvalidOperationException("cleanup")); return ""; }, "get_weather"), FakeOpenCode.SessionId);
+
+        await Assert.That(_trace[^1]).IsEqualTo("close");
+        await Assert.That(_logger.Entries.Count(entry => entry.Level == LogLevel.Error)).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Function_Should_Be_Cancelled_When_The_Run_Ends()
     {
         Offered([], [Prefix + "_get_weather"]);
@@ -127,21 +157,17 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     [Test]
     [Arguments(null, false, "execute=deny *_get_weather=ask", false)]
     [Arguments("*=allow", false, "*=allow execute=deny *_get_weather=ask", false)]
-    [Arguments("execute=allow", false, "execute=allow *_get_weather=ask", false)]
     [Arguments("*_get_weather=allow", false, "*_get_weather=allow execute=deny", true)]
     [Arguments("*_get_?eather=deny", false, "*_get_?eather=deny execute=deny", false)]
     [Arguments("*_other=allow", true, "*_other=allow execute=deny", false)]
+    [Arguments("*_get_weather=ask *=allow", false, "*_get_weather=ask *=allow execute=deny *_get_weather=ask", false)]
+    [Arguments("*_get_weather=ask APP_*=allow", false, "*_get_weather=ask APP_*=allow execute=deny *_get_weather=ask", false)]
+    [Arguments("execute=deny **=allow", true, "execute=deny **=allow execute=deny", false)]
     [Arguments("execute=deny *_get_weather=ask", false, null, false)]
     public async Task RunAsync_Should_Complete_The_Sessions_Rules(string? existing, bool withoutApproval, string? expected, bool warns)
     {
         Offered([], [Prefix + "_get_weather"]);
-        var rules = existing?.Split(' ').Select(rule => rule.Split('=')).Select(parts =>
-            new PermissionRule { Action = parts[0], Resource = "*", Effect = new PermissionEffect(parts[1]) }).ToArray();
-        _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(new SessionResponse
-        {
-            Status = 200,
-            Session = FakeOpenCode.SessionInfo(FakeOpenCode.SessionId, parentId: null) with { Permissions = rules },
-        });
+        ExistingRules(existing);
         IReadOnlyList<PermissionRule>? sent = null;
         _fake.Session.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(call => { sent = call.Arg<SessionUpdateRequest>().Permissions.Value; return new SessionUpdateResponse { Status = 204 }; });
@@ -155,28 +181,33 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
     [Test]
     [Arguments("offered")]
+    [Arguments("creation failed")]
     [Arguments("failed")]
     [Arguments("cancelled")]
     [Arguments("left behind")]
-    public async Task RunAsync_Should_Delete_The_Helper_Session_Of_Code_Mode(string scenario)
+    public async Task RunAsync_Should_Wait_In_A_Helper_Session_For_Code_Mode_And_Delete_It(string scenario)
     {
-        var helper = _fake.AddSession("ses_helper", parentId: null);
         using var cancellation = new CancellationTokenSource();
-        Offered(["execute"]);
         SessionCreateRequest? request = null;
+        var helper = Substitute.For<SessionClient>();
+        var reads = 0;
         _fake.Sessions.CreateSessionAsync(Arg.Any<SessionCreateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
             request = call.Arg<SessionCreateRequest>();
-            return new SessionCreateResponse { Status = 200, Session = FakeOpenCode.SessionInfo("ses_helper", parentId: null) };
+            _fake.Sessions.GetSessionClient(request.Id.Value!).Returns(helper); // The run names it.
+            return scenario == "creation failed" ? throw new OpenCodeTransportException("connection lost")
+                : new SessionCreateResponse { Status = 200, Session = FakeOpenCode.SessionInfo(request.Id.Value!, parentId: null) };
         });
-        _fake.Experimental.GetSessionContextUsageAsync("ses_helper", Arg.Any<ExperimentalSessionContextUsageRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        _fake.Experimental.GetSessionContextUsageAsync(Arg.Is<string>(id => id != FakeOpenCode.SessionId), Arg.Any<ExperimentalSessionContextUsageRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
+            _trace.Add("helper");
             if (scenario == "failed") { throw new OpenCodeTransportException("connection lost"); }
             if (scenario == "cancelled") { await cancellation.CancelOnWorkerAsync(); call.Arg<CancellationToken>().ThrowIfCancellationRequested(); }
-            return FakeOpenCode.ContextUsage([Prefix + "_get_weather"]);
+            return FakeOpenCode.ContextUsage(++reads == 2 ? [] : [Prefix + "_get_weather"]); // The first one is the previous run's.
         });
-        helper.RemoveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(scenario == "left behind"
+        helper.RemoveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => scenario == "left behind"
             ? Task.FromException<SessionRemoveResponse>(new OpenCodeTransportException("connection lost")) : Task.FromResult(new SessionRemoveResponse { Status = 204 }));
+        ExistingRules("execute=allow");
         await using var agent = Agent(Weather());
         var session = await agent.CreateSessionAsync(FakeOpenCode.SessionId);
 
@@ -184,7 +215,13 @@ public sealed class OpenCodeAgentToolTests : IDisposable
         try { await agent.RunAsync("hello", session, cancellationToken: cancellation.Token); }
         catch (Exception failure) { error = failure; }
 
-        await Assert.That(error?.GetType()).IsEqualTo(scenario switch { "failed" => typeof(OpenCodeTransportException), "cancelled" => typeof(OperationCanceledException), _ => null });
+        await Assert.That(error?.GetType()).IsEqualTo(scenario switch
+        {
+            "failed" or "creation failed" => typeof(OpenCodeTransportException),
+            "cancelled" => typeof(OperationCanceledException),
+            _ => null,
+        });
+        if (error is null) { await Assert.That(_trace).IsEquivalentTo(["helper", "helper", "connect", "helper", "close"], CollectionOrdering.Matching); }
         await helper.Received(1).RemoveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Is<CancellationToken>(token => token.CanBeCanceled));
         await Assert.That(request?.Permissions.Value?.Select(rule => (rule.Action, rule.Effect))).IsEquivalentTo(
             [("*", PermissionEffect.Deny), (Prefix + "_*", PermissionEffect.Allow)], CollectionOrdering.Matching);
@@ -241,6 +278,17 @@ public sealed class OpenCodeAgentToolTests : IDisposable
             return new Connection(() => _trace.Add("close"));
         },
     };
+
+    private void ExistingRules(string? existing) =>
+        _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(new SessionResponse
+        {
+            Status = 200,
+            Session = FakeOpenCode.SessionInfo(FakeOpenCode.SessionId, parentId: null) with
+            {
+                Permissions = existing?.Split(' ').Select(rule => rule.Split('=')).Select(parts =>
+                    new PermissionRule { Action = parts[0], Resource = "*", Effect = new PermissionEffect(parts[1]) }).ToArray(),
+            },
+        });
 
     /// <summary>What each read of the session's prompt offers; the last one stays.</summary>
     private void Offered(params string[][] reads)

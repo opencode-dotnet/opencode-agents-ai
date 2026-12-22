@@ -68,8 +68,8 @@ cannot miss it.
   never does, so the run waits two seconds for a turn to start and then ends. OpenCode's client does
   the same since commit [`e7d1671f`](https://github.com/anomalyco/opencode/commit/e7d1671f), which is
   newer than 2.6.6.
-- A job that somebody cancels sends its notice within the same two seconds, or none when the
-  cancellation was quiet. The end of such a job therefore starts a check as well.
+- A job that somebody cancels sends its notice, or none when the cancellation was quiet, and the server
+  does not tell which. The run waits the same two seconds for it. A notice that takes longer is missed.
 - The attribution goes by time and kind, as in the CLI, not by cause. The job of another client that
   starts in the same session during the run also counts. A scheduled task's message does not open the
   response.
@@ -178,37 +178,48 @@ application's own:
   Microsoft's provider. In three tasks with 15 runs each way and GLM-5.4, the model needed one step less
   for each task and was right as often (43 of 45, and 44 of 45 with Code Mode). The price is a longer
   prompt, about 9,000 instead of 5,000 tokens for each step and mostly cached, because every tool is then
-  listed, also those of all configured MCP servers. An application that wants Code Mode sets a rule for
-  `execute`.
+  listed, also those of all configured MCP servers. An application that wants Code Mode allows `execute`.
 - `ask` for each `ApprovalRequiredAIFunction`. The request reaches the permission callback before the
-  function runs. A rule of the application that matches the function wins, and the log gets a warning
-  when that rule allows it. A rule for every action (`*`) does not count: it says nothing about this
-  function.
+  function runs. The last rule that matches decides, as in OpenCode: when that is the application's rule
+  for the function, it wins, and the log gets a warning when it allows the function. A rule for every
+  action (`*`) does not count: it says nothing about this function.
 
-The rules stay in the session. They also apply to its later runs and to its other clients.
+The rules stay in the session. They also apply to its later runs and to its other clients. A subagent
+takes them over when it starts. One from before a rule was added cannot ask, so it is refused a function
+that requires approval.
+
+Limit: when a callback answers `always`, OpenCode saves that for the function in this session and does
+not ask again, also in a later run.
 
 ### When the functions are ready
 
 A connection's functions reach the model 45 to 490 milliseconds after it opened, and OpenCode tells
 nobody when. The run reads the session's own prompt until it lists them, and only then sends the
-prompt. The read leaves nothing in the session. After ten seconds the run fails; a rule that denies one
-of the functions has the same effect.
+prompt. The read leaves nothing in the session. After ten seconds the run fails. A rule that denies one
+of the functions has the same effect, because OpenCode does not offer it then.
 
 With Code Mode the run asks a short helper session instead, because Code Mode names the functions in a
-text that a continued session does not renew before its next step. The run deletes the helper session
-in every case. A process that is killed in that moment leaves it behind, under the title "Waiting for
-an agent's functions".
+text that a continued session does not renew before its next step. The helper session has its own rules,
+so with Code Mode a denied function does not fail the run; the model just does not have it. The run
+deletes the helper session on success, failure and cancellation. A process that is killed in that moment
+leaves it behind, and so does a deletion that fails, which the log reports. Its title is "Waiting for an
+agent's functions".
 
 Limits:
 
 - OpenCode gives a function ten minutes.
+- Two runs in one session at the same time share the instructions, the callbacks and, from the newest
+  connection, the functions. Agents that differ in these need their own sessions, or one run after the
+  other.
+- The caller gets the text of a function's result. An image reaches the model, but not the caller's
+  `FunctionResultContent`; its `RawRepresentation` has it.
 - After a server restart the connection comes back within about a second. A model step in between does
   not have the functions.
 
 ## Instructions
 
-`instructions` go into the session as an instruction entry with the key `agent-framework`, which OpenCode
-adds to its own system prompt. Each run sets it, because another agent can have used the session in
+`instructions` go into the session as an instruction entry with the key `agent-framework`. OpenCode adds it
+to the system prompt of a new session, and tells a continued one about the change with its next step. Each run sets it, because another agent can have used the session in
 between. An agent without instructions leaves the entry as it is.
 
 ## Usage and time

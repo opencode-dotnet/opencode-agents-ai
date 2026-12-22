@@ -200,7 +200,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         }
         catch (OpenCodeTransportException)
         {
-            // The server can have taken the prompt although its answer was lost. Without the admission time no job is known to be ours.
+            // The server can have taken the prompt although its answer was lost. Its stored message then has the time.
             await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue)).CancelAsync(delivered: false).ConfigureAwait(false); // As above.
             throw;
         }

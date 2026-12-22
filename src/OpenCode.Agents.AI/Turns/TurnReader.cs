@@ -91,7 +91,13 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         {
             _failure ??= ExceptionDispatchInfo.Capture(stranded);
         }
-        if (!_open || created < _openedAt || (ends && created <= _openedAt)) { return []; }
+        if (!_open || created < _openedAt) { return []; }
+        if (ends && created <= _openedAt)
+        {
+            // An earlier turn's end or, within the same millisecond, this one's. The stored messages tell once the session is idle.
+            jobs.RequestCheck();
+            return [];
+        }
         if (current is SessionStepStarted stepStarted) { tags.Step(stepStarted.Data.Model); }
         if (ends) { EndTurn(current); }
         return [mapper.Map(current)];

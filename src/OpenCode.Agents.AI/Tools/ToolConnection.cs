@@ -13,8 +13,6 @@ namespace OpenCode.Agents.AI.Tools;
 /// <summary>Serves the application's functions to OpenCode while one run lasts.</summary>
 internal sealed class ToolConnection : IAsyncDisposable
 {
-    private const string CodeModeTool = "execute";
-
     /// <summary>How long OpenCode may take to offer the functions, and to delete a helper session.</summary>
     private const int LimitSeconds = 10;
     private static readonly TimeSpan PreviousRunLimit = TimeSpan.FromSeconds(1);
@@ -31,7 +29,7 @@ internal sealed class ToolConnection : IAsyncDisposable
     private ToolConnection(OpenCodeClient client, AgentTools tools, string sessionId, ILogger logger, CancellationToken cancellationToken)
     {
         (_client, _tools, _sessionId, _logger) = (client, tools, sessionId, logger);
-        _names = [.. tools.Functions.Keys.Select(name => $"{AgentTools.ConnectionName(sessionId)}_{name}")];
+        _names = [.. tools.Functions.Keys.Select(name => AgentTools.OfferedName(sessionId, name))];
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     }
 
@@ -54,96 +52,110 @@ internal sealed class ToolConnection : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // A function that still runs works for nobody any more.
-        await _lifetime.CancelOnWorkerAsync().ConfigureAwait(false);
-        if (_connection is not null) { await _connection.DisposeAsync().ConfigureAwait(false); }
-        _lifetime.Dispose();
+        try
+        {
+            // A function that still runs works for nobody any more.
+            await _lifetime.CancelOnWorkerAsync().ConfigureAwait(false);
+        }
+        catch (AggregateException error)
+        {
+            // Thrown by what a function registered for its cancellation. The caller gets the result of the run, not this.
+            _logger.FunctionCancellationFailed(error);
+        }
+        finally
+        {
+            if (_connection is not null) { await _connection.DisposeAsync().ConfigureAwait(false); }
+            _lifetime.Dispose();
+        }
     }
 
     private async Task ConnectAsync(Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken cancellationToken)
     {
-        var session = _client.Sessions.GetSessionClient(_sessionId);
-        var info = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session;
-        if (_tools.CompleteRules(_sessionId, info.Permissions, _logger) is { } rules)
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(LimitSeconds));
+        try
         {
-            await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules.ToList() }, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await ConnectWithinLimitAsync(connect, limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new InvalidOperationException($"OpenCode did not offer the agent's functions to the model within {LimitSeconds} seconds. A permission rule that denies one of them hides it: {string.Join(", ", _names)}.", error);
+        }
+    }
+
+    private async Task ConnectWithinLimitAsync(Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken token)
+    {
+        var session = _client.Sessions.GetSessionClient(_sessionId);
+        var info = (await session.GetAsync(cancellationToken: token).ConfigureAwait(false)).Session;
+        var existing = info.Permissions ?? [];
+        var rules = _tools.CompleteRules(_sessionId, existing, _logger);
+        if (rules.Count != existing.Count)
+        {
+            await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules }, cancellationToken: token).ConfigureAwait(false);
         }
 
-        // The server can still list the functions of the session's previous run, whose connection has just closed.
-        for (var clock = Stopwatch.StartNew(); clock.Elapsed < PreviousRunLimit && await FindAsync(_sessionId, cancellationToken).ConfigureAwait(false) == Offer.Direct;)
+        // Code Mode names the functions in a text that a continued session does not renew before its next step, so another session has to tell.
+        var helper = AgentTools.UsesCodeMode(rules) ? $"ses_{Guid.NewGuid():N}" : null;
+        try
         {
-            await Task.Delay(Interval, cancellationToken).ConfigureAwait(false);
+            if (helper is not null) { await CreateHelperAsync(helper, info.Location, token).ConfigureAwait(false); }
+            await ConnectAndWaitAsync(helper ?? _sessionId, info.Location, connect, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also when its creation failed: the server can have created it although the answer was lost.
+            if (helper is not null) { await DeleteAsync(helper).ConfigureAwait(false); }
+        }
+    }
+
+    /// <summary>
+    /// The one place that waits for the functions: the server offers them some time after the connection opened and
+    /// tells nobody when, but the prompt of a session lists them.
+    /// </summary>
+    private async Task ConnectAndWaitAsync(string probe, LocationPublicRef location, Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken token)
+    {
+        // The server can still list the functions of the session's previous run, whose connection has just closed.
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < PreviousRunLimit && await OffersAsync(probe, token).ConfigureAwait(false);)
+        {
+            await Task.Delay(Interval, token).ConfigureAwait(false);
         }
 
         _connection = connect(new ClientMcpOptions
         {
             Name = AgentTools.ConnectionName(_sessionId),
-            Location = new LocationSelector { Directory = info.Location.Directory },
+            Location = new LocationSelector { Directory = location.Directory },
             Tools = [.. _tools.Functions.Select(item => new ClientMcpTool
             {
                 Name = item.Key,
                 Description = item.Value.Description,
                 InputSchema = item.Value.JsonSchema,
-                Handler = (arguments, context) => InvokeAsync(item.Value, arguments, context),
+                Handler = (arguments, context) => InvokeAsync(item.Key, item.Value, arguments, context),
             })],
         });
-        await WaitAsync(info.Location, cancellationToken).ConfigureAwait(false);
+        while (!await OffersAsync(probe, token).ConfigureAwait(false)) { await Task.Delay(Interval, token).ConfigureAwait(false); }
     }
 
-    /// <summary>
-    /// The one place that waits for the functions: the server offers them some time after the connection opened and
-    /// tells nobody when. The session's own prompt shows it, unless the application turned Code Mode on.
-    /// </summary>
-    private async Task WaitAsync(LocationPublicRef location, CancellationToken cancellationToken)
+    private async Task CreateHelperAsync(string helper, LocationPublicRef location, CancellationToken token)
     {
-        if (await PollAsync(_sessionId, cancellationToken).ConfigureAwait(false) != Offer.CodeMode) { return; }
-
-        // Code Mode names the functions in a text that a continued session does not renew before its next step.
-        var helper = (await _client.Sessions.CreateSessionAsync(new SessionCreateRequest
+        await _client.Sessions.CreateSessionAsync(new SessionCreateRequest
         {
+            Id = helper,
             Title = "Waiting for an agent's functions",
             Location = location,
             Permissions = new[] { Rule("*", PermissionEffect.Deny), Rule(AgentTools.ConnectionName(_sessionId) + "_*", PermissionEffect.Allow) },
-        }, cancellationToken: CancellationToken.None).ConfigureAwait(false)).Session.Id; // A request that stops halfway could leave the session behind.
-        try
-        {
-            await PollAsync(helper, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            await DeleteAsync(helper).ConfigureAwait(false);
-        }
+        }, cancellationToken: token).ConfigureAwait(false);
 
         static PermissionRule Rule(string action, PermissionEffect effect) => new() { Action = action, Resource = "*", Effect = effect };
     }
 
-    private async Task<Offer> PollAsync(string sessionId, CancellationToken cancellationToken)
-    {
-        var clock = Stopwatch.StartNew();
-        while (true)
-        {
-            var offer = await FindAsync(sessionId, cancellationToken).ConfigureAwait(false);
-            if (offer != Offer.Missing) { return offer; }
-            if (clock.Elapsed.TotalSeconds >= LimitSeconds)
-            {
-                throw new InvalidOperationException($"OpenCode did not offer the agent's functions to the model within {LimitSeconds} seconds. A permission rule that denies one of them hides it: {string.Join(", ", _names)}.");
-            }
-
-            await Task.Delay(Interval, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private async Task<Offer> FindAsync(string sessionId, CancellationToken cancellationToken)
+    /// <summary>Whether the session's next model step has all functions, or cannot be prepared at all, which the run then reports.</summary>
+    private async Task<bool> OffersAsync(string sessionId, CancellationToken token)
     {
         var usage = await _client.Experimental.GetSessionContextUsageAsync(sessionId, new ExperimentalSessionContextUsageRequest { TopItems = 1 },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: token).ConfigureAwait(false);
         var prompt = usage.SessionContextUsage.Prompt;
-        // The server could not prepare the prompt, for example because the agent does not exist. The run reports it.
-        if (prompt.Source == SessionContextUsagePromptSource.Estimated) { return Offer.Unknown; }
-
         var offered = prompt.Tools.Select(tool => tool.Label).ToHashSet(StringComparer.Ordinal);
-        if (Array.TrueForAll(_names, offered.Contains)) { return Offer.Direct; }
-        return offered.Contains(CodeModeTool) ? Offer.CodeMode : Offer.Missing;
+        return prompt.Source == SessionContextUsagePromptSource.Estimated || Array.TrueForAll(_names, offered.Contains);
     }
 
     private async Task DeleteAsync(string helper)
@@ -159,7 +171,7 @@ internal sealed class ToolConnection : IAsyncDisposable
         }
     }
 
-    private async Task<ClientMcpToolResult> InvokeAsync(AIFunction function, JsonElement arguments, ClientMcpToolContext context)
+    private async Task<ClientMcpToolResult> InvokeAsync(string name, AIFunction function, JsonElement arguments, ClientMcpToolContext context)
     {
         try
         {
@@ -170,6 +182,17 @@ internal sealed class ToolConnection : IAsyncDisposable
                 return Failed("This tool belongs to another session.");
             }
 
+            // A subagent takes over the session's rules when it starts, so one from an earlier run may not have the rule that asks.
+            if (caller != _sessionId && AgentTools.RequiresApproval(function))
+            {
+                var info = await _client.Sessions.GetSessionClient(caller).GetAsync(cancellationToken: _lifetime.Token).ConfigureAwait(false);
+                if (!AgentTools.IsDecided(_sessionId, name, info.Session.Permissions ?? []))
+                {
+                    return Failed("This tool needs an approval that this subagent cannot ask for. Start a new subagent for it.");
+                }
+            }
+
+            _lifetime.Token.ThrowIfCancellationRequested();
             var values = arguments.EnumerateObject().ToDictionary(item => item.Name, item => (object?)item.Value, StringComparer.Ordinal);
             var result = await function.InvokeAsync(new AIFunctionArguments(values, StringComparer.Ordinal), _lifetime.Token).ConfigureAwait(false);
             return FunctionResult.From(result, function.JsonSerializerOptions);
@@ -183,7 +206,5 @@ internal sealed class ToolConnection : IAsyncDisposable
     }
 
     private static ClientMcpToolResult Failed(string message) => new() { Content = [ClientMcpContent.FromText(message)], IsError = true };
-
-    private enum Offer { Missing, Direct, CodeMode, Unknown }
 }
 #pragma warning restore OPENCODE001

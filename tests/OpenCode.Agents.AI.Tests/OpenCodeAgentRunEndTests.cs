@@ -230,10 +230,7 @@ public sealed class OpenCodeAgentRunEndTests
     {
         _fake.OnPrompt(prompt =>
         {
-            var user = TurnEvents.StoredUser(prompt.Id.Value!) with { Time = new SessionMessageUserTime { Created = 10 } };
-            var reads = 0;
-            _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-                .Returns(_ => Page(++reads == 1 ? [user] : [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), user]));
+            StoredOpenAtTen(prompt, TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded));
             return [TurnEvents.Connected(),
                 (SessionTextDelta)TurnEvents.Text("another prompt's text", assistantMessageId: "msg_other") with { Created = 8 },
                 (SessionExecutionFailed)TurnEvents.Failed("another prompt's failure") with { Created = 10 },
@@ -247,6 +244,19 @@ public sealed class OpenCodeAgentRunEndTests
         var response = await agent.RunAsync("hello");
 
         await Assert.That(response.Messages.Select(message => message.Text).Where(text => text.Length != 0)).IsEquivalentTo(["answer"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_End_When_The_Turn_Ends_In_The_Millisecond_In_Which_The_Stored_Messages_Opened_It()
+    {
+        _fake.OnPrompt(prompt =>
+        {
+            StoredOpenAtTen(prompt, TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed, new SessionStructuredError { Type = "model", Message = "no credit" }));
+            return [TurnEvents.Connected(), (SessionExecutionFailed)TurnEvents.Failed("no credit") with { Created = 10 }];
+        });
+        await using var agent = Agent();
+
+        await AssertRunFailsAsync(agent, "Session error: no credit");
     }
 
     /// <summary>Without a grace of its own, a test that waits for one fails by its time limit.</summary>
@@ -265,6 +275,15 @@ public sealed class OpenCodeAgentRunEndTests
     private void Stored(IReadOnlyList<ISessionMessageInfo> newestFirst) =>
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(Page(newestFirst));
+
+    /// <summary>The first read finds the prompt's turn open since time 10, and the later ones find its end.</summary>
+    private void StoredOpenAtTen(SessionPromptRequest prompt, SessionMessageIdle end)
+    {
+        var user = TurnEvents.StoredUser(prompt.Id.Value!) with { Time = new SessionMessageUserTime { Created = 10 } };
+        var reads = 0;
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Page(++reads == 1 ? [user] : [end, user]));
+    }
 
     private static SessionMessageListResponse Page(IReadOnlyList<ISessionMessageInfo> newestFirst) =>
         new() { Status = 200, Messages = newestFirst, Cursor = new ListCursor() };

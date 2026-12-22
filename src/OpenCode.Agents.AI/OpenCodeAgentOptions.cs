@@ -27,7 +27,8 @@ public sealed class OpenCodeAgentOptions
     /// <remarks>
     /// A function wrapped in <see cref="ApprovalRequiredAIFunction"/> asks through <see cref="OnPermissionRequest"/> before it
     /// runs. A rule in <see cref="Permissions"/> that matches the function, and not simply every action, takes precedence;
-    /// the agent logs a warning when such a rule lets the function run without asking.
+    /// the agent logs a warning when such a rule lets the function run without asking. OpenCode remembers the reply
+    /// <c>always</c> and does not ask again for that function in the same session.
     /// </remarks>
     public IReadOnlyList<AIFunctionDeclaration>? Tools { get; set; }
 

@@ -106,7 +106,8 @@ To choose a model, a directory or a permission callback as well, set `Tools` and
 
 - **Ask before a function runs:** wrap it in `ApprovalRequiredAIFunction`. OpenCode then asks your
   permission callback first. A rule in `Permissions` that names the function wins, and the agent logs a
-  warning when that rule allows it without asking.
+  warning when that rule allows it without asking. If your callback answers `Always`, OpenCode does not
+  ask again for that function in the same session.
 - **What the model gets:** text, JSON and images. When a function throws, the model gets a general error
   message and your logger gets the exception. Pass an `ILoggerFactory` to the `OpenCodeAgent`
   constructor to see it.
@@ -116,6 +117,8 @@ To choose a model, a directory or a permission callback as well, set `Tools` and
   servers in the OpenCode configuration. In our measurement a step's prompt had about 9,000 instead of
   5,000 tokens, mostly cached. To keep OpenCode's Code Mode, where the model writes scripts that call the
   tools, add a rule that allows `execute` to `Permissions`.
+- **One run at a time:** two agents that use one session at the same moment share their functions,
+  instructions and callbacks. Give each agent its own session.
 - **The session keeps the rules:** the agent adds these permission rules to the OpenCode session, so
   they also apply when another client continues it.
 

@@ -40,19 +40,22 @@ public sealed class RunCancellationTests
         await Assert.That(_trace).IsEquivalentTo(["cancel-inbox:prompt"], CollectionOrdering.Matching);
     }
 
+    /// <summary>The admission time is not known when the answer to the prompt request was lost.</summary>
     [Test]
-    public async Task CancelAsync_Should_Stop_The_Turn_When_The_Prompt_Was_Delivered_Unseen()
+    [Arguments(100d)]
+    [Arguments(double.MaxValue)]
+    public async Task CancelAsync_Should_Stop_The_Turn_When_The_Prompt_Was_Delivered_Unseen(double admittedAt)
     {
         ArrangeSweep();
         _fake.Session.GetMessageAsync("prompt", Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(new SessionMessageResponse { Status = 200, Message = TurnEvents.StoredUser("prompt") });
+            .Returns(new SessionMessageResponse { Status = 200, Message = TurnEvents.StoredUser("prompt") with { Time = new SessionMessageUserTime { Created = 100 } } });
 
-        await Cancellation().CancelAsync(delivered: false);
+        await Cancellation(admittedAt).CancelAsync(delivered: false);
 
         await Assert.That(_trace).IsEquivalentTo(Steps, CollectionOrdering.Matching);
     }
 
-    private RunCancellation Cancellation() => new(_fake.Client, new RunPrompt(FakeOpenCode.SessionId, "prompt", 100));
+    private RunCancellation Cancellation(double admittedAt = 100) => new(_fake.Client, new RunPrompt(FakeOpenCode.SessionId, "prompt", admittedAt));
 
     private void ArrangeSweep(string? failure = null)
     {
