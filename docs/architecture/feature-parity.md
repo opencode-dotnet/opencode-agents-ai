@@ -21,13 +21,14 @@ same for OpenCode. This file owns the state of each feature; the roadmap only li
 | 11 | `ApprovalRequiredAIFunction`: such a tool asks through the permission callback; a rule that the application set itself wins, with a warning in the log | Proven | `RunAsync_Should_Complete_The_Sessions_Rules`; real server 2026-12-22: approved and rejected |
 | 12 | `instructions` added to the system prompt | Proven | `AsAIAgent_Should_Set_The_Instructions_In_Every_Run`; real server 2026-12-22 |
 | 13 | `AsAIAgent` on the client, both overloads | Proven | The parameters and their order are the same; `options` is required, so that a call without arguments is not ambiguous. `AsAIAgent_Should_Set_The_Instructions_In_Every_Run`, `AsAIAgent_Should_Use_The_Options` |
-| 14 | The session's configuration, for a new and for a continued session: model, working directory, tools, MCP servers, skills, custom agents and hooks | Partly: a new session takes the model, the working directory and the tools, a continued one the tools. MCP servers, skills, custom agents and hooks are missing | `RunAsync_Should_Create_A_Session_With_The_Options_When_The_Session_Has_No_Id` |
+| 14 | The session's configuration, for a new and for a continued session: model, working directory, tools, MCP servers, skills, custom agents and hooks | Partly: a continued session keeps its own working directory and permission rules, and hooks are missing. Skills and custom agents come from the project or the server's configuration | `OpenCodeAgentConfigurationTests`, `RunAsync_Should_Create_A_Session_With_The_Options_When_The_Session_Has_No_Id`; real server 2026-12-22: model, agent and an MCP tool in a new and a continued session, with and without Code Mode, after a restart, and with a server that cannot start |
 | 15 | The application's own model endpoint and key | Planned | |
 | 16 | A callback for the agent's questions to the user | Planned | |
-| 17 | `JsonSerializerOptions` and `ILoggerFactory` parameters | Partly: only `ILoggerFactory` | `RunAsync_Should_Complete_The_Sessions_Rules`. Microsoft's provider uses `JsonSerializerOptions` only to read a tool call's arguments into a dictionary. Here the parameter would do nothing: the OpenCode SDK already has them as a dictionary, and a function's result follows the function's own options |
+| 17 | An `ILoggerFactory` parameter | Proven | `RunAsync_Should_Complete_The_Sessions_Rules`, `RunAsync_Should_Warn_And_Go_On_When_An_Mcp_Server_Is_Not_Usable` |
 | 18 | `AgentRunOptions` are ignored, `ResponseFormat` included | Proven | `RunAsync_Should_Queue_The_Messages_Text_Whatever_The_Run_Options_Say` |
 | 19 | The package brings the vendor's command-line program into the build output | Planned | |
 | 20 | Two short samples: a permission prompt, and an own model endpoint and key | Planned | |
+| 21 | A `JsonSerializerOptions` parameter | Dropped 2026-12-22: it would do nothing here | Microsoft's provider uses it only to read a tool call's arguments into a dictionary. The OpenCode SDK already has them as a dictionary, and a function's result follows the function's own options |
 
 How OpenCode meets a row is in `agent-integration.md`: when a turn ends, what happens without a
 permission callback, and what a cancelled run does on the server.

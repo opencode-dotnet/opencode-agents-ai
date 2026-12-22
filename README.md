@@ -139,6 +139,41 @@ To choose a model, a directory or a permission callback as well, set `Tools` and
 - **The session keeps the rules:** the agent adds these permission rules to the OpenCode session, so
   they also apply when another client continues it.
 
+### Choose the model and add MCP servers
+
+`OpenCodeAgentOptions` configures the session. This agent uses its own model and an MCP server, and asks
+before the model calls one of the server's tools:
+
+```csharp
+using System.Collections.Generic;
+using OpenCode.Sdk.Models;
+
+var reader = client.AsAIAgent(new OpenCodeAgentOptions
+{
+    Model = new ModelRef { ProviderId = "anthropic", Id = "claude-sonnet-5-5" },
+    McpServers = new Dictionary<string, IMcpServerConfig>
+    {
+        ["docs"] = new McpRemoteConfig { Url = "https://docs.example.com/mcp" },
+        ["files"] = new McpLocalConfig { Command = ["files-mcp", "--root", "."] },
+    },
+    Permissions = [new PermissionRule { Action = "docs_*", Resource = "*", Effect = PermissionEffect.Ask }],
+});
+```
+
+- **In every run:** `Model`, `Agent` and `McpServers` also apply when you continue a session. `Directory`,
+  `Permissions` and `Title` apply only to a session that the agent creates.
+- **An MCP server belongs to a directory:** OpenCode runs it on its own machine, and every session in the same
+  directory can use it, also after your run. A server with the same name is replaced, so give different servers
+  different names.
+- **When a server cannot start:** the run goes on without its tools and your logger gets a warning.
+  `client.McpServers.ListMcpServersAsync` returns the reason. The next run does not try it again, unless
+  you changed its configuration or restarted OpenCode.
+- **The first run can take longer,** because it waits until OpenCode has started the servers, one after
+  another.
+- **Skills and custom agents** are files in your project: `.opencode/skills/<name>/SKILL.md` and
+  `.opencode/agents/<name>.md`. OpenCode finds them by itself. Set `Agent` to use one of your agents for the
+  whole session.
+
 ### Answer permission requests
 
 Without a callback, the agent rejects permission requests with an explanation. To choose

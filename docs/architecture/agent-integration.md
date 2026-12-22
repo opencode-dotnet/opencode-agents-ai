@@ -30,8 +30,9 @@ maintainer's decision and is written down here with its reason.
 
 A run sends one prompt and returns every answer that the prompt leads to.
 
-1. The run subscribes to the server's events and waits for the first `server.connected`. When the agent
-   has instructions or functions, it sets them in the session.
+1. The run subscribes to the server's events and waits for the first `server.connected`. Then it
+   configures the session: agent profile, model, instructions, MCP servers and functions, each only when
+   the application set it.
 2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first. The CLI
    steers instead: its prompt joins the running turn.
 3. It answers the permission requests and forms that the session has pending.
@@ -168,6 +169,43 @@ Limit: a form that belongs to no session, such as an MCP server's own request fo
 any client's work. The run leaves it alone and waits until it is answered or the caller cancels. The CLI
 cancels it only on a server that it started itself.
 
+## The session's configuration
+
+A new session gets all options when it is created. Each run sets these again, so a continued session has them
+too, also when somebody else created it or used it in between:
+
+- **`Agent`, then `Model`**, in the order of the CLI. The session keeps them after the run. An option that is
+  not set leaves the session as it is. OpenCode accepts a name that it does not know, and the run then fails
+  with OpenCode's message.
+- **`McpServers`**, in the session's own directory. OpenCode ignores a server that it already has with the
+  same configuration, also one that failed. After a restart it has none of them, so the next run adds them
+  again.
+
+`Directory`, `Permissions` and `Title` count only for a new session.
+
+An MCP server that an application adds belongs to a directory, because OpenCode has none for a single
+session. This is a difference from Microsoft's provider, approved on 2026-12-22, and it has consequences:
+
+- Every session in the directory can use the server. The run never removes it, because another session can be
+  using it.
+- A server with the same name is replaced, also one from the OpenCode configuration. Two agents that use one
+  directory need different names for different servers.
+- The run waits while OpenCode starts a new server, for a silent one longer than its startup timeout: 11
+  seconds with a timeout of 4. OpenCode starts several new servers one after another, so their waits add up.
+- OpenCode reports success also when a server cannot start or needs a sign-in. The run reads the list
+  afterwards, logs a warning, and goes on without those tools, as OpenCode's ACP adapter does. The warning
+  leaves out OpenCode's reason, which can repeat the configured URL or the server's own output, and with them
+  a key. `client.McpServers.ListMcpServersAsync` returns it.
+- A session in an OpenCode workspace does not get the servers, because OpenCode's API lets a client name only
+  the directory.
+- The tools run without asking, like most of OpenCode's own tools, unless a permission rule such as `ask` on
+  `docs_*` says otherwise.
+
+Skills and custom agents have no option here, because OpenCode has none for a single session either. It reads
+them from the project, `.opencode/skills`, `.claude/skills`, `.agents/skills` and `.opencode/agents` in the
+session's directory and its parents, and notices a new file without a restart. An application that starts the
+server itself can also give them in the server's configuration.
+
 ## The application's functions
 
 `tools` are functions that run in the application's process. OpenCode reaches them through the SDK's
@@ -231,12 +269,12 @@ agent's functions".
 Limits:
 
 - OpenCode gives a function ten minutes.
-- A session in an OpenCode workspace does not get the functions, because the SDK's connection names only the
-  directory. The run then fails after ten seconds.
+- A session in an OpenCode workspace does not get the functions, because OpenCode's API lets a client name
+  only the directory. The run then fails after ten seconds.
 - When the model moves the session to another directory, which OpenCode offers for worktrees, the functions
   are gone until the next run.
-- Two runs in one session at the same time share the instructions, the callbacks and, from the newest
-  connection, the functions. Agents that differ in these need their own sessions, or one run after the
+- Two runs in one session at the same time share the agent, the model, the instructions, the callbacks and,
+  from the newest connection, the functions. Agents that differ in these need their own sessions, or one run after the
   other.
 - The caller gets the text of a function's result. An image reaches the model, but not the caller's
   `FunctionResultContent`; its `RawRepresentation` has it.
@@ -312,6 +350,8 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 
 | Behaviour | Source | Here |
 |---|---|---|
+| The agent, then the model, are selected before each prompt | CLI 228–229 | Same |
+| MCP servers are added at the same time and never removed | `cli/src/acp/sessions.ts` 164–184 | Same, with a warning for one that is not usable |
 | A session belongs to the run when its parents lead to it | CLI 84–95 | Same; a failed lookup is not remembered |
 | Requests and forms are answered before events are filtered by session | CLI 153–173 | Same |
 | Pending requests and forms are read after the prompt is admitted | CLI 241–252 | Same |
@@ -334,7 +374,7 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 ## Experimental SDK declarations used by the provider
 
 The SDK marks these as experimental: the job list and job cancellation, the session wait, the read of a
-session's prompt, instruction entries, and client-hosted functions. The provider opts in at each use
+session's prompt, instruction entries, client-hosted functions, and adding an MCP server. The provider opts in at each use
 with a pragma pair, never for a whole project. A test compares this list with the SDK's markers; review
 the use when a marker changes.
 
@@ -350,6 +390,8 @@ OpenCode.Sdk.ExperimentalSessionContextUsageRequest
 OpenCode.Sdk.ExperimentalSessionContextUsageResponse
 OpenCode.Sdk.Models.ExperimentalSessionInstructionsEntryPutRequest
 OpenCode.Sdk.ExperimentalSessionInstructionsEntryPutResponse
+OpenCode.Sdk.Models.ExperimentalMcpAddRequest
+OpenCode.Sdk.ExperimentalMcpAddResponse
 OpenCode.Sdk.ClientMcpConnection
 OpenCode.Sdk.ClientMcpOptions
 OpenCode.Sdk.ClientMcpTool
