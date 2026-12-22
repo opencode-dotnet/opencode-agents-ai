@@ -93,10 +93,13 @@ public sealed class HookConnectionTests : IDisposable
     public async Task A_Lost_Response_Should_Not_Run_A_Callback_Twice(string lost)
     {
         var calls = 0;
-        var losses = 0;
+        var responses = 0;
+        using var arrived = new SemaphoreSlim(0);
         _bridge.After = (method, _) =>
         {
-            if (method == lost && losses++ == 0) { throw new OpenCodeTransportException("lost"); }
+            if (method != lost) { return; }
+            if (Interlocked.Increment(ref responses) == 1) { throw new OpenCodeTransportException("lost"); }
+            arrived.Release();
         };
         await using var connection = await OpenAsync(Before((_, _) => { calls++; return default; }));
 
@@ -105,8 +108,9 @@ public sealed class HookConnectionTests : IDisposable
         _bridge.Ask("2", "tool.execute.before", Call());
         await _bridge.AnswerAsync();
 
+        // The bridge has an answer before its response is on the way: the repeated one, and the one for the second hook.
+        for (var response = 0; response < 2; response++) { await Assert.That(await arrived.WaitAsync(FakeBridge.HangGuard)).IsTrue(); }
         await Assert.That(calls).IsEqualTo(2);
-        await Assert.That(losses).IsGreaterThan(1);
         await Assert.That(_failures).IsEmpty();
     }
 

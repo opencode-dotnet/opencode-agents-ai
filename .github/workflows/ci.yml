@@ -189,6 +189,8 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v6
         with:
+          # The SDK in global.json brings only its own runtime, and the net10.0 tests need theirs.
+          dotnet-version: 10.0.x
           global-json-file: global.json
 
       - name: Log resolved SDK
@@ -288,9 +290,66 @@ jobs:
           path: artifacts/test-results/**
           retention-days: 7
 
+  # The bridge runs inside OpenCode, so only a real server shows that its hooks are asked. The servers
+  # work with a scripted model: no login, no key and no model provider.
+  server-tests:
+    name: Server tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          # The SDK in global.json brings only its own runtime, and the net10.0 tests need theirs.
+          dotnet-version: 10.0.x
+          global-json-file: global.json
+
+      - name: Log resolved SDK
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --version
+          exit $LASTEXITCODE
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: tools/opencode/package.json
+
+      # The lock file has the checksum of the published executable; Bun refuses any other file.
+      - name: Install OpenCode
+        run: |
+          $ErrorActionPreference = 'Stop'
+          bun install --cwd tools/opencode --frozen-lockfile --ignore-scripts
+          exit $LASTEXITCODE
+
+      - name: Build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build tests/OpenCode.Agents.AI.ServerTests --configuration Release --framework net10.0 -p:RunAnalyzers=false
+          exit $LASTEXITCODE
+
+      - name: Test
+        timeout-minutes: 10
+        env:
+          OPENCODE_CLI: ${{ github.workspace }}/tools/opencode/node_modules/@opencode/cli-linux-x64/bin/opencode
+          TUNIT_DISABLE_ARTIFACT_UPLOAD: "true"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:OPENCODE_CLI --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/OpenCode.Agents.AI.ServerTests --configuration Release --framework net10.0 --no-build -- --minimum-expected-tests 1 --timeout 8m --output Detailed
+          exit $LASTEXITCODE
+
   ci-result:
     name: CI result
-    needs: [changes, lint, build-and-test]
+    needs: [changes, lint, build-and-test, server-tests]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -302,19 +361,22 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
           LINT: ${{ needs.lint.result }}
           BUILD_AND_TEST: ${{ needs.build-and-test.result }}
+          SERVER_TESTS: ${{ needs.server-tests.result }}
         run: |
           $ErrorActionPreference = 'Stop'
-          Write-Output "changes=$env:CHANGES code=$env:CODE lint=$env:LINT build-and-test=$env:BUILD_AND_TEST"
+          Write-Output "changes=$env:CHANGES code=$env:CODE lint=$env:LINT build-and-test=$env:BUILD_AND_TEST server-tests=$env:SERVER_TESTS"
           $errors = [System.Collections.Generic.List[string]]::new()
           if ($env:CHANGES -cne 'success') { $errors.Add('Changes must succeed.') }
           switch -CaseSensitive ($env:CODE) {
             'true' {
               if ($env:LINT -cne 'success') { $errors.Add('Code changes require successful lint.') }
               if ($env:BUILD_AND_TEST -cne 'success') { $errors.Add('Code changes require successful build/test legs.') }
+              if ($env:SERVER_TESTS -cne 'success') { $errors.Add('Code changes require successful server tests.') }
             }
             'false' {
               if ($env:LINT -cne 'skipped') { $errors.Add('Documentation-only changes require skipped lint.') }
               if ($env:BUILD_AND_TEST -cne 'skipped') { $errors.Add('Documentation-only changes require skipped build/test legs.') }
+              if ($env:SERVER_TESTS -cne 'skipped') { $errors.Add('Documentation-only changes require skipped server tests.') }
             }
             default { $errors.Add('Code classification must be true or false.') }
           }

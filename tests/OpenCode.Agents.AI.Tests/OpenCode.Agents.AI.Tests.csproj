@@ -27,6 +27,7 @@
     <ProjectReference Include="../../src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
     <EmbeddedResource Include="../../docs/architecture/agent-integration.md" LogicalName="Fixtures.AgentIntegration.md" />
     <EmbeddedResource Include="../../docs/architecture/feature-parity.md" LogicalName="Fixtures.FeatureParity.md" />
+    <EmbeddedResource Include="../../tools/opencode/package.json" LogicalName="Fixtures.ServerTests.json" />
   </ItemGroup>
 
   <PropertyGroup>
