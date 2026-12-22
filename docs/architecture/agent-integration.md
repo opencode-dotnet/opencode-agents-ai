@@ -6,7 +6,7 @@ How `OpenCodeAgent` meets the features in `feature-parity.md`: what a run sends 
 ends, and what the caller gets. Projects, packages and dependencies live in
 `platform-and-packaging.md`.
 
-Checked against OpenCodeDotNet.Sdk 2.2.0, which is built for OpenCode 2.6.6.
+Checked against OpenCodeDotNet.Sdk 2.2.1, which is built for OpenCode 2.6.6.
 
 ## Boundaries
 
