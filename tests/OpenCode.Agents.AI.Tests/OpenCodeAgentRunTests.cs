@@ -65,12 +65,12 @@ public sealed class OpenCodeAgentRunTests
         if (stuck == "prompt")
         {
             _fake.Session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-                .Returns(async call => { await cancellation.CancelOnWorkerAsync(); return await NeverAsync<SessionPromptResponse>(call.Arg<CancellationToken>()); });
+                .Returns(async call => { await cancellation.CancelOnWorkerAsync(); return await HoldUntilCancelledAsync<SessionPromptResponse>(call.Arg<CancellationToken>()); });
         }
         if (stuck == "rejection")
         {
             _fake.Session.ReplyToPermissionAsync("cancel", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-                .Returns(call => NeverAsync<SessionPermissionReplyResponse>(call.Arg<CancellationToken>()));
+                .Returns(call => HoldUntilCancelledAsync<SessionPermissionReplyResponse>(call.Arg<CancellationToken>()));
         }
         await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
         {
@@ -83,7 +83,7 @@ public sealed class OpenCodeAgentRunTests
                     Block(released);
                 }
                 await cancellation.CancelOnWorkerAsync();
-                return stuck == "callback" ? await NeverAsync<SessionPermissionReplyRequest>(CancellationToken.None) : throw new OperationCanceledException(token);
+                return stuck == "callback" ? await HoldUntilCancelledAsync<SessionPermissionReplyRequest>(CancellationToken.None) : throw new OperationCanceledException(token);
             },
         })
         { StopLimit = TimeSpan.FromMilliseconds(50) };
@@ -95,7 +95,6 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(trace).Contains("cancel-inbox:" + PromptRequest().Id.Value);
 
         static void Block(ManualResetEventSlim released) => released.Wait();
-        static Task<T> NeverAsync<T>(CancellationToken token) => new TaskCompletionSource<T>().Task.WaitAsync(token);
     }
 
     [Test]
@@ -388,6 +387,8 @@ public sealed class OpenCodeAgentRunTests
 #pragma warning restore OPENCODE001 // ExperimentalClient verification ends here.
     }
 
+    private static Task<T> HoldUntilCancelledAsync<T>(CancellationToken token) => HoldUntilCancelledAsync<T>(new TaskCompletionSource<bool>(), token);
+
     private static async Task<T> HoldUntilCancelledAsync<T>(TaskCompletionSource<bool> entered, CancellationToken token)
     {
         var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -400,7 +401,7 @@ public sealed class OpenCodeAgentRunTests
     private static async IAsyncEnumerable<IEvent> CancelledConnectionAsync(CancellationTokenSource cancellation, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
         await cancellation.CancelOnWorkerAsync();
-        yield return await new TaskCompletionSource<IEvent>().Task.WaitAsync(token);
+        yield return await HoldUntilCancelledAsync<IEvent>(token);
     }
 
     private static async Task<Exception?> CaptureFailureAsync(Func<Task> run)
