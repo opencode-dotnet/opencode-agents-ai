@@ -155,7 +155,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         await SwitchAsync(_client.Sessions.GetSessionClient(sessionId), cancellationToken).ConfigureAwait(false);
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
         await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
-        var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
+        var configured = await SessionRules.ApplyAsync(_client, sessionId, _options.Permissions, _tools, _logger, cancellationToken).ConfigureAwait(false);
+        var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, configured, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";

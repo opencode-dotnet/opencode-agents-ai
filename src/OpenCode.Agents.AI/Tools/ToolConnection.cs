@@ -32,14 +32,14 @@ internal sealed class ToolConnection : IAsyncDisposable
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     }
 
-    /// <summary>Connects the functions and returns when the session's next model step has them.</summary>
-    public static async Task<ToolConnection> OpenAsync(OpenCodeClient client, AgentTools tools, string sessionId,
+    /// <summary>Connects the functions and returns when the session's next model step has them. The session comes with the run's rules.</summary>
+    public static async Task<ToolConnection> OpenAsync(OpenCodeClient client, AgentTools tools, string sessionId, SessionInfo? session,
         Func<ClientMcpOptions, IAsyncDisposable> connect, ILogger logger, CancellationToken cancellationToken)
     {
         var connection = new ToolConnection(client, tools, sessionId, logger, cancellationToken);
         try
         {
-            if (tools.Functions.Count != 0) { await connection.ConnectAsync(connect, cancellationToken).ConfigureAwait(false); }
+            if (session is not null && tools.Functions.Count != 0) { await connection.ConnectAsync(session, connect, cancellationToken).ConfigureAwait(false); }
             return connection;
         }
         catch
@@ -68,13 +68,13 @@ internal sealed class ToolConnection : IAsyncDisposable
         }
     }
 
-    private async Task ConnectAsync(Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken cancellationToken)
+    private async Task ConnectAsync(SessionInfo session, Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken cancellationToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(TimeSpan.FromSeconds(LimitSeconds));
         try
         {
-            await ConnectWithinLimitAsync(connect, limit.Token).ConfigureAwait(false);
+            await ConnectWithinLimitAsync(session, connect, limit.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
         {
@@ -82,17 +82,9 @@ internal sealed class ToolConnection : IAsyncDisposable
         }
     }
 
-    private async Task ConnectWithinLimitAsync(Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken token)
+    private async Task ConnectWithinLimitAsync(SessionInfo info, Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken token)
     {
-        var session = _client.Sessions.GetSessionClient(_sessionId);
-        var info = (await session.GetAsync(cancellationToken: token).ConfigureAwait(false)).Session;
-        var existing = info.Permissions ?? [];
-        var rules = _tools.CompleteRules(_sessionId, existing, _logger);
-        if (rules.Count != existing.Count)
-        {
-            await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules }, cancellationToken: token).ConfigureAwait(false);
-        }
-
+        var rules = info.Permissions ?? [];
         // OpenCode does not offer a function that the session's rules deny, so the run neither serves it nor waits for it.
         var open = _tools.Functions.Where(item => !AgentTools.IsDenied(rules, AgentTools.OfferedName(_sessionId, item.Key))).ToArray();
         if (open.Length == 0) { return; }

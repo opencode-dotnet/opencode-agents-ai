@@ -34,6 +34,7 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
             Agent = "review",
             Model = Model,
             Directory = "option-directory",
+            Permissions = [new PermissionRule { Action = "webfetch", Resource = "*", Effect = PermissionEffect.Deny }],
             McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["crates"] = Local, ["docs"] = Remote },
         });
         var session = sessionId is null ? await agent.CreateSessionAsync() : await agent.CreateSessionAsync(sessionId);
@@ -42,7 +43,7 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         _fake.Emit(TurnEvents.Connected());
         await agent.RunAsync("hello again", session);
 
-        string[] run = ["agent review", "model " + Model, "add crates session-directory " + Local, "add docs session-directory " + Remote, "list session-directory", "prompt"];
+        string[] run = ["agent review", "model " + Model, "add crates session-directory " + Local, "add docs session-directory " + Remote, "list session-directory", "rules webfetch", "prompt"];
         await Assert.That(trace).IsEquivalentTo([.. run, .. run], CollectionOrdering.Matching);
     }
 
@@ -119,6 +120,8 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         });
         _fake.McpServers.When(servers => servers.ListMcpServersAsync(Arg.Any<McpListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
             .Do(call => trace.Add("list " + call.Arg<McpListRequest>().Location?.Directory));
+        _fake.Session.When(session => session.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(call => trace.Add("rules " + string.Join(' ', call.Arg<SessionUpdateRequest>().Permissions.Value!.Select(rule => rule.Action))));
         _fake.OnPrompt(prompt =>
         {
             trace.Add("prompt");

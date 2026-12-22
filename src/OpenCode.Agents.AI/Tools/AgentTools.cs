@@ -70,6 +70,7 @@ internal sealed class AgentTools
     public List<PermissionRule> CompleteRules(string sessionId, IReadOnlyList<PermissionRule> existing, ILogger logger)
     {
         List<PermissionRule> rules = [.. existing];
+        if (_functions.Count == 0) { return rules; }
         // Without this rule the model gets no tool with the function's name. It writes a script for one tool, `execute`, that calls the function.
         if (DecidingRule(existing, CodeModeAction) is null) { rules.Add(Rule(CodeModeAction, PermissionEffect.Deny)); }
 

@@ -17,7 +17,11 @@ public sealed class OpenCodeAgentOptions
     /// <summary>Gets or sets the working directory of a new OpenCode session.</summary>
     public string? Directory { get; set; }
 
-    /// <summary>Gets or sets the permission rules applied to a new session.</summary>
+    /// <summary>Gets or sets the permission rules that every run uses, also in a continued session.</summary>
+    /// <remarks>
+    /// The last rule that matches decides. A run puts these rules after the ones that the session has, so they win over them, and
+    /// keeps the others. They stay in the session. A subagent that started before a rule was added does not have it.
+    /// </remarks>
     public IReadOnlyList<PermissionRule>? Permissions { get; set; }
 
     /// <summary>Gets or sets the title of a new OpenCode session.</summary>
