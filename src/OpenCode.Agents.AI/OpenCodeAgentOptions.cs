@@ -19,7 +19,7 @@ public sealed class OpenCodeAgentOptions
     /// A new session starts there. A run moves a continued session there only when the directory belongs to another project, which is
     /// another repository or no repository. In the same project the session stays where it is, also when that is another subdirectory
     /// or a worktree, because OpenCode's model can move its own session into a worktree. A move is permanent and takes the
-    /// session's subagents along. When the session is busy, the run waits for the end of that work first.
+    /// subagents in the session's directory along. When the session is busy, the run waits for the end of that work first.
     /// </remarks>
     public string? Directory { get; set; }
 

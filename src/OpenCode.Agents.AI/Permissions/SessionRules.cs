@@ -30,6 +30,7 @@ internal static class SessionRules
     /// <summary>Puts the application's rules at the end, where they win over the others, unless they are there already.</summary>
     private static IReadOnlyList<PermissionRule> Merge(IReadOnlyList<PermissionRule> existing, IReadOnlyList<PermissionRule> wanted, string sessionId, AgentTools tools)
     {
+        wanted = WithoutRepetition(wanted);
         // The rules for the functions follow the application's, so those of an earlier run do too.
         for (var end = existing.Count; end >= wanted.Count; end--)
         {

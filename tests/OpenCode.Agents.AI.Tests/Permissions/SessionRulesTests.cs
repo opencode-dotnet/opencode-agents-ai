@@ -50,6 +50,7 @@ public sealed class SessionRulesTests
     [Arguments("webfetch=deny", false, "shell=ask webfetch=deny")]
     [Arguments("webfetch=deny webfetch=deny", false, "shell=ask webfetch=deny")]
     [Arguments("webfetch=deny", true, "shell=ask webfetch=deny execute=deny app=ask?")]
+    [Arguments("webfetch=deny webfetch=deny", true, "shell=ask webfetch=deny execute=deny app=ask?")]
     [Arguments("*=allow", true, "shell=ask *=allow execute=deny app=ask?")]
     [Arguments("execute=deny *=allow", true, "shell=ask *=allow execute=deny app=ask?")]
     [Arguments("execute=allow", true, "shell=ask execute=allow app=ask?")]

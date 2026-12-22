@@ -145,6 +145,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var sessionId = typedSession.SessionId ??= await CreateServerSessionAsync(cancellationToken).ConfigureAwait(false);
         var tags = new RunTags(activity);
         tags.Session(sessionId);
+        // First, because the agent profiles, the MCP servers and the functions belong to a directory. This can wait for other work in the
+        // session, whose events are not this run's.
+        if (continues) { await SessionDirectory.ApplyAsync(_client, sessionId, _options.Directory, cancellationToken).ConfigureAwait(false); }
         var pump = EventPump.Start(_client.Events, cancellationToken);
         await using var pumpLifetime = pump.ConfigureAwait(false);
         if (!await pump.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)
@@ -153,8 +156,6 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException("The event stream did not start with a server.connected frame.");
         }
 
-        // First, because the agent profiles, the MCP servers and the functions belong to a directory.
-        if (continues) { await SessionDirectory.ApplyAsync(_client, sessionId, _options.Directory, cancellationToken).ConfigureAwait(false); }
         await SwitchAsync(_client.Sessions.GetSessionClient(sessionId), cancellationToken).ConfigureAwait(false);
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
         await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);

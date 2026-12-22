@@ -30,9 +30,10 @@ maintainer's decision and is written down here with its reason.
 
 A run sends one prompt and returns every answer that the prompt leads to.
 
-1. The run subscribes to the server's events and waits for the first `server.connected`. Then it
-   configures the session: agent profile, model, instructions, MCP servers and functions, each only when
-   the application set it.
+1. The run moves a continued session when that is necessary (see "The session's configuration"). It
+   subscribes to the server's events and waits for the first `server.connected`. Then it configures the
+   session: agent profile, model, instructions, MCP servers, permission rules and functions, each only
+   when the application set it.
 2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first. The CLI
    steers instead: its prompt joins the running turn.
 3. It answers the permission requests and forms that the session has pending.
@@ -185,8 +186,8 @@ too, also when somebody else created it or used it in between:
 - **`Permissions`**. The last rule that matches decides, so the run puts the application's rules after the ones
   that the session has. They win, and no other rule is lost. It writes nothing when they are there already, and
   it leaves out an earlier copy of a rule that comes again later, so two agents that take turns do not make the
-  list grow. The rules stay in the session, for its other clients too. A subagent has the rules that the session
-  had when the subagent started.
+  list grow. Two agents with different rules or functions still write once in each run. The rules stay in the
+  session, for its other clients too. A subagent has the rules that the session had when the subagent started.
 
 `Title` counts only for a new session.
 
@@ -195,14 +196,17 @@ another subdirectory. OpenCode tells the model to move its session into a worktr
 (`core/src/tool/plugin/opencode.ts` 110–112), and a run that always followed the option would take the session out
 of its worktree again. OpenCode's ACP adapter has the same rule (`cli/src/acp/service.ts` 100–114); for another
 project it answers with an error, while this run moves the session, as Microsoft's provider changes the directory.
-All directories outside a repository are one project for OpenCode, `global`, so between those the session does
+Every directory outside a repository is a project of its own for OpenCode, so between those the session does
 move.
 
-- A move is permanent, and OpenCode takes the session's subagents along.
-- When the session is busy with other work, OpenCode moves it after that work, and the run waits. A run that is
-  cancelled while it waits does not take the move back.
-- A directory that does not exist fails the run. A path has to be absolute; OpenCode compares it with its own
-  spelling, so another slash or a last separator makes no difference.
+- A move is permanent, and OpenCode takes the subagents along that are in the session's directory. The run does
+  not wait for the move of a busy subagent.
+- When the session is busy with other work, OpenCode moves it after that work, and the run waits before it reads
+  any event. When that work is interrupted, OpenCode leaves the move in the queue, so the run asks once more and
+  then fails. A run that is cancelled while it waits does not take the move back.
+- A directory that does not exist or a relative path fails the run. OpenCode compares a path in its own spelling,
+  so another slash or a last separator makes no difference, and neither does upper or lower case in a Windows
+  path.
 
 An MCP server that an application adds belongs to a directory, because OpenCode has none for a single
 session. This is a difference from Microsoft's provider, approved on 2026-12-22, and it has consequences:
