@@ -549,6 +549,39 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Refuse_A_Continuation_Token(bool streaming)
+    {
+        await using var agent = new OpenCodeAgent(_fake.Client);
+#pragma warning disable MEAI001 // MAF marks its continuation tokens as experimental.
+        var options = new AgentRunOptions { ContinuationToken = ResponseContinuationToken.FromBytes(new byte[] { 1 }) };
+#pragma warning restore MEAI001
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(async () =>
+            _ = streaming ? await agent.RunStreamingAsync(options: options).ToAgentResponseAsync() : await agent.RunAsync(options: options));
+
+        await Assert.That(error?.Message).Contains("never gives a continuation token");
+        await Assert.That(_fake.Sessions.ReceivedCalls()).IsEmpty();
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Have_The_Finish_Reason_Of_The_Last_Step()
+    {
+        var first = (SessionStepEnded)TurnEvents.StepEnded(1, 1, 0, 0, 0);
+        _fake.OnPrompt(request =>
+        [
+            TurnEvents.Delivered(request.Id.Value!), first with { Data = first.Data with { Finish = SessionStepEndedDataFinish.ToolCalls } },
+            first with { Data = first.Data with { AssistantMessageId = "msg_last", Finish = SessionStepEndedDataFinish.Length } }, TurnEvents.Succeeded(),
+        ]);
+        await using var agent = new OpenCodeAgent(_fake.Client);
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.FinishReason).IsEqualTo(ChatFinishReason.Length);
+    }
+
+    [Test]
     public async Task RunAsync_Should_Ignore_Text_Before_The_Prompt_Is_Delivered()
     {
         _fake.OnPrompt(request =>

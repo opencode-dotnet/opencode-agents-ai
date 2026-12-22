@@ -270,10 +270,12 @@ activity. With no current activity or no input text, it adds no tags.
 
 ### Not supported
 
-- The provider ignores `AgentRunOptions`, including `ResponseFormat`. MAF's handoff orchestration gives
-  an agent its handoff functions there, so another agent can hand off to an OpenCode agent, but an
-  OpenCode agent cannot hand off to another one. Give it the other agent as a function instead, with
-  MAF's `AsAIFunction()` in `tools`: the OpenCode agent calls the other one and goes on with its answer.
+- The provider ignores `AgentRunOptions`, including `ResponseFormat`, but it refuses a
+  `ContinuationToken`: it never gives one. With `AllowBackgroundResponses`, a run still returns the
+  complete answer. MAF's handoff orchestration gives an agent its handoff functions there, so another
+  agent can hand off to an OpenCode agent, but an OpenCode agent cannot hand off to another one. Give it
+  the other agent as a function instead, with MAF's `AsAIFunction()` in `tools`: the OpenCode agent
+  calls the other one and goes on with its answer.
 - MAF's function middleware refuses an OpenCode agent, because OpenCode runs the tool loop. Agent
   middleware works.
 - Reconnect recovery cannot guarantee complete text or reasoning. A turn can continue while
