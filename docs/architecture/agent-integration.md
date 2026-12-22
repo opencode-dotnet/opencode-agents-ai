@@ -181,8 +181,9 @@ application's own:
   listed, also those of all configured MCP servers. An application that wants Code Mode allows `execute`.
 - `ask` for each `ApprovalRequiredAIFunction`. The request reaches the permission callback before the
   function runs. The last rule that matches decides, as in OpenCode: when that is the application's rule
-  for the function, it wins, and the log gets a warning when it allows the function. A rule for every
-  action (`*`) does not count: it says nothing about this function.
+  for the function, it wins, and the log gets a warning when it allows the function. A rule that allows
+  or asks for every action (`*`) does not count: it says nothing about this function. One that denies
+  every action does, so a function that the application closed stays closed.
 
 The rules stay in the session. They also apply to its later runs and to its other clients. A subagent
 takes them over when it starts. One from before a rule was added cannot ask, so it is refused a function
@@ -196,7 +197,8 @@ not ask again, also in a later run.
 A connection's functions reach the model 45 to 490 milliseconds after it opened, and OpenCode tells
 nobody when. The run reads the session's own prompt until it lists them, and only then sends the
 prompt. The read leaves nothing in the session. After ten seconds the run fails. A rule that denies one
-of the functions has the same effect, because OpenCode does not offer it then.
+of the functions has the same effect, because OpenCode does not offer it then, and so has an agent name
+that OpenCode does not know.
 
 With Code Mode the run asks a short helper session instead, because Code Mode names the functions in a
 text that a continued session does not renew before its next step. The helper session has its own rules,

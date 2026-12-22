@@ -208,7 +208,7 @@ internal sealed class FakeOpenCode
             Media = null!,
             Prompt = new SessionContextUsagePrompt
             {
-                Source = SessionContextUsagePromptSource.Live,
+                Source = tools.Any() ? SessionContextUsagePromptSource.Live : SessionContextUsagePromptSource.Estimated, // As before the server has used the directory.
                 System = [],
                 Tools = [.. tools.Select(name => new SessionContextUsagePromptPart { Label = name, Source = "tool/" + name, Chars = 1, Tokens = 1 })],
             },

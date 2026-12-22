@@ -164,6 +164,10 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     [Arguments("*_get_weather=ask APP_*=allow", false, "*_get_weather=ask APP_*=allow execute=deny *_get_weather=ask", false)]
     [Arguments("execute=deny **=allow", true, "execute=deny **=allow execute=deny", false)]
     [Arguments("execute=deny *_get_weather=ask", false, null, false)]
+    [Arguments("*=deny", false, null, false)]
+    [Arguments("*_get_weather=allow *=deny", false, null, false)]
+    [Arguments("*=deny *=allow", false, "*=deny *=allow execute=deny *_get_weather=ask", false)]
+    [Arguments("APP_*=deny", false, "APP_*=deny execute=deny *_get_weather=deny", false)]
     public async Task RunAsync_Should_Complete_The_Sessions_Rules(string? existing, bool withoutApproval, string? expected, bool warns)
     {
         Offered([], [Prefix + "_get_weather"]);

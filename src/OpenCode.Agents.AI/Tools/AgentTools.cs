@@ -66,7 +66,8 @@ internal sealed class AgentTools
         {
             if (!RequiresApproval(function)) { continue; }
             var own = DecidingRule(existing, OfferedName(sessionId, name));
-            if (own is null) { rules.Add(Rule(OfferedName(sessionId, name), PermissionEffect.Ask)); }
+            // A rule that denies the function in another case works on Windows only. The function stays closed everywhere.
+            if (own is null) { rules.Add(Rule(OfferedName(sessionId, name), LastMatch(existing, OfferedName(sessionId, name))?.Effect == PermissionEffect.Deny ? PermissionEffect.Deny : PermissionEffect.Ask)); }
             else if (own.Effect == PermissionEffect.Allow) { logger.ApprovalOverridden(function.Name, own.Action); }
         }
 
@@ -76,14 +77,18 @@ internal sealed class AgentTools
     private static PermissionRule Rule(string action, PermissionEffect effect) => new() { Action = action, Resource = "*", Effect = effect };
 
     /// <summary>
-    /// The last rule that matches decides. The result is null when no rule does, or one for every action, which says nothing about
-    /// this one. OpenCode ignores case on Windows only, so a rule that matches in another case counts as none on purpose.
+    /// The last rule that matches decides. The result is null when no rule does, or one that allows or asks for every action, which
+    /// says nothing about this one. OpenCode ignores case on Windows only, so a rule that matches in another case counts as none.
     /// </summary>
     private static PermissionRule? DecidingRule(IReadOnlyList<PermissionRule> rules, string action)
     {
-        var last = rules.LastOrDefault(rule => Matches(rule.Resource, "*") && Matches(rule.Action.ToUpperInvariant(), action.ToUpperInvariant()));
-        return last is null || last.Action.Trim('*', '?', ' ').Length == 0 || !Matches(last.Action, action) ? null : last;
+        var last = LastMatch(rules, action);
+        var saysNothing = last is not null && last.Effect != PermissionEffect.Deny && last.Action.Trim('*', '?', ' ').Length == 0;
+        return last is null || saysNothing || !Matches(last.Action, action) ? null : last;
     }
+
+    private static PermissionRule? LastMatch(IReadOnlyList<PermissionRule> rules, string action) =>
+        rules.LastOrDefault(rule => Matches(rule.Resource, "*") && Matches(rule.Action.ToUpperInvariant(), action.ToUpperInvariant()));
 
     /// <summary>OpenCode's wildcards: <c>*</c> stands for any text and <c>?</c> for one character. A last <c> *</c> can be missing.</summary>
     private static bool Matches(string pattern, string text) =>

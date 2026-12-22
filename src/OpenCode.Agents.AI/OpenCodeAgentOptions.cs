@@ -26,8 +26,8 @@ public sealed class OpenCodeAgentOptions
     /// <summary>Gets or sets the application's own functions that the agent can call. The agent reads the list when it is created.</summary>
     /// <remarks>
     /// A function wrapped in <see cref="ApprovalRequiredAIFunction"/> asks through <see cref="OnPermissionRequest"/> before it
-    /// runs. A rule in <see cref="Permissions"/> that matches the function, and not simply every action, takes precedence;
-    /// the agent logs a warning when such a rule lets the function run without asking. OpenCode remembers the reply
+    /// runs. A rule in <see cref="Permissions"/> that denies the function, or that names it, takes precedence; the agent logs a
+    /// warning when such a rule lets the function run without asking. OpenCode remembers the reply
     /// <c>always</c> and does not ask again for that function in the same session.
     /// </remarks>
     public IReadOnlyList<AIFunctionDeclaration>? Tools { get; set; }

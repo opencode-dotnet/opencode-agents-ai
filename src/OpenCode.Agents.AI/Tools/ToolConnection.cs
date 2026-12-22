@@ -79,7 +79,7 @@ internal sealed class ToolConnection : IAsyncDisposable
         }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new InvalidOperationException($"OpenCode did not offer the agent's functions to the model within {LimitSeconds} seconds. A permission rule that denies one of them hides it: {string.Join(", ", _names)}.", error);
+            throw new InvalidOperationException($"OpenCode did not offer the agent's functions to the model within {LimitSeconds} seconds. A permission rule that denies one of them hides it, and an agent that OpenCode does not know has none: {string.Join(", ", _names)}.", error);
         }
     }
 
@@ -148,14 +148,13 @@ internal sealed class ToolConnection : IAsyncDisposable
         static PermissionRule Rule(string action, PermissionEffect effect) => new() { Action = action, Resource = "*", Effect = effect };
     }
 
-    /// <summary>Whether the session's next model step has all functions, or cannot be prepared at all, which the run then reports.</summary>
+    /// <summary>Whether the session's next model step has all functions. A server that has not used the directory yet answers with none.</summary>
     private async Task<bool> OffersAsync(string sessionId, CancellationToken token)
     {
         var usage = await _client.Experimental.GetSessionContextUsageAsync(sessionId, new ExperimentalSessionContextUsageRequest { TopItems = 1 },
             cancellationToken: token).ConfigureAwait(false);
-        var prompt = usage.SessionContextUsage.Prompt;
-        var offered = prompt.Tools.Select(tool => tool.Label).ToHashSet(StringComparer.Ordinal);
-        return prompt.Source == SessionContextUsagePromptSource.Estimated || Array.TrueForAll(_names, offered.Contains);
+        var offered = usage.SessionContextUsage.Prompt.Tools.Select(tool => tool.Label).ToHashSet(StringComparer.Ordinal);
+        return Array.TrueForAll(_names, offered.Contains);
     }
 
     private async Task DeleteAsync(string helper)
