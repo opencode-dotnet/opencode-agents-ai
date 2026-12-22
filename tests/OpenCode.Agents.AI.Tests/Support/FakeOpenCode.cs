@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Permissions;
@@ -104,8 +106,8 @@ internal sealed class FakeOpenCode
         return client;
     }
 
-    public PermissionResponder Responder(Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest) =>
-        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, TimeSpan.FromHours(1));
+    public PermissionResponder Responder(Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest, ILogger? logger = null) =>
+        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
 
     public FormResponder Forms() => new(Client, SessionId, new SessionOwnership(Sessions, SessionId));
 

@@ -10,6 +10,7 @@ internal readonly record struct EventOrigin(double? Created, string? MessageId =
     {
         SessionStepStarted item => new(item.Created, item.Data.AssistantMessageId),
         SessionStepEnded item => new(item.Created, item.Data.AssistantMessageId),
+        SessionStepFailed item => new(item.Created, item.Data.AssistantMessageId),
         SessionTextStarted item => new(item.Created, item.Data.AssistantMessageId),
         SessionTextDelta item => new(item.Created, item.Data.AssistantMessageId),
         SessionTextEnded item => new(item.Created, item.Data.AssistantMessageId),

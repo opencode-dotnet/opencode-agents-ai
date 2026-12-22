@@ -110,25 +110,18 @@ public sealed class OpenCodeAgentRunEndTests
             "reconnect" => [TurnEvents.Connected()],
             _ => Array.Empty<IEvent>(),
         }, TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        if (source == "event")
+        {
+            // Somebody else was faster.
+            _fake.Sessions.GetSessionClient(sessionId).CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+                .Returns(new SessionFormCancelResponse { Status = 409, IsError = true, Error = new FormAlreadySettledError { Id = "form_question", Message = "already settled" } });
+        }
         await using var agent = Agent();
 
         await agent.RunAsync("hello");
 
         await _fake.Sessions.GetSessionClient(sessionId).Received(1).CancelFormAsync("form_question",
             Arg.Is<SessionFormCancelRequest>(request => request.Message == FormResponder.QuestionCancelledMessage), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
-    }
-
-    [Test]
-    public async Task RunAsync_Should_Go_On_When_Another_Client_Answered_Any_Other_Form()
-    {
-        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.FormCreated(TurnEvents.Form("form_login", question: false)), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
-        _fake.Session.CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(new SessionFormCancelResponse { Status = 409, IsError = true, Error = new FormAlreadySettledError { Id = "form_login", Message = "already settled" } });
-        await using var agent = Agent();
-
-        var response = await agent.RunAsync("hello");
-
-        await Assert.That(response.Text).IsEqualTo("answer");
     }
 
     [Test]

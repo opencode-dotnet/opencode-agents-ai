@@ -53,7 +53,7 @@ accepts the bytes, so this package writes no temporary file. Another link or a h
 before anything is sent. Content that records an agent's work, such as a tool call or its result, is not
 sent: a workflow passes it on with every earlier agent's messages. Without any text the prompt is empty,
 as in Microsoft's provider: the model goes on with what the session holds. A new session holds nothing,
-so the model's provider refuses it and the run fails.
+and the run fails when the model's provider refuses that.
 
 ### When a run ends
 
@@ -74,8 +74,8 @@ cannot miss it.
   does not tell which. The run waits the same two seconds for it. A notice that takes longer is missed.
 - The attribution goes by time and kind, as in the CLI, not by cause. The job of another client that
   starts in the same session during the run also counts, and so does a synthetic message that another
-  client sends while the run waits for a job. The message of a scheduled task or of a watched event does
-  not open the response.
+  client sends while the run waits for a job. The messages of scheduled tasks and watched events do not
+  open the response.
 
 Limit: OpenCode reports one end for everything that a session does without a pause. When another client
 queues a prompt while this run's turn is still going, OpenCode answers both and then reports one end. The
@@ -141,7 +141,7 @@ message, so the model continues without the action
   message lets the model continue. OpenCode applies a rejection also to the other open requests of
   the same step.
 - When the callback throws, is cancelled or returns nothing, the run rejects the request and throws
-  the callback's exception.
+  the callback's exception. A cancelled run does not wait for the callback.
 - A reply to a request that is no longer pending is ignored.
 
 Limit: the server owns the permissions. Every client that can reach it can also answer a request, and the
@@ -153,7 +153,7 @@ changes at the same moment one gets lost.
 Nobody is there to fill in a form, so the run does what the CLI does, for the same sessions as above:
 
 - A question of the agent is cancelled with a message, and the model goes on without an answer.
-- Any other form is cancelled and fails the run, unless another client answered it first.
+- Any other form is cancelled and fails the run, also when another client answered it first.
 
 Limit: a form that belongs to no session, such as an MCP server's own request for input, can come from
 any client's work. The run leaves it alone and waits until it is answered or the caller cancels. The CLI
@@ -168,8 +168,8 @@ client-hosted MCP connection, which each run opens and closes.
   connection's name before the function's. Each session has its own connection name, `app_` and ten
   characters made from the session ID, so concurrent runs do not mix. The updates show the function's
   own name.
-- Only the run's session and its subagents can call the functions. Another session in the directory
-  sees them while the run lasts and gets an error when it calls one.
+- Only the run's session and the sessions below it, its subagents, can call the functions. Another
+  session in the directory sees them while the run lasts and gets an error when it calls one.
 - The model gets text and images. A function that throws returns `Error: Function failed.`, and the
   exception goes to the log: its text can hold what the model must not see. A run that ends cancels the
   functions that still run.
@@ -197,21 +197,22 @@ The rules stay in the session. They also apply to its later runs and to its othe
 takes them over when it starts. One from before a rule was added cannot ask, so it is refused a function
 that requires approval.
 
-Limit: when a callback answers `always`, OpenCode saves that for the function in this session and does
-not ask again, also in a later run.
+Limit: when a callback answers `always`, OpenCode saves that for the project and the function's name. The
+name belongs to the session, so OpenCode does not ask again in it and its subagents, also in a later run.
 
 ### When the functions are ready
 
 A connection's functions reach the model 45 to 490 milliseconds after it opened, and OpenCode tells
 nobody when. The run reads the session's own prompt until it lists them, and only then sends the
-prompt. The read leaves nothing in the session. After ten seconds the run fails. A rule that denies one
-of the functions has the same effect, because OpenCode does not offer it then, and so has an agent name
-that OpenCode does not know.
+prompt. The read leaves nothing in the session. After ten seconds the run fails. That also happens when a
+rule of the OpenCode agent denies one of the functions, because OpenCode does not offer it then, and for an
+agent name that OpenCode does not know. A function that the session's own rules deny is not served, and the
+run does not wait for it.
 
 With Code Mode the run asks a short helper session instead, because Code Mode names the functions in a
 text that a continued session does not renew before its next step. The helper session has its own rules,
-so with Code Mode a denied function does not fail the run; the model just does not have it. The run
-deletes the helper session on success, failure and cancellation. A process that is killed in that moment
+so with Code Mode a rule of the OpenCode agent does not fail the run; the model just does not have the
+function. The run deletes the helper session on success, failure and cancellation. A process that is killed in that moment
 leaves it behind, and so does a deletion that fails, which the log reports. Its title is "Waiting for an
 agent's functions".
 

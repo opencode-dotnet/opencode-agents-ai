@@ -1,4 +1,4 @@
-using System.Runtime.ExceptionServices;
+using Microsoft.Extensions.Logging;
 using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
@@ -6,7 +6,8 @@ using OpenCode.Sdk.Models;
 namespace OpenCode.Agents.AI.Permissions;
 
 internal sealed class PermissionResponder(SessionsClient sessions, string sessionId, SessionOwnership ownership,
-    Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest, TimeSpan stopLimit)
+    Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest,
+    TimeSpan stopLimit, ILogger logger)
 {
     public const string NoHandlerMessage = "No permission handler is configured, so the request was rejected. Continue without this action.";
 
@@ -55,10 +56,11 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
         {
             try
             {
-                reply = await onPermissionRequest(request, cancellationToken).ConfigureAwait(false)
+                // A callback that waits for a person need not notice that the run was cancelled. Its late answer counts no more.
+                reply = await onPermissionRequest(request, cancellationToken).AsTask().WaitAsync(cancellationToken).ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The permission callback returned no reply.");
             }
-            catch (Exception error)
+            catch
             {
                 try
                 {
@@ -66,12 +68,12 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
                     using var limit = new CancellationTokenSource(stopLimit);
                     await ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, limit.Token).ConfigureAwait(false);
                 }
-                catch (Exception rejectionError)
+                catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
                 {
-                    throw new AggregateException(error, rejectionError);
+                    // The caller gets the reason why the callback gave no answer, and the run stops its work on the server.
+                    logger.StopFailed(error, request.SessionId);
                 }
 
-                ExceptionDispatchInfo.Capture(error).Throw();
                 throw;
             }
         }

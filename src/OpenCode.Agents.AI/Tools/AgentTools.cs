@@ -90,7 +90,7 @@ internal sealed class AgentTools
     }
 
     /// <summary>Whether OpenCode denies the action on Windows or elsewhere. The function then stays closed everywhere.</summary>
-    private static bool IsDenied(IReadOnlyList<PermissionRule> rules, string action) =>
+    public static bool IsDenied(IReadOnlyList<PermissionRule> rules, string action) =>
         LastMatch(rules, action, ignoreCase: true)?.Effect == PermissionEffect.Deny || LastMatch(rules, action, ignoreCase: false)?.Effect == PermissionEffect.Deny;
 
     private static PermissionRule? LastMatch(IReadOnlyList<PermissionRule> rules, string action, bool ignoreCase) =>

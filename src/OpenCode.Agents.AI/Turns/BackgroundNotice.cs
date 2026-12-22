@@ -12,8 +12,9 @@ internal static class BackgroundNotice
     public static bool Is(ISessionMessageInfo message) =>
         message is SessionMessageSynthetic synthetic && IsFromJob(synthetic.Metadata);
 
-    /// <summary>A scheduled task and a watched event arrive the same way, but they are not this prompt's work.</summary>
+    /// <summary>A scheduled task, the notice of its pause and a watched event arrive the same way, but they are not this prompt's work.</summary>
     private static bool IsFromJob(IReadOnlyDictionary<string, JsonElement>? metadata) =>
-        metadata is null || !metadata.TryGetValue("source", out var source)
-        || source.ValueKind != JsonValueKind.String || source.GetString() is not ("automation" or "console.watch");
+        metadata is null || (!metadata.ContainsKey("automation")
+            && (!metadata.TryGetValue("source", out var source) || source.ValueKind != JsonValueKind.String
+                || source.GetString() is not ("automation" or "console.watch")));
 }

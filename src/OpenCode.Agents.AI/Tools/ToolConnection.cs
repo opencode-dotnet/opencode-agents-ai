@@ -22,14 +22,13 @@ internal sealed class ToolConnection : IAsyncDisposable
     private readonly AgentTools _tools;
     private readonly string _sessionId;
     private readonly ILogger _logger;
-    private readonly string[] _names;
     private readonly CancellationTokenSource _lifetime;
     private IAsyncDisposable? _connection;
+    private string[] _names = [];
 
     private ToolConnection(OpenCodeClient client, AgentTools tools, string sessionId, ILogger logger, CancellationToken cancellationToken)
     {
         (_client, _tools, _sessionId, _logger) = (client, tools, sessionId, logger);
-        _names = [.. tools.Functions.Keys.Select(name => AgentTools.OfferedName(sessionId, name))];
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     }
 
@@ -79,7 +78,7 @@ internal sealed class ToolConnection : IAsyncDisposable
         }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new InvalidOperationException($"OpenCode did not offer the agent's functions to the model within {LimitSeconds} seconds. A permission rule that denies one of them hides it, and an agent that OpenCode does not know has none: {string.Join(", ", _names)}.", error);
+            throw new InvalidOperationException($"OpenCode did not offer the agent's functions to the model within {LimitSeconds} seconds. A rule of the OpenCode agent that denies one of them hides it, and an agent that OpenCode does not know has none: {string.Join(", ", _names)}.", error);
         }
     }
 
@@ -94,12 +93,17 @@ internal sealed class ToolConnection : IAsyncDisposable
             await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules }, cancellationToken: token).ConfigureAwait(false);
         }
 
+        // OpenCode does not offer a function that the session's rules deny, so the run neither serves it nor waits for it.
+        var open = _tools.Functions.Where(item => !AgentTools.IsDenied(rules, AgentTools.OfferedName(_sessionId, item.Key))).ToArray();
+        if (open.Length == 0) { return; }
+        _names = [.. open.Select(item => AgentTools.OfferedName(_sessionId, item.Key))];
+
         // Code Mode names the functions in a text that a continued session does not renew before its next step, so another session has to tell.
         var helper = AgentTools.UsesCodeMode(rules) ? $"ses_{Guid.NewGuid():N}" : null;
         try
         {
             if (helper is not null) { await CreateHelperAsync(helper, info.Location, token).ConfigureAwait(false); }
-            await ConnectAndWaitAsync(helper ?? _sessionId, info.Location, connect, token).ConfigureAwait(false);
+            await ConnectAndWaitAsync(open, helper ?? _sessionId, info.Location, connect, token).ConfigureAwait(false);
         }
         finally
         {
@@ -112,7 +116,8 @@ internal sealed class ToolConnection : IAsyncDisposable
     /// The one place that waits for the functions: the server offers them some time after the connection opened and
     /// tells nobody when, but the prompt of a session lists them.
     /// </summary>
-    private async Task ConnectAndWaitAsync(string probe, LocationPublicRef location, Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken token)
+    private async Task ConnectAndWaitAsync(KeyValuePair<string, AIFunction>[] functions, string probe, LocationPublicRef location,
+        Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken token)
     {
         // The server can still list the functions of the session's previous run, whose connection has just closed.
         for (var clock = Stopwatch.StartNew(); clock.Elapsed < PreviousRunLimit && await OffersAsync(probe, token).ConfigureAwait(false);)
@@ -124,7 +129,7 @@ internal sealed class ToolConnection : IAsyncDisposable
         {
             Name = AgentTools.ConnectionName(_sessionId),
             Location = new LocationSelector { Directory = location.Directory },
-            Tools = [.. _tools.Functions.Select(item => new ClientMcpTool
+            Tools = [.. functions.Select(item => new ClientMcpTool
             {
                 Name = item.Key,
                 Description = item.Value.Description,

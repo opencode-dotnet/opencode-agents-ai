@@ -214,10 +214,15 @@ public sealed class OpenCodeAgentTelemetryTests
         using var activity = telemetry.Start(Caller);
         await using var agent = new OpenCodeAgent(_fake.Client);
         var contents = new List<AIContent>();
+        var usageMessages = new List<string?>();
 
         var error = await CaptureFailureAsync(async () =>
         {
-            await foreach (var update in agent.RunStreamingAsync(Prompt)) { contents.AddRange(update.Contents); }
+            await foreach (var update in agent.RunStreamingAsync(Prompt))
+            {
+                contents.AddRange(update.Contents);
+                if (update.Contents.OfType<UsageContent>().Any()) { usageMessages.Add(update.MessageId); }
+            }
         });
 
         await Assert.That(error?.GetType()).IsEqualTo(row == "e" ? typeof(InvalidOperationException) : null);
@@ -244,6 +249,7 @@ public sealed class OpenCodeAgentTelemetryTests
         await Assert.That(usage.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedSource, CollectionOrdering.Matching);
         await Assert.That(usage.Select(item => (item.Details.InputTokenCount, item.Details.OutputTokenCount, item.Details.ReasoningTokenCount, item.Details.CachedInputTokenCount)))
             .IsEquivalentTo(expectedUsage, CollectionOrdering.Matching);
+        await Assert.That(usageMessages.Single()).IsEqualTo(row == "e" ? "msg_failed_live" : StepA);
         if (row == "g") { await Assert.That(contents[^2].GetType()).IsEqualTo(typeof(AIContent)); }
         await _fake.Session.Received(row == "e" ? 0 : 2)
             .ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());

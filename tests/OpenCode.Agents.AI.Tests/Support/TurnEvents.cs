@@ -65,8 +65,9 @@ internal static class TurnEvents
         Time = new SessionMessageSyntheticTime { Created = 0.5 },
     };
 
+    /// <summary>The notice that a scheduled task was paused has the task instead of a source.</summary>
     private static Dictionary<string, JsonElement> Source(string source) =>
-        new(StringComparer.Ordinal) { ["source"] = JsonSerializer.SerializeToElement(source) };
+        new(StringComparer.Ordinal) { [source == "paused" ? "automation" : "source"] = JsonSerializer.SerializeToElement(source) };
 
     public static IEvent Text(string delta, string sessionId = FakeOpenCode.SessionId, string assistantMessageId = "msg_assistant", long ordinal = 0) => new SessionTextDelta
     {

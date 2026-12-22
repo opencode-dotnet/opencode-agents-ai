@@ -137,7 +137,6 @@ public sealed class PermissionResponderTests
     public async Task RespondAsync_Should_Reject_Then_Propagate_Cancellation_When_The_Callback_Is_Cancelled()
     {
         using var cancellation = new CancellationTokenSource();
-        var failure = new OperationCanceledException(cancellation.Token);
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var tokens = new List<CancellationToken>();
         var target = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
@@ -148,7 +147,7 @@ public sealed class PermissionResponderTests
             using var registration = token.Register(() => cancelled.TrySetResult(true));
             entered.TrySetResult(true);
             await cancelled.Task;
-            throw failure;
+            throw new OperationCanceledException(token);
         });
 
         var outcome = CaptureFailureAsync(() => responder.RespondAsync(Request(sessionId: "ses_child"), cancellation.Token).AsTask());
@@ -156,7 +155,7 @@ public sealed class PermissionResponderTests
         {
             await Assert.That(await Task.WhenAny(entered.Task, outcome)).IsSameReferenceAs(entered.Task);
             await cancellation.CancelOnWorkerAsync();
-            await Assert.That(await outcome).IsSameReferenceAs(failure);
+            await Assert.That((await outcome as OperationCanceledException)?.CancellationToken).IsEqualTo(cancellation.Token);
         }
         finally
         {
@@ -175,21 +174,19 @@ public sealed class PermissionResponderTests
     }
 
     [Test]
-    public async Task RespondAsync_Should_Preserve_Both_Failures_When_Callback_Rejection_Fails()
+    public async Task RespondAsync_Should_Throw_The_Callbacks_Failure_And_Log_When_Its_Rejection_Fails()
     {
         using var cancellation = new CancellationTokenSource();
+        using var logger = new RecordingLogger();
         var callbackFailure = new OperationCanceledException(cancellation.Token);
         await cancellation.CancelOnWorkerAsync();
+        FailReply(_fake.Session, "per_1", new OpenCodeTransportException("rejection failed"));
+        var responder = _fake.Responder((_, _) => throw callbackFailure, logger);
 
-        var replyFailure = new OpenCodeTransportException("rejection failed");
-        FailReply(_fake.Session, "per_1", replyFailure);
-        var responder = _fake.Responder((_, _) => throw callbackFailure);
+        var error = await Assert.ThrowsAsync<OperationCanceledException>(async () => await responder.RespondAsync(Request(), cancellation.Token));
 
-        var error = await Assert.ThrowsAsync<AggregateException>(async () => await responder.RespondAsync(Request(), cancellation.Token));
-
-        await Assert.That(error!.InnerExceptions).Count().IsEqualTo(2); // ThrowsAsync proves the aggregate exists.
-        await Assert.That(error.InnerExceptions[0]).IsSameReferenceAs(callbackFailure);
-        await Assert.That(error.InnerExceptions[1]).IsSameReferenceAs(replyFailure);
+        await Assert.That(error).IsSameReferenceAs(callbackFailure);
+        await Assert.That(logger.Entries.Count).IsEqualTo(1);
         await _fake.Session.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         await Assert.That(Replies(_fake.Session).Length).IsEqualTo(1);
     }
@@ -480,14 +477,7 @@ public sealed class PermissionResponderTests
 
         var error = await CaptureFailureAsync(() => responder.ReconcileLocationAsync(_fake.Permissions, Location, cancellation.Token).AsTask());
 
-        if (stage == "rejection")
-        {
-            var aggregate = (await Assert.That(error).IsTypeOf<AggregateException>())!; // The assertion establishes the aggregate.
-            await Assert.That(aggregate.InnerExceptions).IsEquivalentTo(new Exception[] { failure, rejection }, CollectionOrdering.Matching);
-            await Assert.That(aggregate.InnerExceptions[0]).IsSameReferenceAs(failure);
-            await Assert.That(aggregate.InnerExceptions[1]).IsSameReferenceAs(rejection);
-        }
-        else { await Assert.That(error).IsSameReferenceAs(failure); }
+        await Assert.That(error).IsSameReferenceAs(failure);
         string[] expected = stage == "list" ? [] : ["first"];
         await Assert.That(callbacks).IsEquivalentTo(expected, CollectionOrdering.Matching);
         await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(expected, CollectionOrdering.Matching);

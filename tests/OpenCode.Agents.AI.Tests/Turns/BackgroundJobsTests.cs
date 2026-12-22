@@ -505,14 +505,11 @@ public sealed class BackgroundJobsTests
             waitToken = await entered.Task;
             await Assert.That(joined.Task.IsCompleted).IsFalse();
             _fake.Emit(TurnEvents.PermissionAsked("marker"));
-            await Assert.That(await Task.WhenAny(cancelledInCallback.Task, outcome)).IsSameReferenceAs(cancelledInCallback.Task);
             // The callback is still held, so the waiter's finally cannot cause this cancellation.
             await Assert.That(await cancelledInCallback.Task).IsTrue();
-            await Assert.That(await Task.WhenAny(joined.Task, outcome)).IsSameReferenceAs(joined.Task);
+            // The run does not wait for the held callback either.
+            await Assert.That((await outcome as OperationCanceledException)?.CancellationToken).IsEqualTo(cancellation.Token);
             await Assert.That(joined.Task.Status).IsEqualTo(TaskStatus.RanToCompletion);
-            foreach (var release in callbackReleases) { release.TrySetResult(true); }
-            var error = (await Assert.That(await outcome).IsTypeOf<OperationCanceledException>())!; // The assertion proves cancellation exists.
-            await Assert.That(error.CancellationToken).IsEqualTo(cancellation.Token);
         }
         finally
         {
@@ -523,7 +520,8 @@ public sealed class BackgroundJobsTests
             await outcome;
         }
 
-        await AssertMarkerReplyAsync(reply);
+        // A late approval counts no more.
+        await _fake.Session.Received(1).ReplyToPermissionAsync("marker", Arg.Is<SessionPermissionReplyRequest>(sent => sent.Decision == PermissionReply.Reject), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
 
     [Test]

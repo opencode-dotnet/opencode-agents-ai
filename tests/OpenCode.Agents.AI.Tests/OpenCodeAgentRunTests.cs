@@ -60,7 +60,8 @@ public sealed class OpenCodeAgentRunTests
     [Test]
     [Arguments("prompt")]
     [Arguments("rejection")]
-    public async Task RunAsync_Should_Not_Wait_For_A_Stuck_Server_When_Cancelled(string stuck)
+    [Arguments("callback")]
+    public async Task RunAsync_Should_Not_Wait_For_A_Stuck_Server_Or_Callback_When_Cancelled(string stuck)
     {
         using var cancellation = new CancellationTokenSource();
         var trace = ArrangeCancellationTrace();
@@ -70,22 +71,25 @@ public sealed class OpenCodeAgentRunTests
             _fake.Session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
                 .Returns(async call => { await cancellation.CancelOnWorkerAsync(); return await NeverAsync<SessionPromptResponse>(call.Arg<CancellationToken>()); });
         }
-        else
+        if (stuck == "rejection")
         {
             _fake.Session.ReplyToPermissionAsync("cancel", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
                 .Returns(call => NeverAsync<SessionPermissionReplyResponse>(call.Arg<CancellationToken>()));
         }
         await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
         {
-            OnPermissionRequest = async (_, token) => { await cancellation.CancelOnWorkerAsync(); throw new OperationCanceledException(token); },
+            OnPermissionRequest = async (_, token) =>
+            {
+                await cancellation.CancelOnWorkerAsync();
+                return stuck == "callback" ? await NeverAsync<SessionPermissionReplyRequest>(CancellationToken.None) : throw new OperationCanceledException(token);
+            },
         })
         { StopLimit = TimeSpan.FromMilliseconds(50) };
 
         var error = await CaptureFailureAsync(async () => await agent.RunAsync("hello", cancellationToken: cancellation.Token));
 
-        var cancelled = stuck == "prompt" ? error : (error as AggregateException)?.InnerExceptions[0];
-        await Assert.That((cancelled as OperationCanceledException)?.CancellationToken).IsEqualTo(cancellation.Token);
-        await Assert.That(trace[0]).IsEqualTo("cancel-inbox:" + PromptRequest().Id.Value);
+        await Assert.That((error as OperationCanceledException)?.CancellationToken).IsEqualTo(cancellation.Token);
+        await Assert.That(trace).Contains("cancel-inbox:" + PromptRequest().Id.Value);
 
         static async Task<T> NeverAsync<T>(CancellationToken token)
         {
@@ -169,16 +173,7 @@ public sealed class OpenCodeAgentRunTests
             await Assert.That(result.IsCompleted).IsFalse();
             foreach (var release in releases) { release.TrySetResult(true); }
             var error = await result;
-            if (rejectionFails)
-            {
-                var aggregate = await Assert.That(error).IsTypeOf<AggregateException>();
-                await Assert.That(aggregate?.InnerExceptions).IsEquivalentTo(new Exception[] { callerError, rejectionError }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
-            }
-            else
-            {
-                var cancelled = await Assert.That(error).IsTypeOf<OperationCanceledException>();
-                await Assert.That(cancelled?.CancellationToken).IsEqualTo(cancellation.Token);
-            }
+            await Assert.That((error as OperationCanceledException)?.CancellationToken).IsEqualTo(cancellation.Token);
             var expected = new List<string> { "callback", "reject-enter", "reject-exit", "cancel-inbox:" + PromptRequest().Id.Value };
             if (phase != "snapshot") { expected.AddRange(["interrupt", "jobs"]); }
             await Assert.That(trace).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
@@ -290,7 +285,7 @@ public sealed class OpenCodeAgentRunTests
         var updates = new List<AgentResponseUpdate>();
         var error = await CaptureRunFailureAsync(agent, updates, cancellation.Token);
 
-        await Assert.That(error).IsSameReferenceAs(callerError);
+        await AssertRunCancellationAsync(error, cancellation.Token);
         await Assert.That(joined.Task.Status).IsEqualTo(TaskStatus.RanToCompletion);
         await _fake.Session.Received(1).InterruptAsync(null, null, Arg.Any<CancellationToken>());
         await Assert.That(trace).IsEquivalentTo(["reject", "cancel-inbox:" + PromptRequest().Id.Value, "interrupt", "jobs"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
@@ -673,19 +668,22 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Surface_The_Sdk_Exception_And_Close_The_Bus_When_The_Prompt_Fails()
+    [Arguments(null, 1)]
+    [Arguments(504, 1)]
+    [Arguments(400, 0)]
+    public async Task RunAsync_Should_Surface_The_Sdk_Exception_And_Close_The_Bus_When_The_Prompt_Fails(int? status, int cleanups)
     {
-        var failure = new OpenCodeTransportException("prompt failed");
+        OpenCodeException failure = status is { } code ? new OpenCodeApiException("prompt failed", code, error: null, rawBody: null) : new OpenCodeTransportException("prompt failed");
         _fake.Session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<SessionPromptResponse>(failure));
         await using var agent = new OpenCodeAgent(_fake.Client);
 
-        var error = await Assert.ThrowsAsync<OpenCodeTransportException>(async () => await agent.RunAsync("hello"));
+        var error = await CaptureFailureAsync(async () => await agent.RunAsync("hello"));
 
         await Assert.That(error).IsSameReferenceAs(failure);
         await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
-        // The answer can be lost although the server took the prompt.
-        await _fake.Session.Received(1).CancelInboxAsync(Arg.Is<string>(id => id.StartsWith("msg_", StringComparison.Ordinal)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        // The answer can be lost although the server took the prompt, also behind a gateway.
+        await _fake.Session.Received(cleanups).CancelInboxAsync(Arg.Is<string>(id => id.StartsWith("msg_", StringComparison.Ordinal)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -1014,7 +1012,7 @@ public sealed class OpenCodeAgentRunTests
         void FinishSecondJob()
         {
             _fake.Jobs([]);
-            foreach (var (source, text) in new[] { ("automation", "SCHEDULED"), ("console.watch", "WATCHED"), ("subagent", "SECOND") })
+            foreach (var (source, text) in new[] { ("automation", "SCHEDULED"), ("console.watch", "WATCHED"), ("paused", "PAUSED"), ("subagent", "SECOND") })
             {
                 _fake.Emit(TurnEvents.Enqueued(text, source));
                 _fake.Emit(TurnEvents.Delivered(text));
@@ -1582,9 +1580,10 @@ public sealed class OpenCodeAgentRunTests
         }
         finally { await cancellation.CancelOnWorkerAsync(); await result; }
 
-        await Assert.That(joined.Task.Status).IsEqualTo(TaskStatus.RanToCompletion);
         var expected = new List<string>();
+        // The run does not wait for a cancelled callback, but for everything else that it started.
         if (phase == "callback") { expected.Add("reject"); }
+        else { await Assert.That(joined.Task.Status).IsEqualTo(TaskStatus.RanToCompletion); }
         expected.Add("cancel-inbox:" + PromptRequest().Id.Value);
         if (delivered) { expected.AddRange(["interrupt", "jobs"]); }
         await Assert.That(trace).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);

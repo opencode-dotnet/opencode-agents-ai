@@ -183,6 +183,22 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     }
 
     [Test]
+    [Arguments("*_get_weather", "get_stock")]
+    [Arguments("*", "")]
+    public async Task RunAsync_Should_Not_Serve_A_Function_That_The_Sessions_Rules_Deny(string denied, string served)
+    {
+        Offered([], [Prefix + "_get_stock"]);
+        ExistingRules(denied + "=deny");
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        await using var agent = Agent(Weather(), AIFunctionFactory.Create(() => 7, "get_stock"));
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("answer");
+        await Assert.That(string.Join(' ', _connected?.Tools.Select(tool => tool.Name) ?? [])).IsEqualTo(served);
+    }
+
+    [Test]
     [Arguments("offered")]
     [Arguments("creation failed")]
     [Arguments("failed")]
@@ -271,7 +287,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
     private static AIFunction Weather() => AIFunctionFactory.Create((string city) => "sunny in " + city, "get_weather", "The weather of a city.");
 
-    private OpenCodeAgent Agent(AIFunctionDeclaration tool) => new(_fake.Client, tools: [tool], loggerFactory: _logger)
+    private OpenCodeAgent Agent(params AIFunctionDeclaration[] tools) => new(_fake.Client, tools: tools, loggerFactory: _logger)
     {
         ConnectTools = options =>
         {

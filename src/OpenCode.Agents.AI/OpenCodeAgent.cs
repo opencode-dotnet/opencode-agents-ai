@@ -165,7 +165,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             Delivery = SessionInboxDelivery.Queue,
         }, cancellationToken).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
-        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, StopLimit);
+        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, StopLimit, _logger);
         var forms = new FormResponder(_client, sessionId, ownership);
         var mapper = new TurnEventMapper(Id, promptId, name => _tools.DisplayName(sessionId, name));
         var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
@@ -207,9 +207,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             var admission = await sending.ConfigureAwait(false);
             return new RunPrompt(sessionId, request.Id.Value!, admission.Prompt.Time.Created); // The caller of this method sets the id.
         }
-        catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException)
+        catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException or OpenCodeApiException { Status: >= 500 })
         {
-            // The server can have taken the prompt although its answer was lost. Its stored message then has the time.
+            // The server can have taken the prompt although its answer was lost, also behind a gateway. Its stored message then has the time.
             await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), StopLimit, _logger).CancelAsync(delivered: false).ConfigureAwait(false); // As above.
             cancellationToken.ThrowIfCancellationRequested();
             throw;
