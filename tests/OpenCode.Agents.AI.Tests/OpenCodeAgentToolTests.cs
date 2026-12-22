@@ -204,6 +204,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     [Arguments("failed")]
     [Arguments("cancelled")]
     [Arguments("left behind")]
+    [Arguments("failed after the connection")]
     public async Task RunAsync_Should_Wait_In_A_Helper_Session_For_Code_Mode_And_Delete_It(string scenario)
     {
         using var cancellation = new CancellationTokenSource();
@@ -222,6 +223,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
             _trace.Add("helper");
             if (scenario == "failed") { throw new OpenCodeTransportException("connection lost"); }
             if (scenario == "cancelled") { await cancellation.CancelOnWorkerAsync(); call.Arg<CancellationToken>().ThrowIfCancellationRequested(); }
+            if (scenario == "failed after the connection" && reads == 2) { throw new OpenCodeTransportException("connection lost"); }
             return FakeOpenCode.ContextUsage(++reads == 2 ? [] : [Prefix + "_get_weather"]); // The first one is the previous run's.
         });
         helper.RemoveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => scenario == "left behind"
@@ -236,11 +238,11 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
         await Assert.That(error?.GetType()).IsEqualTo(scenario switch
         {
-            "failed" or "creation failed" => typeof(OpenCodeTransportException),
+            "failed" or "creation failed" or "failed after the connection" => typeof(OpenCodeTransportException),
             "cancelled" => typeof(OperationCanceledException),
             _ => null,
         });
-        if (error is null) { await Assert.That(_trace).IsEquivalentTo(["helper", "helper", "connect", "helper", "close"], CollectionOrdering.Matching); }
+        if (error is null || scenario == "failed after the connection") { await Assert.That(_trace).IsEquivalentTo(["helper", "helper", "connect", "helper", "close"], CollectionOrdering.Matching); }
         await helper.Received(1).RemoveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Is<CancellationToken>(token => token.CanBeCanceled));
         await Assert.That(request?.Permissions.Value?.Select(rule => (rule.Action, rule.Effect))).IsEquivalentTo(
             [("*", PermissionEffect.Deny), (Prefix + "_*", PermissionEffect.Allow)], CollectionOrdering.Matching);
@@ -249,11 +251,11 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
     [Test]
     [Arguments(false, "is only a declaration")]
-    [Arguments(true, "Two tools have the name 'get_weather'")]
+    [Arguments(true, "Two tools have the name 'Get_weather'")]
     public async Task AsAIAgent_Should_Refuse_Tools_That_OpenCode_Cannot_Call(bool twice, string expected)
     {
         IList<AIFunctionDeclaration> tools = twice
-            ? [Weather(), AIFunctionFactory.Create(() => "", "get weather")]
+            ? [Weather(), AIFunctionFactory.Create(() => "", "Get weather")]
             : [AIFunctionFactory.CreateDeclaration("get_weather", "", JsonSerializer.SerializeToElement(new { }))];
 
         await Assert.That(() => _fake.Client.AsAIAgent(tools: tools)).Throws<ArgumentException>().WithMessageContaining(expected, StringComparison.Ordinal);

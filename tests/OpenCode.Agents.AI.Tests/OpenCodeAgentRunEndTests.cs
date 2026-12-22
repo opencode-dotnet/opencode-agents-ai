@@ -16,18 +16,23 @@ public sealed class OpenCodeAgentRunEndTests
     [Arguments("failed", "Session error: no such agent")]
     [Arguments("interrupted", "Session error: the session was interrupted before it took the prompt.")]
     [Arguments("missed", "Session error: no such agent")]
+    [Arguments("missed interruption", "Session error: the session was interrupted before it took the prompt.")]
     public async Task RunAsync_Should_Throw_And_Take_The_Prompt_Back_When_The_Session_Stops_Before_It(string end, string expected)
     {
         QueuedInbox();
         var error = new SessionStructuredError { Type = "agent", Message = "no such agent" };
-        if (end == "missed") { Stored([TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed, error)]); }
         _fake.OnPrompt(_ => end switch
         {
             "failed" => [TurnEvents.Failed("no such agent")],
             "interrupted" => [TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User)],
             _ => [TurnEvents.Connected()],
         });
-        if (end != "missed") { Stored([]); }
+        Stored(end switch
+        {
+            "missed" => [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed, error)],
+            "missed interruption" => [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Interrupted)],
+            _ => [],
+        });
         await using var agent = Agent(TimeSpan.Zero);
 
         await AssertRunFailsAsync(agent, expected);
@@ -84,6 +89,24 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
+    public async Task RunAsync_Should_Wait_For_The_Notice_Of_A_Cancelled_Job()
+    {
+        _fake.Jobs([TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 2, JobStatus.Cancelled)]);
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("waiting"), TurnEvents.Succeeded()]);
+        await using var agent = Agent();
+
+        var run = agent.RunAsync("hello");
+        await Task.WhenAny(run, Task.Delay(TimeSpan.FromMilliseconds(100)));
+        _fake.Jobs([]);
+        foreach (var current in new[] { TurnEvents.Enqueued("notice"), TurnEvents.Delivered("notice"), TurnEvents.Text("CANCELLED", assistantMessageId: "msg_answer"), TurnEvents.Succeeded() })
+        {
+            _fake.Emit(current);
+        }
+
+        await Assert.That((await run).Messages[^1].Text).IsEqualTo("CANCELLED");
+    }
+
+    [Test]
     public async Task RunAsync_Should_Return_The_Answer_When_Only_An_Earlier_Turn_Failed()
     {
         _fake.OnPrompt(prompt => [TurnEvents.Failed("earlier turn"), TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
@@ -125,14 +148,32 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Cancel_Any_Other_Form_And_Fail_The_Run()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Cancel_Any_Other_Form_And_Fail_The_Run(bool answered)
     {
+        _fake.Session.CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(answered
+            ? new SessionFormCancelResponse { Status = 409, IsError = true, Error = new FormAlreadySettledError { Id = "form_login", Message = "already settled" } }
+            : new SessionFormCancelResponse { Status = 204 });
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.FormCreated(TurnEvents.Form("form_login", question: false))]);
         await using var agent = Agent();
 
         await AssertRunFailsAsync(agent, "Session error: cancelled a request for input that this run cannot answer: Which one?");
         await _fake.Session.Received(1).CancelFormAsync("form_login", null, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         await _fake.Session.Received(1).InterruptAsync(null, null, Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Fail_When_A_Question_Cannot_Be_Cancelled()
+    {
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.FormCreated(TurnEvents.Form("form_question", question: true))]);
+        _fake.Session.CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionFormCancelResponse { Status = 500, IsError = true });
+        await using var agent = Agent();
+
+        var failure = await Assert.ThrowsAsync<OpenCodeApiException>(async () => await agent.RunAsync("hello"));
+
+        await Assert.That(failure?.Message).IsEqualTo("The cancellation of form 'form_question' failed with HTTP 500 (untyped).");
     }
 
     [Test]

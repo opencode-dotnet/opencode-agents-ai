@@ -61,9 +61,11 @@ public sealed class OpenCodeAgentRunTests
     [Arguments("prompt")]
     [Arguments("rejection")]
     [Arguments("callback")]
+    [Arguments("blocking callback")]
     public async Task RunAsync_Should_Not_Wait_For_A_Stuck_Server_Or_Callback_When_Cancelled(string stuck)
     {
         using var cancellation = new CancellationTokenSource();
+        var released = false;
         var trace = ArrangeCancellationTrace();
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.PermissionAsked("cancel")]);
         if (stuck == "prompt")
@@ -80,6 +82,12 @@ public sealed class OpenCodeAgentRunTests
         {
             OnPermissionRequest = async (_, token) =>
             {
+                if (stuck == "blocking callback")
+                {
+                    // Like Console.ReadLine, before the callback has returned its task.
+                    cancellation.CancelAfter(TimeSpan.FromMilliseconds(1));
+                    SpinWait.SpinUntil(() => Volatile.Read(ref released));
+                }
                 await cancellation.CancelOnWorkerAsync();
                 return stuck == "callback" ? await NeverAsync<SessionPermissionReplyRequest>(CancellationToken.None) : throw new OperationCanceledException(token);
             },
@@ -88,6 +96,7 @@ public sealed class OpenCodeAgentRunTests
 
         var error = await CaptureFailureAsync(async () => await agent.RunAsync("hello", cancellationToken: cancellation.Token));
 
+        Volatile.Write(ref released, true);
         await Assert.That((error as OperationCanceledException)?.CancellationToken).IsEqualTo(cancellation.Token);
         await Assert.That(trace).Contains("cancel-inbox:" + PromptRequest().Id.Value);
 
@@ -684,6 +693,7 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
         // The answer can be lost although the server took the prompt, also behind a gateway.
         await _fake.Session.Received(cleanups).CancelInboxAsync(Arg.Is<string>(id => id.StartsWith("msg_", StringComparison.Ordinal)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        await _fake.Session.DidNotReceive().InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
 
     [Test]

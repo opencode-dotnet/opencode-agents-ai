@@ -112,8 +112,9 @@ session would go on working unattended.
 All steps together get ten seconds. A step that fails does not replace the error that the caller already
 gets, and it is not repeated; the log says that the session can still be working. The caller's token does
 not go to the prompt request: a request that is cancelled halfway leaves open whether the server took the
-prompt. A cancelled run gives it ten seconds for the answer. When the answer is lost, the run takes the
-prompt back or interrupts its turn in the same way.
+prompt. A cancelled run gives it ten seconds for the answer. When the answer is lost, also behind a
+gateway, the run takes the prompt back or interrupts its turn in the same way. It misses a prompt that the
+server takes only afterwards.
 
 Limits:
 
@@ -142,6 +143,7 @@ message, so the model continues without the action
   the same step.
 - When the callback throws, is cancelled or returns nothing, the run rejects the request and throws
   the callback's exception. A cancelled run does not wait for the callback.
+- The run reads no events while the callback runs, so it notices only afterwards that the server is gone.
 - A reply to a request that is no longer pending is ignored.
 
 Limit: the server owns the permissions. Every client that can reach it can also answer a request, and the
@@ -153,7 +155,8 @@ changes at the same moment one gets lost.
 Nobody is there to fill in a form, so the run does what the CLI does, for the same sessions as above:
 
 - A question of the agent is cancelled with a message, and the model goes on without an answer.
-- Any other form is cancelled and fails the run, also when another client answered it first.
+- Any other form is cancelled and fails the run, also when another client answered it first. The run stops
+  the turn then; the CLI waits for its end.
 
 Limit: a form that belongs to no session, such as an MCP server's own request for input, can come from
 any client's work. The run leaves it alone and waits until it is answered or the caller cancels. The CLI
@@ -219,6 +222,8 @@ agent's functions".
 Limits:
 
 - OpenCode gives a function ten minutes.
+- A session in an OpenCode workspace does not get the functions, because the SDK's connection names only the
+  directory. The run then fails after ten seconds.
 - Two runs in one session at the same time share the instructions, the callbacks and, from the newest
   connection, the functions. Agents that differ in these need their own sessions, or one run after the
   other.

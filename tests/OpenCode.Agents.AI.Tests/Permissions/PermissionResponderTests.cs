@@ -176,14 +176,12 @@ public sealed class PermissionResponderTests
     [Test]
     public async Task RespondAsync_Should_Throw_The_Callbacks_Failure_And_Log_When_Its_Rejection_Fails()
     {
-        using var cancellation = new CancellationTokenSource();
         using var logger = new RecordingLogger();
-        var callbackFailure = new OperationCanceledException(cancellation.Token);
-        await cancellation.CancelOnWorkerAsync();
+        var callbackFailure = new InvalidOperationException("callback failed");
         FailReply(_fake.Session, "per_1", new OpenCodeTransportException("rejection failed"));
         var responder = _fake.Responder((_, _) => throw callbackFailure, logger);
 
-        var error = await Assert.ThrowsAsync<OperationCanceledException>(async () => await responder.RespondAsync(Request(), cancellation.Token));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await responder.RespondAsync(Request(), CancellationToken.None));
 
         await Assert.That(error).IsSameReferenceAs(callbackFailure);
         await Assert.That(logger.Entries.Count).IsEqualTo(1);
