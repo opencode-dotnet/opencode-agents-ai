@@ -56,4 +56,13 @@ public sealed class OpenCodeAgentOptions
 
     /// <summary>Gets or sets the callback that answers an OpenCode permission request.</summary>
     public Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? OnPermissionRequest { get; set; }
+
+    /// <summary>Gets or sets the callback that answers a form: a question of the agent, or another request for input.</summary>
+    /// <remarks>
+    /// Return null when nobody answers; the run then goes on. Without a callback, a question is cancelled and the run goes on, and any
+    /// other form fails the run. OpenCode checks the answer, and the run fails when it is refused. OpenCode does not fill in the
+    /// default of a field. A form of an MCP server belongs to no session. The callback gets it while this run calls a tool of that
+    /// server or runs a script in the form's directory; another run that does the same at that moment gets it too.
+    /// </remarks>
+    public Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? OnFormRequest { get; set; }
 }

@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging;
 using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
@@ -7,7 +6,7 @@ namespace OpenCode.Agents.AI.Permissions;
 
 internal sealed class PermissionResponder(SessionsClient sessions, string sessionId, SessionOwnership ownership,
     Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest,
-    TimeSpan stopLimit, ILogger logger)
+    CallerCallback callback)
 {
     public const string NoHandlerMessage = "No permission handler is configured, so the request was rejected. Continue without this action.";
 
@@ -55,29 +54,9 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
         if (onPermissionRequest is not null)
         {
             if (!await IsPendingAsync(request, cancellationToken).ConfigureAwait(false)) { return; }
-            try
-            {
-                // A callback that waits for a person, even one that blocks its thread, need not notice that the run was cancelled. Its late answer counts no more.
-                reply = await Task.Run(async () => await onPermissionRequest(request, cancellationToken).ConfigureAwait(false), cancellationToken)
-                    .WaitAsync(cancellationToken).ConfigureAwait(false)
-                    ?? throw new InvalidOperationException("The permission callback returned no reply.");
-            }
-            catch
-            {
-                try
-                {
-                    // Settlement must still be attempted after the caller cancels the callback.
-                    using var limit = new CancellationTokenSource(stopLimit);
-                    await ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, limit.Token).ConfigureAwait(false);
-                }
-                catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
-                {
-                    // The caller gets the reason why the callback gave no answer, and the run stops its work on the server.
-                    logger.StopFailed(error, request.SessionId);
-                }
-
-                throw;
-            }
+            reply = await callback.AskAsync(async (asked, token) => await onPermissionRequest(asked, token).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("The permission callback returned no reply."),
+                request, token => ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, token), cancellationToken).ConfigureAwait(false);
         }
 
         await ReplyAsync(request, reply, cancellationToken).ConfigureAwait(false);

@@ -7,7 +7,8 @@ namespace OpenCode.Agents.AI.Tools;
 /// <summary>The application's own functions, under the names that OpenCode gives them.</summary>
 internal sealed class AgentTools
 {
-    private const string CodeModeAction = "execute";
+    /// <summary>The tool of Code Mode, and the action of its permission: the model writes a script, which calls the other tools.</summary>
+    public const string CodeModeAction = "execute";
 
     /// <summary>
     /// OpenCode runs a scheduled script without anybody to ask, and then an ask rule for every resource counts as allowed.
@@ -115,6 +116,7 @@ internal sealed class AgentTools
     }
 
     /// <summary>OpenCode replaces the same characters in a tool's name.</summary>
-    private static string Normalize(string name) =>
+    /// <summary>Spells a name as OpenCode does in the name of a tool.</summary>
+    public static string Normalize(string name) =>
         string.Concat(name.Select(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_' or '-' ? c : '_'));
 }

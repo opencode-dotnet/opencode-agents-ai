@@ -106,6 +106,10 @@ internal sealed class FakeOpenCode
             .Returns(_ => new SessionFormListResponse { Status = 200, Forms = _forms.GetValueOrDefault(sessionId, []) });
         client.CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionFormCancelResponse { Status = 204 });
+        client.GetFormAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(call => new SessionFormResponse { Status = 200, Form = FormDetail(call.Arg<string>(), sessionId, new FormStatePending()) });
+        client.ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new SessionFormReplyResponse { Status = 204 });
         client.CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInboxCancelResponse { Status = 204 });
         client.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -122,9 +126,17 @@ internal sealed class FakeOpenCode
     }
 
     public PermissionResponder Responder(Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest, ILogger? logger = null) =>
-        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
+        new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, Callback(logger));
 
-    public FormResponder Forms() => new(Client, SessionId, new SessionOwnership(Sessions, SessionId));
+    public FormResponder Forms(Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? onFormRequest = null)
+    {
+        var ownership = new SessionOwnership(Sessions, SessionId);
+        return new(Client, SessionId, ownership, new FormOrigin(Client, SessionId, ownership), onFormRequest, Callback(logger: null));
+    }
+
+    public static FormDetail FormDetail(string id, string sessionId, IFormState state) => new() { Id = id, SessionId = sessionId, Title = "Which one?", Fields = [], State = state };
+
+    private static CallerCallback Callback(ILogger? logger) => new(SessionId, TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
 
     /// <summary>What the server answers for every directory that somebody asks for.</summary>
     public void Location(string directory, string projectId) =>
@@ -211,6 +223,8 @@ internal sealed class FakeOpenCode
             TurnEvents.StoredUser(promptId),
         ];
     }
+
+    public void Stored(string sessionId, IReadOnlyList<ISessionMessageInfo> messages) => _stored[sessionId] = [.. messages];
 
     private SessionMessageListResponse StoredMessages(string sessionId) => new()
     {

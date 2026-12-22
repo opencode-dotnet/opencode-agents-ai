@@ -179,8 +179,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             Delivery = SessionInboxDelivery.Queue,
         }, cancellationToken).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
-        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, StopLimit, _logger);
-        var forms = new FormResponder(_client, sessionId, ownership);
+        var callback = new CallerCallback(sessionId, StopLimit, _logger);
+        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback);
+        var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership), _options.OnFormRequest, callback);
         var mapper = new TurnEventMapper(Id, promptId, name => _tools.DisplayName(sessionId, name));
         var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
         var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, tags);
