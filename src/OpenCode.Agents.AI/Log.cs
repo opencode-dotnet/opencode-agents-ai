@@ -19,6 +19,6 @@ internal static partial class Log
     [LoggerMessage(5, LogLevel.Warning, "The run stopped early, but a request to stop its work on the server failed. The session '{Session}' can still be working.")]
     public static partial void StopFailed(this ILogger logger, Exception error, string session);
 
-    [LoggerMessage(6, LogLevel.Warning, "The MCP server '{Server}' is not usable, so the run goes on without its tools: {Error}")]
-    public static partial void McpServerNotUsable(this ILogger logger, string server, string error);
+    [LoggerMessage(6, LogLevel.Warning, "The MCP server '{Server}' {Problem}, so the run goes on without its tools. OpenCode's list of MCP servers has the reason.")]
+    public static partial void McpServerNotUsable(this ILogger logger, string server, string problem);
 }

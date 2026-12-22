@@ -61,14 +61,15 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
     {
         _fake.McpStatuses(
         [
-            new McpServer { Name = "crates", Status = new McpStatusFailed { Error = "spawn crates-server ENOENT" } },
+            new McpServer { Name = "crates", Status = new McpStatusFailed { Error = "Invalid MCP server URL: docs.example?key=secret" } },
             new McpServer { Name = "docs", Status = new McpStatusNeedsAuth { Error = "sign in first" } },
             new McpServer { Name = "ready", Status = new McpStatusConnected() },
+            new McpServer { Name = "CRATES", Status = new McpStatusFailed { Error = "another server for OpenCode" } },
             new McpServer { Name = "of-the-project", Status = new McpStatusFailed { Error = "not from this agent" } },
         ]);
         await using var agent = Agent(new OpenCodeAgentOptions
         {
-            McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["crates"] = Local, ["docs"] = Remote, ["ready"] = Local },
+            McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.OrdinalIgnoreCase) { ["crates"] = Local, ["docs"] = Remote, ["ready"] = Local },
         });
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
 
@@ -77,9 +78,31 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         await Assert.That(response.Text).IsEqualTo("answer");
         await Assert.That(_logger.Entries).IsEquivalentTo(
         [
-            (LogLevel.Warning, "The MCP server 'crates' is not usable, so the run goes on without its tools: spawn crates-server ENOENT"),
-            (LogLevel.Warning, "The MCP server 'docs' is not usable, so the run goes on without its tools: sign in first"),
+            (LogLevel.Warning, "The MCP server 'crates' could not start, so the run goes on without its tools. OpenCode's list of MCP servers has the reason."),
+            (LogLevel.Warning, "The MCP server 'docs' needs a sign-in, so the run goes on without its tools. OpenCode's list of MCP servers has the reason."),
         ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Wait_For_The_Other_Servers_When_The_Sdk_Refuses_A_Name()
+    {
+        var added = Task.FromResult(new ExperimentalMcpAddResponse { Status = 204 });
+        static async Task<ExperimentalMcpAddResponse> AddSlowlyAsync()
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+            return new ExperimentalMcpAddResponse { Status = 204 };
+        }
+
+        _fake.Experimental.AddMcpServerAsync("docs", Arg.Any<ExperimentalMcpAddRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => added = AddSlowlyAsync());
+        _fake.Experimental.When(client => client.AddMcpServerAsync("..", Arg.Any<ExperimentalMcpAddRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(_ => throw new NotSupportedException("a name with dots"));
+        await using var agent = Agent(new OpenCodeAgentOptions
+        {
+            McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["docs"] = Remote, [".."] = Local },
+        });
+
+        await Assert.That(async () => await agent.RunAsync("hello")).Throws<NotSupportedException>();
+        await Assert.That(added.IsCompleted).IsTrue();
     }
 
     private OpenCodeAgent Agent(OpenCodeAgentOptions options) => new(_fake.Client, options, loggerFactory: _logger);

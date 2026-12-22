@@ -165,9 +165,11 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
 - **An MCP server belongs to a directory:** OpenCode runs it on its own machine, and every session in the same
   directory can use it, also after your run. A server with the same name is replaced, so give different servers
   different names.
-- **When a server cannot start:** the run goes on without its tools and your logger gets a warning with the
-  reason. The next run does not try it again, unless you changed its configuration or restarted OpenCode.
-- **The first run can take longer,** because it waits until OpenCode has started the servers.
+- **When a server cannot start:** the run goes on without its tools and your logger gets a warning.
+  `client.McpServers.ListMcpServersAsync` returns the reason. The next run does not try it again, unless
+  you changed its configuration or restarted OpenCode.
+- **The first run can take longer,** because it waits until OpenCode has started the servers, one after
+  another.
 - **Skills and custom agents** are files in your project: `.opencode/skills/<name>/SKILL.md` and
   `.opencode/agents/<name>.md`. OpenCode finds them by itself. Set `Agent` to use one of your agents for the
   whole session.

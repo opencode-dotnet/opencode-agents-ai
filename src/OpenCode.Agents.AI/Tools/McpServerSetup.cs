@@ -18,21 +18,23 @@ internal static class McpServerSetup
         var info = await client.Sessions.GetSessionClient(sessionId).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         var location = new LocationSelector { Directory = info.Session.Location.Directory };
 #pragma warning disable OPENCODE001 // The SDK marks the call that adds an MCP server as experimental.
-        await Task.WhenAll(servers.Select(server => client.Experimental.AddMcpServerAsync(server.Key,
-            new ExperimentalMcpAddRequest { Config = server.Value, Location = location }, cancellationToken: cancellationToken))).ConfigureAwait(false);
+        // The lambda is async so that a name which the SDK refuses at once does not leave the other requests behind unobserved.
+        await Task.WhenAll(servers.Select(async server => await client.Experimental.AddMcpServerAsync(server.Key,
+            new ExperimentalMcpAddRequest { Config = server.Value, Location = location }, cancellationToken: cancellationToken).ConfigureAwait(false))).ConfigureAwait(false);
 #pragma warning restore OPENCODE001
 
         // The answer to the call above is a success even when the server could not start.
         var listed = await client.McpServers.ListMcpServersAsync(new McpListRequest { Location = location }, cancellationToken: cancellationToken).ConfigureAwait(false);
-        foreach (var server in listed.McpServers.Where(server => servers.ContainsKey(server.Name)))
+        foreach (var server in listed.McpServers.Where(server => servers.Keys.Contains(server.Name, StringComparer.Ordinal)))
         {
-            var error = server.Status switch
+            // Not OpenCode's own text: it can repeat the configured URL or the server's output, and with them a key.
+            var problem = server.Status switch
             {
-                McpStatusFailed failed => failed.Error,
-                McpStatusNeedsAuth needsAuth => needsAuth.Error,
+                McpStatusFailed => "could not start",
+                McpStatusNeedsAuth => "needs a sign-in",
                 _ => null,
             };
-            if (error is not null) { logger.McpServerNotUsable(server.Name, error); }
+            if (problem is not null) { logger.McpServerNotUsable(server.Name, problem); }
         }
     }
 }

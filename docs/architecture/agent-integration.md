@@ -191,10 +191,12 @@ session. This is a difference from Microsoft's provider, approved on 2026-12-22,
 - A server with the same name is replaced, also one from the OpenCode configuration. Two agents that use one
   directory need different names for different servers.
 - The run waits while OpenCode starts a new server, for a silent one longer than its startup timeout: 11
-  seconds with a timeout of 4. Several servers start at the same time.
+  seconds with a timeout of 4. OpenCode starts several new servers one after another, so their waits add up.
 - OpenCode reports success also when a server cannot start or needs a sign-in. The run reads the list
-  afterwards, logs a warning with OpenCode's reason, and goes on without those tools, as OpenCode's ACP adapter
-  does.
+  afterwards, logs a warning, and goes on without those tools, as OpenCode's ACP adapter does. The warning
+  leaves out OpenCode's reason, which can repeat the configured URL or the server's own output, and with them
+  a key. `client.McpServers.ListMcpServersAsync` returns it.
+- A session in an OpenCode workspace does not get the servers, because the SDK names only the directory.
 - The tools run without asking, like most of OpenCode's own tools, unless a permission rule such as `ask` on
   `docs_*` says otherwise.
 
@@ -270,8 +272,8 @@ Limits:
   directory. The run then fails after ten seconds.
 - When the model moves the session to another directory, which OpenCode offers for worktrees, the functions
   are gone until the next run.
-- Two runs in one session at the same time share the instructions, the callbacks and, from the newest
-  connection, the functions. Agents that differ in these need their own sessions, or one run after the
+- Two runs in one session at the same time share the agent, the model, the instructions, the callbacks and,
+  from the newest connection, the functions. Agents that differ in these need their own sessions, or one run after the
   other.
 - The caller gets the text of a function's result. An image reaches the model, but not the caller's
   `FunctionResultContent`; its `RawRepresentation` has it.
