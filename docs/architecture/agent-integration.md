@@ -150,6 +150,8 @@ Limits:
 
 - A request that a subagent of a continued session opened before the run is answered only after a
   reconnect. The CLI looks for such requests in the session itself only, too.
+- After a reconnect the run looks for open requests in the session's own directory. One from a subagent that
+  moved to another directory is missed when it was opened during the gap.
 - The server owns the permissions. Every client that can reach it can also answer a request, and the
   first answer counts. It can change a session's rules too; OpenCode replaces them as a whole, so of two
   changes at the same moment one gets lost.
