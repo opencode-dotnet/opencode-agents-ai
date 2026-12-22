@@ -354,7 +354,8 @@ Each run sets it, because another agent can have used the session in between. An
   subagents is not counted.
 - `FinishReason` is why a model step ended, on the same update as its usage. The response has the one of
   the last step. MAF spells `tool-calls` and `content-filter` with an underscore; every other reason,
-  `unknown` too, is passed on as OpenCode reports it.
+  `unknown` too, is passed on as OpenCode reports it. After `length` OpenCode lets the model go on, twice
+  in a row at most, so a complete answer ends with another reason.
 - `CreatedAt` is the time at which OpenCode recorded the event. Updates for a few
   short-lived events, such as a tool's progress, have none: the SDK exposes their time only per type.
 
