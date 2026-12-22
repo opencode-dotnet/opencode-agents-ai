@@ -227,7 +227,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
             : null;
     }
 
-    /// <summary>Whether <see cref="DataContent"/> takes the data URI. It throws for any other, and it does not copy the text of this one.</summary>
+    /// <summary>Whether the data URI has valid base64. <see cref="DataContent"/> throws when it is not valid.</summary>
     private static bool IsBase64Data(ReadOnlySpan<char> data)
     {
         const string encoding = ";base64";

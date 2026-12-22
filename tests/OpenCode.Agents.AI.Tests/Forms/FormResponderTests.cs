@@ -77,9 +77,10 @@ public sealed class FormResponderTests
             return Answer;
         });
 
-        var thrown = await Assert.That(async () => await responder.RespondAsync(TurnEvents.Form("frm_1", question: true), Directory, cancellation.Token)).ThrowsException();
+        var respond = async () => await responder.RespondAsync(TurnEvents.Form("frm_1", question: true), Directory, cancellation.Token);
 
-        await Assert.That(cancelled ? thrown is OperationCanceledException : ReferenceEquals(thrown, failure)).IsTrue();
+        if (cancelled) { await Assert.That((await Assert.ThrowsAsync<OperationCanceledException>(respond))?.CancellationToken).IsEqualTo(cancellation.Token); }
+        else { await Assert.That(await Assert.ThrowsAsync<InvalidOperationException>(respond)).IsSameReferenceAs(failure); }
         await _fake.Session.Received(1).CancelFormAsync("frm_1", null, OpenCodeRequestOptions.NoThrow, Arg.Is<CancellationToken>(token => !token.IsCancellationRequested));
     }
 
@@ -103,7 +104,9 @@ public sealed class FormResponderTests
     [Arguments("a script in the background", true)]
     [Arguments("another server's tool", false)]
     [Arguments("a finished tool", false)]
-    [Arguments("another directory", false)]
+    [Arguments("the server's tool in another directory", false)]
+    [Arguments("a script in the background in another directory", false)]
+    [Arguments("the server's tool in a session that is deleted meanwhile", false)]
     [Arguments("another session", false)]
     [Arguments("no callback", false)]
     public async Task RespondAsync_Should_Answer_An_Mcp_Servers_Form_Only_While_The_Run_Can_Have_Caused_It(string running, bool answered)
@@ -111,18 +114,25 @@ public sealed class FormResponderTests
         var global = _fake.AddSession("global", parentId: null);
         var caller = running switch { "the server's tool in a subagent" => "ses_child", "another session" => "ses_other", _ => FakeOpenCode.SessionId };
         if (caller != FakeOpenCode.SessionId) { _fake.AddSession(caller, caller == "ses_child" ? FakeOpenCode.SessionId : null); }
-        if (running == "a script in the background") { _fake.Jobs([new JobCodeMode { Id = "job_1", SessionId = FakeOpenCode.SessionId, Status = JobStatus.Running, Time = new JobTime { Started = 1 } }]); }
+        if (running.StartsWith("a script in the background", StringComparison.Ordinal)) { _fake.Scripts(TurnEvents.CodeModeJob("job_1", FakeOpenCode.SessionId, started: 1)); }
         else { _fake.Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal) { [caller] = new SessionActive { Type = "busy" } }); }
-        var name = running switch { "a script" => "execute", "another server's tool" => "docs2_ask", _ => "my_docs_ask" };
+        var name = running switch { "a script" => "execute", "another server's tool" => "my_docs2_ask", _ => "my_docs_ask" };
         var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         ISessionMessageToolState state = running == "a finished tool" ? new SessionMessageToolStateCompleted { Input = input, Content = [] } : new SessionMessageToolStateRunning { Input = input, Metadata = input };
         _fake.Stored(caller, [TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c1", name, state)])]);
         var form = TurnEvents.Form("frm_1", question: false, "global") with { Metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["server"] = JsonSerializer.SerializeToElement("my docs") } };
         var responder = running == "no callback" ? _fake.Forms(onFormRequest: null) : Responder(Answer);
 
-        await responder.RespondAsync(form, running == "another directory" ? "elsewhere" : Directory, CancellationToken.None);
+        if (running == "the server's tool in a session that is deleted meanwhile")
+        {
+            _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+                .Returns(new SessionResponse { Status = 404, IsError = true, Session = null!, Error = new SessionNotFoundError { SessionId = FakeOpenCode.SessionId, Message = "gone" } });
+        }
+
+        await responder.RespondAsync(form, running.EndsWith("another directory", StringComparison.Ordinal) ? "elsewhere" : Directory, CancellationToken.None);
 
         await Assert.That(_asked.Count).IsEqualTo(answered ? 1 : 0);
+        if (!answered) { await global.DidNotReceive().ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()); }
         await global.Received(answered ? 1 : 0).ReplyToFormAsync("frm_1", Answer,
             Arg.Is<OpenCodeRequestOptions>(options => options.ErrorBehavior == ErrorBehavior.NoThrow && options.Location!.Directory == Directory), Arg.Any<CancellationToken>());
         await global.DidNotReceive().CancelFormAsync(Arg.Any<string>(), Arg.Any<SessionFormCancelRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());

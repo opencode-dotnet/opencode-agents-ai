@@ -136,7 +136,7 @@ internal sealed class FakeOpenCode
 
     public static FormDetail FormDetail(string id, string sessionId, IFormState state) => new() { Id = id, SessionId = sessionId, Title = "Which one?", Fields = [], State = state };
 
-    private static CallerCallback Callback(ILogger? logger) => new(SessionId, TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
+    private static CallerCallback Callback(ILogger? logger) => new(TimeSpan.FromHours(1), logger ?? NullLogger.Instance);
 
     /// <summary>What the server answers for every directory that somebody asks for.</summary>
     public void Location(string directory, string projectId) =>
@@ -265,6 +265,12 @@ internal sealed class FakeOpenCode
         Experimental.ListJobsAsync(Arg.Is<ExperimentalJobListRequest>(request => sessionId == null
             || (request.SessionId == sessionId && request.Descendants == true)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new ExperimentalJobListResponse { Status = 200, Jobs = jobs });
+
+    /// <summary>The scripts that the server finds when it is asked for the running ones of the run's sessions.</summary>
+    public void Scripts(params IReadOnlyList<IJobInfo> scripts) =>
+        Experimental.ListJobsAsync(Arg.Is<ExperimentalJobListRequest>(request => request.SessionId == SessionId && request.Descendants == true
+            && request.Kind == JobKind.Codemode && request.Status == JobStatus.Running), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new ExperimentalJobListResponse { Status = 200, Jobs = scripts });
 #pragma warning restore OPENCODE001 // Experimental job snapshot arrangement ends here.
 
 #pragma warning disable OPENCODE001 // The SDK marks its read of a session's prompt as experimental.

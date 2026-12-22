@@ -224,10 +224,14 @@ var options = new OpenCodeAgentOptions
     OnFormRequest = (form, token) =>
     {
         var answer = new Dictionary<string, FormValue>();
-        foreach (var question in form.Fields.OfType<FormStringField>())
+        foreach (var field in form.Fields)
         {
-            Console.Write($"{question.Description ?? question.Title}: ");
-            answer[question.Key] = FormValue.FromText(Console.ReadLine() ?? "");
+            // This example asks for text only. Nobody answers any other form.
+            if (field is not FormStringField question) { return ValueTask.FromResult<SessionFormReplyRequest?>(null); }
+            Console.WriteLine(question.Description ?? question.Title);
+            foreach (var option in question.Options ?? []) { Console.WriteLine($"- {option.Label}"); }
+            var text = Console.ReadLine();
+            if (!string.IsNullOrEmpty(text)) { answer[question.Key] = FormValue.FromText(text); }
         }
 
         return ValueTask.FromResult<SessionFormReplyRequest?>(new SessionFormReplyRequest { Answer = answer });

@@ -4,10 +4,15 @@ using OpenCode.Sdk;
 namespace OpenCode.Agents.AI.Turns;
 
 /// <summary>Asks the application for an answer that OpenCode waits for.</summary>
-internal sealed class CallerCallback(string sessionId, TimeSpan stopLimit, ILogger logger)
+internal sealed class CallerCallback(TimeSpan stopLimit, ILogger logger)
 {
     /// <summary>Returns the callback's answer. When it gives none, declines the request on the server and throws the reason.</summary>
-    public async ValueTask<TReply> AskAsync<TRequest, TReply>(Func<TRequest, CancellationToken, ValueTask<TReply>> callback, TRequest request,
+    /// <param name="callback">The application's callback.</param>
+    /// <param name="request">What OpenCode asks.</param>
+    /// <param name="sessionId">The session that asks, for the log.</param>
+    /// <param name="decline">Declines the request on the server.</param>
+    /// <param name="cancellationToken">The run's token.</param>
+    public async ValueTask<TReply> AskAsync<TRequest, TReply>(Func<TRequest, CancellationToken, ValueTask<TReply>> callback, TRequest request, string sessionId,
         Func<CancellationToken, ValueTask> decline, CancellationToken cancellationToken)
     {
         try
@@ -18,19 +23,24 @@ internal sealed class CallerCallback(string sessionId, TimeSpan stopLimit, ILogg
         }
         catch
         {
-            try
-            {
-                // Settlement must still be attempted after the caller cancels the callback.
-                using var limit = new CancellationTokenSource(stopLimit);
-                await decline(limit.Token).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
-            {
-                // The caller gets the reason why the callback gave no answer, and the run stops its work on the server.
-                logger.StopFailed(error, sessionId);
-            }
-
+            await DeclineAsync(sessionId, decline).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    /// <summary>Declines a request whose run is about to fail. The caller gets that failure, so another one here is only logged.</summary>
+    public async ValueTask DeclineAsync(string sessionId, Func<CancellationToken, ValueTask> decline)
+    {
+        try
+        {
+            // It must still be attempted after the caller has cancelled the run.
+            using var limit = new CancellationTokenSource(stopLimit);
+            await decline(limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The run stops its work on the server next.
+            logger.StopFailed(error, sessionId);
         }
     }
 }

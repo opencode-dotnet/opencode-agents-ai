@@ -116,7 +116,6 @@ internal sealed class AgentTools
     }
 
     /// <summary>OpenCode replaces the same characters in a tool's name.</summary>
-    /// <summary>Spells a name as OpenCode does in the name of a tool.</summary>
     public static string Normalize(string name) =>
         string.Concat(name.Select(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_' or '-' ? c : '_'));
 }

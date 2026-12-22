@@ -56,7 +56,7 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
             if (!await IsPendingAsync(request, cancellationToken).ConfigureAwait(false)) { return; }
             reply = await callback.AskAsync(async (asked, token) => await onPermissionRequest(asked, token).ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The permission callback returned no reply."),
-                request, token => ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, token), cancellationToken).ConfigureAwait(false);
+                request, request.SessionId, token => ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, token), cancellationToken).ConfigureAwait(false);
         }
 
         await ReplyAsync(request, reply, cancellationToken).ConfigureAwait(false);

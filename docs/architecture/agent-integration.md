@@ -222,11 +222,15 @@ Limits:
 
 - Two runs that call the same MCP server in the same directory at the same moment both get the form. The first
   answer counts.
-- Without a callback, or when the form is not this run's, the run leaves the form alone and waits until somebody
-  answers it or the caller cancels. The CLI cancels it only on a server that it started itself.
+- The name of a tool is the server's name, an underscore and the tool's name. With two servers `docs` and
+  `docs_internal`, a call of the second one looks like a call of the first one too.
+- Without a callback, and in an OpenCode workspace, which the API cannot name there, the run leaves an MCP
+  server's form alone. It waits until somebody answers the form or the caller cancels. The CLI cancels it only
+  on a server that it started itself.
 - The run reads no events while the callback runs. It does not notice that another client has answered
   meanwhile, and the callback's late answer is ignored.
-- OpenCode's subagents may not ask questions unless a permission rule allows `question`.
+- OpenCode's own subagents, `general` and `explore`, may not ask questions unless a permission rule allows
+  `question`.
 
 ## The session's configuration
 

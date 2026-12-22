@@ -30,17 +30,31 @@ internal sealed class FormOrigin(OpenCodeClient client, string sessionId, Sessio
         var scripts = await client.Experimental.ListJobsAsync(
             new ExperimentalJobListRequest { SessionId = sessionId, Descendants = true, Kind = JobKind.Codemode, Status = JobStatus.Running },
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        return scripts.Jobs.OfType<JobCodeMode>().Any();
+        var sessions = scripts.Jobs.OfType<JobCodeMode>().Select(job => job.SessionId).Distinct(StringComparer.Ordinal).ToArray();
 #pragma warning restore OPENCODE001
+        foreach (var id in sessions)
+        {
+            if (await IsInAsync(client.Sessions.GetSessionClient(id), directory, cancellationToken).ConfigureAwait(false)) { return true; }
+        }
+
+        return false;
     }
 
     private static async ValueTask<bool> IsCallingAsync(SessionClient session, string prefix, string directory, CancellationToken cancellationToken)
     {
-        var info = await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (info.Session.Location.Directory != directory) { return false; }
+        if (!await IsInAsync(session, directory, cancellationToken).ConfigureAwait(false)) { return false; }
         var newest = await session.ListMessagesAsync(new SessionMessageListRequest { Limit = NewestMessages, Order = ListOrder.Descending },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return newest.Messages.OfType<SessionMessageAssistant>().SelectMany(message => message.Content).OfType<SessionMessageAssistantTool>()
             .Any(tool => tool.State is SessionMessageToolStateRunning && (tool.Name == AgentTools.CodeModeAction || tool.Name.StartsWith(prefix, StringComparison.Ordinal)));
+    }
+
+    private static async ValueTask<bool> IsInAsync(SessionClient session, string directory, CancellationToken cancellationToken)
+    {
+        var info = await session.GetAsync(OpenCodeRequestOptions.NoThrow, cancellationToken).ConfigureAwait(false);
+        // A subagent's session can be deleted while the form of another run is looked at.
+        if (info.Error is SessionNotFoundError) { return false; }
+        info.EnsureSettled("lookup of a session");
+        return info.Session.Location.Directory == directory;
     }
 }

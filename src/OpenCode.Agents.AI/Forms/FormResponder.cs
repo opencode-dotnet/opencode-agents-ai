@@ -33,7 +33,10 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
     }
 
     /// <param name="form">The form that somebody has to answer.</param>
-    /// <param name="directory">The directory that the form came from. OpenCode finds a form without a session only through it.</param>
+    /// <param name="directory">
+    /// The directory that the form came from, or null when it is not known or in an OpenCode workspace. OpenCode finds a form without a
+    /// session only through it, and its API takes no workspace there.
+    /// </param>
     /// <param name="cancellationToken">The run's token.</param>
     public async ValueTask RespondAsync(FormInfo form, string? directory, CancellationToken cancellationToken)
     {
@@ -59,7 +62,7 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
         }
 
         if (!await IsPendingAsync(form, options, cancellationToken).ConfigureAwait(false)) { return; }
-        var reply = await callback.AskAsync(onFormRequest, form, token => CancelAsync(form, message: null, options, token), cancellationToken).ConfigureAwait(false);
+        var reply = await callback.AskAsync(onFormRequest, form, form.SessionId, token => CancelAsync(form, message: null, options, token), cancellationToken).ConfigureAwait(false);
         if (reply is null) { await CancelAsync(form, question ? QuestionUnansweredMessage : null, options, cancellationToken).ConfigureAwait(false); }
         else { await ReplyAsync(form, reply, options, cancellationToken).ConfigureAwait(false); }
     }
@@ -69,7 +72,7 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
         var response = await client.Sessions.GetSessionClient(form.SessionId).ReplyToFormAsync(form.Id, reply, options, cancellationToken).ConfigureAwait(false);
         if (response.Error is FormInvalidAnswerError refused)
         {
-            await CancelAsync(form, message: null, options, cancellationToken).ConfigureAwait(false);
+            await callback.DeclineAsync(form.SessionId, token => CancelAsync(form, message: null, options, token)).ConfigureAwait(false);
             throw new InvalidOperationException($"OpenCode refused the answer to the form '{form.Title}': {refused.Message}");
         }
 

@@ -11,7 +11,7 @@ public static class OpenCodeClientExtensions
 {
     /// <summary>Creates an <see cref="AIAgent"/> for an OpenCode client.</summary>
     /// <param name="client">The <see cref="OpenCodeClient"/> to use for the agent.</param>
-    /// <param name="options">The session configuration, tools, instructions and permission callback of the agent.</param>
+    /// <param name="options">The session configuration, tools, instructions and callbacks of the agent.</param>
     /// <param name="ownsClient">Whether the agent owns the client and should dispose it. Default is false.</param>
     /// <param name="id">The unique identifier for the agent.</param>
     /// <param name="name">The name of the agent.</param>
