@@ -84,7 +84,7 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt, T
     {
         await client.Sessions.GetSessionClient(sessionId).InterruptAsync(cancellationToken: token).ConfigureAwait(false);
         return sessionId;
-    });
+    }, sessionId);
 
     private Task<string?> WaitAsync(string sessionId, CancellationToken round) => AttemptAsync(async () =>
     {
@@ -100,20 +100,20 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt, T
             // Another session was idle first. When the time is up instead, the next request reports it.
             return sessionId;
         }
-    });
+    }, sessionId);
 
     /// <summary>A report of a stopped subagent that no turn took would get an answer of its own before the session's next prompt.</summary>
     private Task WithdrawReportsAsync(HashSet<string> sessions, CancellationToken token) => Task.WhenAll(sessions.Select(async id =>
     {
         var session = client.Sessions.GetSessionClient(id);
-        var queued = await AttemptAsync(() => session.ListInboxAsync(cancellationToken: token)).ConfigureAwait(false);
+        var queued = await AttemptAsync(() => session.ListInboxAsync(cancellationToken: token), id).ConfigureAwait(false);
         foreach (var report in queued?.Inbox.OfType<SessionInboxSynthetic>().Where(item => BackgroundNotice.IsStoppedSubagent(item, sessions)) ?? [])
         {
-            await AttemptAsync(() => session.CancelInboxAsync(report.Id, cancellationToken: token)).ConfigureAwait(false);
+            await AttemptAsync(() => session.CancelInboxAsync(report.Id, cancellationToken: token), id).ConfigureAwait(false);
         }
     }));
 
-    private async Task<T?> AttemptAsync<T>(Func<Task<T>> step) where T : class
+    private async Task<T?> AttemptAsync<T>(Func<Task<T>> step, string? sessionId = null) where T : class
     {
         try
         {
@@ -122,7 +122,7 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt, T
         catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
         {
             // The caller already gets the reason why the run stopped, and the next steps still run. What does not exist needs no stop.
-            if (error is not OpenCodeApiException { Status: 404 }) { logger.StopFailed(error, prompt.SessionId); }
+            if (error is not OpenCodeApiException { Status: 404 }) { logger.StopFailed(error, sessionId ?? prompt.SessionId); }
             return null;
         }
     }

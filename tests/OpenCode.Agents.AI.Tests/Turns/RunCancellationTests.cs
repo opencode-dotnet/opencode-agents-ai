@@ -68,7 +68,7 @@ public sealed class RunCancellationTests : IDisposable
     [Arguments("old-child", null, "")]
     [Arguments("child", null, "interrupt:child wait:child active interrupt wait:ses_test active")]
     [Arguments("child", "interrupt:child", "interrupt:child active")]
-    [Arguments("child", "wait:child", "interrupt:child wait:child active interrupt wait:ses_test active")]
+    [Arguments("child", "wait:child", "interrupt:child wait:child active")]
     [Arguments("child", "active", "")]
     public async Task CancelAsync_Should_Stop_The_Subagents_That_Work_Without_A_Job(string? working, string? failure, string expected)
     {
@@ -78,8 +78,11 @@ public sealed class RunCancellationTests : IDisposable
 #pragma warning disable OPENCODE001 // The SDK marks its session wait as experimental.
         _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
-            _active.TryRemove(call.Arg<string>(), out _);
-            if (call.Arg<string>() != FakeOpenCode.SessionId) { _active[FakeOpenCode.SessionId] = Running(); }
+            if ("wait:" + call.Arg<string>() != failure)
+            {
+                _active.TryRemove(call.Arg<string>(), out _);
+                if (call.Arg<string>() != FakeOpenCode.SessionId) { _active[FakeOpenCode.SessionId] = Running(); }
+            }
             return Record("wait:" + call.Arg<string>(), new ExperimentalSessionWaitResponse { Status = 204 }, call.Arg<CancellationToken>());
         });
 #pragma warning restore OPENCODE001
@@ -88,6 +91,7 @@ public sealed class RunCancellationTests : IDisposable
 
         await Assert.That(string.Join(' ', _trace)).IsEqualTo((string.Join(' ', Steps) + " " + expected).TrimEnd());
         await Assert.That(_logger.Entries.Count).IsEqualTo(failure is null ? 0 : 1);
+        if (failure is not null) { await Assert.That(_logger.Entries[0].Message).Contains(failure == "active" ? "'ses_test'" : "'child'"); }
     }
 
     /// <summary>OpenCode's wait goes on into the turn that a report starts, so the parent's own wait would last as long as that turn.</summary>
@@ -103,12 +107,7 @@ public sealed class RunCancellationTests : IDisposable
         _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
             var id = call.Arg<string>();
-            if (id == FakeOpenCode.SessionId && Interlocked.Increment(ref parentWaits) == 1)
-            {
-                var endless = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                using var registration = call.Arg<CancellationToken>().Register(() => endless.TrySetCanceled(call.Arg<CancellationToken>()));
-                await endless.Task;
-            }
+            if (id == FakeOpenCode.SessionId && Interlocked.Increment(ref parentWaits) == 1) { await HoldAsync<bool>(call.Arg<CancellationToken>()); }
             _active.TryRemove(id, out _);
             return new ExperimentalSessionWaitResponse { Status = 204 };
         });
@@ -161,6 +160,30 @@ public sealed class RunCancellationTests : IDisposable
         await Cancellation().CancelAsync(delivered: true, ["child"]);
 
         await Assert.That(_trace.Skip(Steps.Length)).IsEquivalentTo(["cancel-inbox:stopped", "cancel-inbox:nested"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task CancelAsync_Should_Give_Up_When_The_Time_Is_Up()
+    {
+        ArrangeSweep();
+        ArrangeSubagent("child");
+        _active["child"] = Running();
+#pragma warning disable OPENCODE001 // The SDK marks its session wait as experimental.
+        _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(call => HoldAsync<ExperimentalSessionWaitResponse>(call.Arg<CancellationToken>()));
+#pragma warning restore OPENCODE001
+
+        await Cancellation(limit: TimeSpan.FromMilliseconds(200)).CancelAsync(delivered: true, ["child"]);
+
+        await Assert.That(_trace.Skip(Steps.Length)).IsEquivalentTo(["interrupt:child"], CollectionOrdering.Matching);
+        await Assert.That(_logger.Entries.Count).IsEqualTo(1);
+    }
+
+    private static async Task<T> HoldAsync<T>(CancellationToken token)
+    {
+        var endless = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = token.Register(() => endless.TrySetCanceled(token));
+        return await endless.Task;
     }
 
     private static SessionInboxSynthetic Report(string id, string childId, string state, string source = "subagent") => TurnEvents.QueuedWake(id, FakeOpenCode.SessionId) with
