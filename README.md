@@ -216,8 +216,6 @@ activity. With no current activity or no input text, it adds no tags.
 
 ## Build & Test Matrix
 
-The table lists the provider test targets. Each platform also runs the tooling tests on `net10.0`.
-
 | Category | Platform/Type | Status | Description |
 |----------|---------------|--------|-------------|
 | **🔧 Build** | Cross-Platform | [![CI](https://github.com/opencode-dotnet/opencode-agents-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/opencode-dotnet/opencode-agents-ai/actions/workflows/ci.yml) | Matrix: Windows, Linux, macOS |

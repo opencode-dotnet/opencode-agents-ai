@@ -15,9 +15,9 @@ as GitHub Issues in this repository; there is no project board. No date is promi
 reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
 
 The [quality gates](engineering/quality-gates.md) cover the public API of every shipped asset,
-analyzers, formatting, Slopwatch, three clone baselines and package validation. The repository
-has dependency review, contribution files and three-OS CI. Changes land on `master` through
-the merge queue, which requires `CI result` (`engineering/workflow.md`).
+analyzers, formatting, Slopwatch, duplicated code and package validation. The repository has
+dependency review, contribution files and three-OS CI. Changes land on `master` through the merge
+queue, which requires `CI result` (`engineering/workflow.md`).
 
 ## Next
 
