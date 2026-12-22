@@ -192,7 +192,8 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   `checks: write`, which the test reporter needs to publish its check run; a superseded pull request
   run is cancelled, while each default-branch push has a per-commit concurrency group so a newer commit
   does not cancel its pending or running workflow; every job has a bounded timeout. The .NET SDK is set
-  up from `global.json` and each job logs the version that resolved. Steps run in `pwsh` and check
+  up from `global.json` and each job logs the version that resolved. The jobs that run tests also install the
+  .NET 10 runtime, which that SDK does not bring. Steps run in `pwsh` and check
   every command's exit code. Job bounds are 5 minutes for classification, 30 for lint, 55 for each
   build/test leg, 20 for the server tests and 5 for the aggregate check.
 - **Artifacts.** Each build/test leg uploads `artifacts/test-results/**` with `if: always()`, an
