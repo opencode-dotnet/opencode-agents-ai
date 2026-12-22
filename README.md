@@ -221,6 +221,25 @@ on without an answer. Any other request for input, such as a sign-in form, is ca
 the run. An MCP server's own form can belong to no session; the run leaves it to other clients and
 waits for it.
 
+### Show an image that a tool returned
+
+A tool's `Result` is its text. Its images and files are in the `Files` of the same result:
+
+```csharp
+foreach (var result in response.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>())
+{
+    if (result.AdditionalProperties?["Files"] is IReadOnlyList<AIContent> files)
+    {
+        foreach (var image in files.OfType<DataContent>())
+        {
+            await File.WriteAllBytesAsync("screenshot.png", image.Data.ToArray());
+        }
+    }
+}
+```
+
+A file that OpenCode names with a link instead of its bytes is a `UriContent`.
+
 ### Usage and cost
 
 `response.Usage` counts cached input and cache writes as input, and reasoning as output. Each
