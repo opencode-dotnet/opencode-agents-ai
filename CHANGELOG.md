@@ -12,6 +12,8 @@ Each released version links straight to its GitHub Release tag.
   does not come back. A run that is cancelled, abandoned or failed stops its work on the server.
 - A question of the agent is cancelled and the model goes on without an answer. Any other form is
   cancelled and fails the run.
+- A tool's result is its text, and its images and files are in `AdditionalProperties["Files"]` of the
+  `FunctionResultContent`.
 - The usage follows Microsoft Agent Framework's counting, and each message has its step's cost. The
   response's `FinishReason` is the one of the last model step.
 - A run refuses a `ContinuationToken`, because the agent never gives one.

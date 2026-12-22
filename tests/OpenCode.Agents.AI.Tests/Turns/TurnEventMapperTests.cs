@@ -75,6 +75,63 @@ public sealed class TurnEventMapperTests
     }
 
     [Test]
+    [Arguments("live")]
+    [Arguments("stored")]
+    [Arguments("live failure")]
+    [Arguments("stored failure")]
+    public async Task Map_And_Reconcile_Should_Give_The_Files_Of_A_Tool_Beside_Its_Text(string source)
+    {
+        IToolContent[] files =
+        [
+            new ToolTextContent { Text = "read" }, new ToolFileContent { Uri = "data:image/png;base64,aGk=", Mime = "image/png", Name = "shot.png" },
+            new ToolFileContent { Uri = "media:abc", Mime = "image/png" }, new ToolFileContent { Uri = "file:///srv/a.pdf", Mime = "application/pdf" },
+        ];
+        var succeeded = (SessionToolSuccess)TurnEvents.ToolSucceeded("c1", "");
+        var failed = (SessionToolFailed)TurnEvents.ToolFailed("c1", "read");
+        var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        var error = new SessionStructuredError { Type = "tool_error", Message = "read" };
+
+        var update = source switch
+        {
+            "live" => _mapper.Map(succeeded with { Data = succeeded.Data with { Content = files } }),
+            "live failure" => _mapper.Map(failed with { Data = failed.Data with { Content = files } }),
+            "stored" => _mapper.Reconcile([TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c1", "read", new SessionMessageToolStateCompleted { Input = input, Content = files })])])[^1],
+            _ => _mapper.Reconcile([TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c1", "read", new SessionMessageToolStateError { Input = input, Error = error, Content = files })])])[^1],
+        };
+
+        var result = (FunctionResultContent)update.Contents.Single();
+        await Assert.That(result.Result).IsEqualTo("read");
+        var given = result.AdditionalProperties?["Files"] as IReadOnlyList<AIContent>;
+        await Assert.That((given ?? []).Select(file => file is DataContent data ? $"{data.Uri} {data.MediaType} {data.Name}" : $"{((UriContent)file).Uri.AbsoluteUri} {((UriContent)file).MediaType}"))
+            .IsEquivalentTo(["data:image/png;base64,aGk= image/png shot.png", "media:abc image/png", "file:///srv/a.pdf application/pdf"], CollectionOrdering.Matching);
+        await Assert.That(update.AdditionalProperties).IsNull(); // The message must not have a second copy of the bytes.
+    }
+
+    [Test]
+    [Arguments("data:image/png;base64,not base64", "image/png")]
+    [Arguments("data:x", "image/png")]
+    [Arguments("data:image/png;base64,aGk", "image/png")]
+    [Arguments("data:text/plain,note;base64,aGk=", "text/plain")]
+    [Arguments("data:image;base64,aGk=", "image/png")]
+    [Arguments(" data:image/png;base64,aGk=", "image/png")]
+    [Arguments("not a uri", "image/png")]
+    [Arguments("/srv/a.pdf", "application/pdf")]
+    [Arguments(@"C:\srv\a.pdf", "application/pdf")]
+    [Arguments("https://example.com/a.png", "no media type")]
+    public async Task Map_Should_Leave_A_File_Out_That_The_Framework_Cannot_Describe(string address, string mime)
+    {
+        var succeeded = (SessionToolSuccess)TurnEvents.ToolSucceeded("c1", "");
+
+        IToolContent[] files = [new ToolFileContent { Uri = address, Mime = mime }, new ToolFileContent { Uri = "data:image/gif;base64,aGk=", Mime = "image/gif" }];
+
+        var result = (FunctionResultContent)_mapper.Map(succeeded with { Data = succeeded.Data with { Content = files } }).Contents.Single();
+
+        var given = result.AdditionalProperties?["Files"] as IReadOnlyList<AIContent>;
+        await Assert.That((given ?? []).OfType<DataContent>().Select(file => file.MediaType)).IsEquivalentTo(["image/gif"]);
+        await Assert.That(given?.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Map_Should_Return_A_Function_Result_With_The_Error_Message_When_It_Fails()
     {
         var failed = TurnEvents.ToolFailed("c1", "command failed");

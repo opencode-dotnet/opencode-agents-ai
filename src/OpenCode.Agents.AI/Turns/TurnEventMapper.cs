@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Agents.AI;
@@ -10,6 +11,9 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
 {
     /// <summary>What a model step cost, in dollars; the update with its token usage carries it into the step's message.</summary>
     internal const string CostKey = "Cost";
+
+    /// <summary>The images and files that a tool returned beside its text; the result's own properties have them.</summary>
+    private const string FilesKey = "Files";
 
     private readonly Dictionary<(string MessageId, string CallId), string> _toolNames = [];
     private readonly Dictionary<(string MessageId, string CallId), string> _openCalls = [];
@@ -120,9 +124,9 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
             case SessionToolCalled { Data: var data }:
                 return Call((data.AssistantMessageId, data.Id), data.Input);
             case SessionToolSuccess { Data: var data }:
-                return Result((data.AssistantMessageId, data.Id), ToolText(data.Content));
+                return Result((data.AssistantMessageId, data.Id), ToolText(data.Content), data.Content);
             case SessionToolFailed { Data: var data }:
-                return Result((data.AssistantMessageId, data.Id), data.Error.Message);
+                return Result((data.AssistantMessageId, data.Id), data.Error.Message, data.Content);
             case SessionStepEnded { Data: var data }:
                 return Usage(data.AssistantMessageId, data.Tokens, data.Cost);
             case SessionStepFailed { Data: { Tokens: { } tokens } data }:
@@ -173,12 +177,12 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
                 break;
             case SessionMessageToolStateCompleted completed:
                 yield return Call(key, completed.Input);
-                yield return Result(key, ToolText(completed.Content));
+                yield return Result(key, ToolText(completed.Content), completed.Content);
                 break;
             case SessionMessageToolStateError error:
                 // A tool that failed while its input streamed never ran, so no call was ever made.
                 if (tool.Time.Ran is not null) { yield return Call(key, error.Input); }
-                yield return Result(key, error.Error.Message);
+                yield return Result(key, error.Error.Message, error.Content);
                 break;
         }
     }
@@ -192,14 +196,55 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
             input.ToDictionary(item => item.Key, item => (object?)item.Value, StringComparer.Ordinal));
     }
 
-    private FunctionResultContent? Result((string MessageId, string CallId) key, string result)
+    private FunctionResultContent? Result((string MessageId, string CallId) key, string result, IReadOnlyList<IToolContent>? content)
     {
         if (!_results.Add(key)) { return null; }
         _openCalls.Remove(key);
-        return new FunctionResultContent(key.CallId, result);
+        var files = (content ?? []).OfType<ToolFileContent>().Select(ToolFile).OfType<AIContent>().ToArray();
+        return new FunctionResultContent(key.CallId, result)
+        {
+            AdditionalProperties = files.Length > 0 ? new() { [FilesKey] = files } : null,
+        };
     }
 
     private string Display(string name) => displayName?.Invoke(name) ?? name;
+
+    /// <summary>
+    /// Returns null for a file without a valid media type, and for an address that is neither base64 data nor an absolute URI: a
+    /// plugin's tool can give any text there. The original of the result has every file.
+    /// </summary>
+    private static AIContent? ToolFile(ToolFileContent file)
+    {
+        if (!MediaTypeHeaderValue.TryParse(file.Mime, out _)) { return null; }
+        if (file.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return IsBase64Data(file.Uri.AsSpan("data:".Length)) ? new DataContent(file.Uri, file.Mime) { Name = file.Name } : null;
+        }
+
+        // Without its scheme it is a path, which counts as absolute on some systems only.
+        return Uri.TryCreate(file.Uri, UriKind.Absolute, out var address) && file.Uri.StartsWith(address.Scheme + ":", StringComparison.OrdinalIgnoreCase)
+            ? new UriContent(address, file.Mime)
+            : null;
+    }
+
+    /// <summary>Whether <see cref="DataContent"/> takes the data URI. It throws for any other, and it does not copy the text of this one.</summary>
+    private static bool IsBase64Data(ReadOnlySpan<char> data)
+    {
+        const string encoding = ";base64";
+        var comma = data.IndexOf(',');
+        if (comma < 0 || !data[..comma].EndsWith(encoding, StringComparison.OrdinalIgnoreCase)) { return false; }
+        var type = data[..(comma - encoding.Length)];
+        if (!type.IsEmpty && !MediaTypeHeaderValue.TryParse(type.ToString(), out _)) { return false; }
+        var text = data[(comma + 1)..];
+        var digits = text.TrimEnd('=');
+        if (text.Length % 4 != 0 || text.Length - digits.Length > 2) { return false; }
+        foreach (var digit in digits)
+        {
+            if (digit is not ((>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '+' or '/')) { return false; }
+        }
+
+        return true;
+    }
 
     private static string ToolText(IReadOnlyList<IToolContent> content) => string.Join('\n', content.OfType<ToolTextContent>().Select(item => item.Text));
 
@@ -249,7 +294,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
             ResponseId = promptId,
             MessageId = messageId,
             CreatedAt = created is { } time ? DateTimeOffset.FromUnixTimeMilliseconds((long)time) : null,
-            AdditionalProperties = content.AdditionalProperties?.Clone(),
+            AdditionalProperties = content is UsageContent ? content.AdditionalProperties?.Clone() : null,
         };
     }
 }

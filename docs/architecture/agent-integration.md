@@ -357,8 +357,6 @@ Limits:
 - Two runs in one session at the same time share the agent, the model, the instructions, the callbacks and,
   from the newest connection, the functions. Agents that differ in these need their own sessions, or one run after the
   other.
-- The caller gets the text of a function's result. An image reaches the model, but not the caller's
-  `FunctionResultContent`; its `RawRepresentation` has it.
 - After a server restart the connection comes back within about a second. A model step in between does
   not have the functions.
 
@@ -367,6 +365,24 @@ Limits:
 `instructions` go into the session as an instruction entry with the key `agent-framework`. OpenCode adds it
 to the system prompt of a new session, and tells a continued one about the change with its next step.
 Each run sets it, because another agent can have used the session in between. An agent without instructions leaves the entry as it is.
+
+## Files in a tool result
+
+`Result` of a `FunctionResultContent` is the text that the tool returned. Its images and files are in
+`AdditionalProperties["Files"]` of the same content, an `IReadOnlyList<AIContent>` that is missing when there are
+none. Microsoft's provider gives the text only.
+
+- OpenCode's own tools, MCP servers and functions send the bytes, and those are `DataContent`. A link is
+  `UriContent`: a `media:` reference, which comes from the stored messages when OpenCode stores media that way and
+  the client asks for references, or another address that a plugin's tool returns.
+- A file is left out when its media type is not valid, or when its address is neither base64 data nor an
+  absolute URI. `RawRepresentation` has all of them.
+- The files are not contents of the message. There they would be what the agent says: MAF's hosted chat endpoint
+  sends a `DataContent` to its remote caller as an answer, and the next OpenCode agent of a workflow would get
+  it as an attachment. `Result` is not a list of contents either, although the tools of the C# MCP SDK can
+  return one: whoever reads the result as text would get the name of a type, and OpenAI's chat client would send
+  the bytes as text.
+- So no other agent gets the files by itself. State that is saved and restored has them as JSON.
 
 ## Usage and time
 
