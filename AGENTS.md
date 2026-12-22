@@ -29,6 +29,8 @@ package `OpenCodeDotNet.Sdk`, never that SDK's source or internals. The integrat
 - If implementation contradicts current canon, stop the affected work and follow
   `docs/engineering/deviation-protocol.md`; never silently code around it or reopen a decision for
   convenience.
+- Claim that OpenCode cannot do something only after the checks in `docs/engineering/workflow.md` (Claims
+  about OpenCode). Until then, say where you looked and rest no decision on it.
 - Documentation refactors preserve useful, unique information. Relocate it to the right canonical,
   rationale, evidence, or operational home; do not discard it merely to shorten a file.
 - Keep affected documentation current in the same change as code. Every current fact has one
