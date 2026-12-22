@@ -375,12 +375,12 @@ internal static class TurnEvents
     public static UnknownJobInfo UnknownJob(string kind) => new(kind,
         JsonSerializer.SerializeToElement(new Dictionary<string, string>(StringComparer.Ordinal) { ["kind"] = kind }));
 
-    public static SessionInboxSynthetic QueuedWake(string id, string sessionId) => new()
+    public static SessionInboxSynthetic QueuedWake(string id, string sessionId, string source = "subagent") => new()
     {
         Id = id,
         SessionId = sessionId,
         Time = new SessionInboxSyntheticTime { Created = 101 },
-        Payload = new SessionInboxSyntheticPayload { Text = "Background work finished" },
+        Payload = new SessionInboxSyntheticPayload { Text = "Background work finished", Metadata = Source(source) },
         Delivery = SessionInboxDelivery.Queue,
     };
 }

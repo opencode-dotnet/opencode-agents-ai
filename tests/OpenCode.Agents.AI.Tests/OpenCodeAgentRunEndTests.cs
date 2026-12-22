@@ -90,6 +90,89 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
+    [Arguments("mine", FakeOpenCode.SessionId, 2, "first|second")]
+    [Arguments("of an earlier prompt", FakeOpenCode.SessionId, 0, "first")]
+    [Arguments("of another session", "ses_other", 2, "first")]
+    public async Task RunAsync_Should_Follow_A_Subagent_Whose_Job_Ended_During_The_Turn(string subagent, string ownerId, double started, string expected)
+    {
+        // The subagent reported, and the notice of its own shell made it work again. Its job is gone, so no list names it.
+        var job = TurnEvents.SubagentJob("job", ownerId, "ses_child", started, JobStatus.Running);
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.JobUpdated(job), TurnEvents.JobUpdated(job with { Status = JobStatus.Completed }),
+            TurnEvents.Text("first"), TurnEvents.Succeeded()]);
+        var checks = 0;
+        _fake.Sessions.GetActiveAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => new SessionActiveResponse
+        {
+            Status = 200,
+            Active = ++checks == 1 ? new(StringComparer.Ordinal) { ["ses_child"] = new SessionActive { Type = "running" } } : new Dictionary<string, SessionActive>(StringComparer.Ordinal),
+        });
+        // Only a run that knows the subagent reads its inbox, and then it waits for the second report.
+        _fake.AddSession("ses_child", FakeOpenCode.SessionId).ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (checks == 0)
+            {
+                foreach (var item in new[] { TurnEvents.Enqueued("notice"), TurnEvents.Delivered("notice"), TurnEvents.Text("second", assistantMessageId: "msg_second"), TurnEvents.Succeeded() }) { _fake.Emit(item); }
+            }
+            return new SessionInboxListResponse { Status = 200, Inbox = [] };
+        });
+        await using var agent = Agent();
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(Texts(response)).IsEqualTo(expected).Because(subagent);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Keep_The_Order_When_A_Notice_Was_Queued_While_The_Connection_Was_Down()
+    {
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer", assistantMessageId: "msg_answer"), TurnEvents.Succeeded(), TurnEvents.Connected()]);
+        ISessionMessageInfo[] original = [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), Assistant("answer")];
+        ISessionMessageInfo[] later = [TurnEvents.StoredIdle("idle_second", SessionMessageIdleOutcome.Succeeded), Assistant("second"), TurnEvents.StoredNotice("notice_second"),
+            TurnEvents.StoredIdle("idle_first", SessionMessageIdleOutcome.Succeeded), Assistant("first"), TurnEvents.StoredNotice("notice_first"),
+            TurnEvents.StoredIdle("idle_task", SessionMessageIdleOutcome.Succeeded), Assistant("task"), TurnEvents.StoredNotice("notice_task", "automation")];
+        var reads = 0;
+        _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new SessionInboxListResponse
+            {
+                Status = 200,
+                Inbox = reads == 0 ? [TurnEvents.QueuedWake("notice_task", FakeOpenCode.SessionId, "automation"), TurnEvents.QueuedWake("notice_first", FakeOpenCode.SessionId)] : [],
+            });
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (++reads > 1) { return Page([.. later, .. original, TurnEvents.StoredUser(PromptId())]); }
+            foreach (var item in new[] { TurnEvents.Delivered("notice_task"), TurnEvents.TextStarted(assistantMessageId: "msg_task"), TurnEvents.Text("task", assistantMessageId: "msg_task"), TurnEvents.Succeeded(),
+                TurnEvents.Delivered("notice_first"), TurnEvents.TextStarted(assistantMessageId: "msg_first"), TurnEvents.Text("first", assistantMessageId: "msg_first"), TurnEvents.Succeeded(),
+                TurnEvents.Enqueued("notice_second"), TurnEvents.Delivered("notice_second"), TurnEvents.TextStarted(assistantMessageId: "msg_second"), TurnEvents.Text("second", assistantMessageId: "msg_second"), TurnEvents.Succeeded() })
+            {
+                _fake.Emit(item);
+            }
+            return Page([.. original, TurnEvents.StoredUser(PromptId())]);
+        });
+        await using var agent = Agent();
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(Texts(response)).IsEqualTo("answer|first|second");
+
+        static SessionMessageAssistant Assistant(string text) => TurnEvents.StoredAssistant("msg_" + text, [new SessionMessageAssistantText { Text = text }]);
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Not_Wait_For_The_Jobs_Of_A_Prompt_Whose_Failure_The_Final_Read_Finds()
+    {
+        // An earlier turn's failure starts the check, and the prompt's own turn fails before its events arrive.
+        _fake.Emit(TurnEvents.Failed("earlier turn"));
+        _fake.OnPrompt(_ => [], admittedAt: 1, events: Channel.CreateUnbounded<IEvent>().Writer);
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => Page(
+            [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed, new SessionStructuredError { Type = "model", Message = "no credit" }), TurnEvents.StoredUser(PromptId())]));
+        await using var agent = Agent();
+
+        await AssertRunFailsAsync(agent, "Session error: no credit");
+#pragma warning disable OPENCODE001 // The SDK marks its job list as experimental.
+        await _fake.Experimental.DidNotReceive().ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+#pragma warning restore OPENCODE001
+    }
+
+    [Test]
     [Arguments("at once")]
     [Arguments("during the first read")]
     [Arguments("never")]
@@ -328,6 +411,9 @@ public sealed class OpenCodeAgentRunEndTests
 
     /// <summary>Without a grace of its own, a test that waits for one fails by its time limit.</summary>
     private OpenCodeAgent Agent(TimeSpan? inboxGrace = null) => new(_fake.Client) { InboxGrace = inboxGrace ?? TimeSpan.FromHours(1) };
+
+    private static string Texts(Microsoft.Agents.AI.AgentResponse response) =>
+        string.Join('|', response.Messages.Select(message => message.Text).Where(text => text.Length != 0));
 
     private static async Task AssertRunFailsAsync(OpenCodeAgent agent, string expected)
     {

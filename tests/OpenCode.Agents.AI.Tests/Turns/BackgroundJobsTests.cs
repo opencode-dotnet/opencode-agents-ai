@@ -312,7 +312,7 @@ public sealed class BackgroundJobsTests
         string[][] stages = [
             ["jobs:1"],
             ["jobs:2", "inbox:parent", "inbox:child", "active"],
-            ["get-root-location", "location-list", "jobs:3", "inbox:parent", "inbox:child", "active"],
+            ["get-root-location", "location-list", "inbox:parent", "jobs:3", "inbox:parent", "inbox:child", "active"],
             ["jobs:4", "inbox:parent", "inbox:child", "active"],
             ["jobs:5", "inbox:parent", "inbox:child", "active"],
             ["jobs:6", "inbox:parent", "inbox:child", "active"],

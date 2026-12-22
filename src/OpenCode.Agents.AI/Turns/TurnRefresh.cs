@@ -15,15 +15,12 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
         var location = new LocationSelector { Directory = root.Session.Location.Directory };
         await permissions.ReconcileLocationAsync(client.Permissions, location, cancellationToken).ConfigureAwait(false);
         await forms.ReconcileLocationAsync(location, cancellationToken).ConfigureAwait(false);
+        // An item moves from the inbox to the stored messages, so reading in this order cannot miss it.
+        var inbox = (await client.Sessions.GetSessionClient(prompt.SessionId).ListInboxAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Inbox;
         var stored = await ReadAsync(cancellationToken).ConfigureAwait(false);
-        if (stored.Delivered) { return stored; }
-
-        var inbox = await client.Sessions.GetSessionClient(prompt.SessionId).ListInboxAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (inbox.Inbox.Any(item => item.Id == prompt.Id)) { return stored; }
-
-        // Neither queued nor delivered: the session took it in between, or another client cancelled it.
-        stored = await ReadAsync(cancellationToken).ConfigureAwait(false);
-        return stored.Delivered ? stored : stored with { Failure = stored.Failure ?? TurnOutcome.PromptCancelled() };
+        stored = stored with { Queued = [.. inbox.OfType<SessionInboxSynthetic>().Where(BackgroundNotice.Is).Select(notice => notice.Id)] };
+        // Neither queued nor delivered: another client cancelled it.
+        return stored.Delivered || inbox.Any(item => item.Id == prompt.Id) ? stored : stored with { Failure = stored.Failure ?? TurnOutcome.PromptCancelled() };
     }
 
     /// <summary>Reads the stored messages back to the run's prompt.</summary>
@@ -69,7 +66,9 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
             if (message.Type != "idle") { continue; }
             open = false;
             failure ??= TurnOutcome.Failure(message);
-            originalFailed |= ended++ == 0 && failure is not null;
+            originalFailed = ended++ == 0 && failure is not null;
+            // The run ends there, so the answer to a later notice does not belong to it.
+            if (originalFailed) { break; }
         }
         return new(true, open, openedAt, ended, taken, originalFailed, mapper.Reconcile(selected), failure);
     }

@@ -72,6 +72,22 @@ public sealed class TurnRefreshTests
     }
 
     [Test]
+    public async Task ReadAsync_Should_Stop_At_The_Failed_Turn_Of_The_Prompt()
+    {
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Page(
+        [
+            TurnEvents.StoredAssistant("a2", [new SessionMessageAssistantText { Text = "answer to the notice" }]), TurnEvents.StoredNotice("notice"),
+            TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed), TurnEvents.StoredAssistant("a1", [new SessionMessageAssistantText { Text = "one" }]), TurnEvents.StoredUser("msg_prompt"),
+        ]));
+
+        var result = await Refresh().ReadAsync(CancellationToken.None);
+
+        await Assert.That(result.OriginalFailed).IsTrue();
+        await Assert.That(result.Open).IsFalse();
+        await Assert.That(Texts(result)).IsEquivalentTo(["one"], CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task ReadAsync_Should_Not_Start_Recovery_When_The_Prompt_Is_Not_Stored()
     {
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Page([]));

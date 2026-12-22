@@ -72,7 +72,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
                 return await RecoverAsync(current, cancellationToken).ConfigureAwait(false);
         }
 
-        if (current is ExperimentalJobUpdated { Data.Info: { } job } && Delivered && !_open) { jobs.ObserveJob(job); }
+        if (current is ExperimentalJobUpdated { Data.Info: { } job } && Delivered) { jobs.ObserveJob(job, _open); }
         var sessionId = GetEventSessionId(current);
         var ends = sessionId is not null && TurnOutcome.EndsTurn(current);
         var updates = sessionId is null || sessionId == prompt.SessionId ? ReadRootEvent(current, ends) : [];
@@ -165,7 +165,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         TakeStored(stored);
         if (!Delivered) { _failure!.Throw(); } // Only a failure starts a check before the delivery.
         // A turn that opened after the check still has to end, and one that also ended may have started a job.
-        Finished = !_open && _ended == known;
+        Finished = stored.OriginalFailed || (!_open && _ended == known);
         if (!_open && !Finished) { jobs.RequestCheck(); }
         return stored.Updates;
     }
@@ -177,6 +177,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         if (stored.Failure is { } failure) { _failure ??= ExceptionDispatchInfo.Capture(failure); }
         _ended = Math.Max(_ended, stored.Ended);
         _taken.UnionWith(stored.Taken);
+        _notices.UnionWith(stored.Queued);
         (_open, _openedAt) = (stored.Open, stored.OpenedAt);
         if (_open) { jobs.KeepWaiting(); }
     }

@@ -1108,10 +1108,10 @@ public sealed class OpenCodeAgentRunTests
             });
 #pragma warning restore OPENCODE001 // ExperimentalClient.WaitForSessionAsync and ListJobsAsync arrangement ends here.
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
-        {
-            OnPermissionRequest = (_, _) => { entered.TrySetResult(true); return new(reply); },
-        });
+        // Not in the callback: a run that is cancelled before it sent the callback's answer rejects the request instead.
+        _fake.Session.When(session => session.ReplyToPermissionAsync("marker", reply, Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(_ => entered.TrySetResult(true));
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => new(reply) });
         var updates = new List<AgentResponseUpdate>();
         var result = CaptureRunFailureAsync(agent, updates, cancellation.Token);
         try
@@ -1321,7 +1321,7 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(error?.Message).IsEqualTo("Session error: the admitted prompt is missing from stored messages.");
         await Assert.That(updates.SelectMany(update => update.Contents).OfType<FunctionResultContent>().Select(content => content.Result))
             .IsEquivalentTo(new object?[] { "Tool execution interrupted: shell" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(reads).IsEqualTo(2);
+        await Assert.That(reads).IsEqualTo(finalRead ? 2 : 1);
         await Assert.That(TextChunks(updates)).IsEmpty();
     }
 
