@@ -405,6 +405,19 @@ public sealed class BackgroundJobsTests
     }
 
     [Test]
+    public async Task ReadAsync_Should_Wait_For_The_Notice_Of_A_Cancelled_Job()
+    {
+        var events = Channel.CreateUnbounded<IEvent>();
+        events.Writer.TryWrite(TurnEvents.Connected());
+        events.Writer.TryComplete();
+        _fake.Jobs([TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 100, JobStatus.Cancelled)]);
+
+        var error = await WaitOutcomeAsync(Responder(), events.Reader, CancellationToken.None);
+
+        await Assert.That(error?.Message).IsEqualTo(BackgroundJobs.StreamEndedMessage);
+    }
+
+    [Test]
     public async Task ReadAsync_Should_Go_On_When_A_Subagent_Started_A_Turn_During_The_Last_Check()
     {
         _fake.AddSession("child", FakeOpenCode.SessionId);

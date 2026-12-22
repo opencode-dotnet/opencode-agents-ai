@@ -115,6 +115,9 @@ internal sealed class FakeOpenCode
 
     public void PendingLocationForm(FormInfo form) => _locationForms = [form];
 
+    public Task ReceivedNoInterruptAsync() =>
+        Session.DidNotReceive().InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+
     public void OnPrompt(Func<SessionPromptRequest, IEnumerable<IEvent>> turn) => OnPrompt(turn, admittedAt: 1);
 
     public void OnPrompt(Func<SessionPromptRequest, IEnumerable<IEvent>> turn, double admittedAt,
@@ -134,6 +137,18 @@ internal sealed class FakeOpenCode
 
                 return Admission(request, admittedAt, sessionId);
             });
+    }
+
+    /// <summary>Answers the prompt with a delivery, a text and the turn's end, and returns these events once they are sent.</summary>
+    public IReadOnlyList<IEvent> OnPromptAnswer(ChannelWriter<IEvent>? events = null)
+    {
+        var sent = new List<IEvent>();
+        OnPrompt(prompt =>
+        {
+            sent.AddRange([TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("original"), TurnEvents.Succeeded()]);
+            return sent;
+        }, admittedAt: 1, events: events);
+        return sent;
     }
 
     public static SessionPromptResponse Admission(SessionPromptRequest request, double admittedAt = 1, string sessionId = SessionId) => new()
