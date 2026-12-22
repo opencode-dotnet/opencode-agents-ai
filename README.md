@@ -96,8 +96,9 @@ var answer = await agent.RunAsync(
     [new ChatMessage(ChatRole.User, [new TextContent("What does this error mean?"), screenshot])], session);
 ```
 
-A `UriContent` with a `file:` URI names a file on the OpenCode server's machine, and one with a `data:`
-URI holds the bytes. OpenCode accepts up to 20 MB for each attachment. The agent throws a
+A `UriContent` with a `file:` URI names a file on the OpenCode server's machine, one with a `data:` URI
+holds the bytes, and one with a `media:` URI is OpenCode's own reference to a file of an earlier message.
+OpenCode accepts up to 20 MB for each attachment. The agent throws a
 `NotSupportedException` for web links and for hosted files: OpenCode's prompt API does not take them, and
 this package has no other way to pass them on yet.
 Download the file and send its bytes as `DataContent`.
@@ -270,6 +271,8 @@ activity. With no current activity or no input text, it adds no tags.
 
 ### Not supported
 
+- A `system` message is sent as user text, with the text of all other messages. Put text that the model must
+  trust into `instructions`.
 - The provider ignores `AgentRunOptions`, including `ResponseFormat`, but it refuses a
   `ContinuationToken`: it never gives one. With `AllowBackgroundResponses`, a run still returns the
   complete answer. MAF's handoff orchestration gives an agent its handoff functions there, so another

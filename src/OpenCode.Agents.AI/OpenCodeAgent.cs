@@ -53,7 +53,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     /// <param name="name">The name of the agent.</param>
     /// <param name="description">The description of the agent.</param>
     /// <param name="loggerFactory">Optional logger factory used to create the agent's logger.</param>
-    /// <exception cref="ArgumentException">A tool is only a declaration, or two tools have the same name.</exception>
+    /// <exception cref="ArgumentException">Two tools have the same name.</exception>
     public OpenCodeAgent(OpenCodeClient client, OpenCodeAgentOptions options, bool ownsClient = false,
         string? id = null, string? name = null, string? description = null, ILoggerFactory? loggerFactory = null)
     {
@@ -81,9 +81,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     /// <param name="tools">The application's own functions that the agent can call.</param>
     /// <param name="instructions">Optional instructions to add to the system prompt.</param>
     /// <param name="loggerFactory">Optional logger factory used to create the agent's logger.</param>
-    /// <exception cref="ArgumentException">A tool is only a declaration, or two tools have the same name.</exception>
+    /// <exception cref="ArgumentException">Two tools have the same name.</exception>
     public OpenCodeAgent(OpenCodeClient client, bool ownsClient = false, string? id = null, string? name = null,
-        string? description = null, IList<AIFunctionDeclaration>? tools = null, string? instructions = null, ILoggerFactory? loggerFactory = null)
+        string? description = null, IList<AIFunction>? tools = null, string? instructions = null, ILoggerFactory? loggerFactory = null)
         : this(client, new OpenCodeAgentOptions { Tools = tools?.ToArray(), Instructions = instructions }, ownsClient, id, name, description, loggerFactory)
     {
     }

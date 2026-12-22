@@ -7,6 +7,9 @@ namespace OpenCode.Agents.AI.Tests;
 
 public sealed class OpenCodeAgentAttachmentTests
 {
+    /// <summary>How OpenCode names a file of an earlier message: by the hash of its bytes.</summary>
+    private const string StoredFile = "media:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
     private readonly FakeOpenCode _fake = new();
 
     [Test]
@@ -16,7 +19,7 @@ public sealed class OpenCodeAgentAttachmentTests
     {
         var sent = await SendAsync(
             new ChatMessage(ChatRole.User, [new TextContent(text), new DataContent("data:text/plain;base64,aGk=") { Name = "note.txt" }]),
-            new ChatMessage(ChatRole.User, [new UriContent("file:///srv/report.pdf?start=2&end=4", "application/pdf"), new UriContent("data:image/png;base64,aGk=", "image/png")]));
+            new ChatMessage(ChatRole.User, [new UriContent("file:///srv/report.pdf?start=2&end=4", "application/pdf"), new UriContent("data:image/png;base64,aGk=", "image/png"), new UriContent(StoredFile, "image/png")]));
 
         await Assert.That(sent.Text.Trim()).IsEqualTo(text);
         await Assert.That(sent.Files!).IsEquivalentTo(
@@ -24,6 +27,7 @@ public sealed class OpenCodeAgentAttachmentTests
             new PromptInputFileAttachment { Uri = "data:text/plain;base64,aGk=", Name = "note.txt" },
             new PromptInputFileAttachment { Uri = "file:///srv/report.pdf?start=2&end=4" },
             new PromptInputFileAttachment { Uri = "data:image/png;base64,aGk=" },
+            new PromptInputFileAttachment { Uri = StoredFile },
         ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
