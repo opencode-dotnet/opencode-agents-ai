@@ -31,7 +31,7 @@ public sealed class BackgroundJobsTests
         _fake.AddSession("child_nested", "nested_owner");
         var queries = new List<(string? SessionId, bool? Descendants, object? Kind, object? Status)>();
 #pragma warning disable OPENCODE001 // The experimental job-list API supplies the selected snapshots.
-        var boundary = TurnEvents.SubagentJob("boundary", FakeOpenCode.SessionId, "child_boundary", 100, JobStatus.Cancelled);
+        var boundary = TurnEvents.SubagentJob("boundary", FakeOpenCode.SessionId, "child_boundary", 100, JobStatus.Completed);
         _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
@@ -45,7 +45,7 @@ public sealed class BackgroundJobsTests
                         TurnEvents.ShellJob("persistent", "old_child", 101, JobStatus.Running, persistent: true),
                         TurnEvents.SubagentJob("nested", "nested_owner", "child_nested", 101, JobStatus.Completed),
                         TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 101, JobStatus.Error),
-                        TurnEvents.ImageJob("image", FakeOpenCode.SessionId, 101, JobStatus.Cancelled),
+                        TurnEvents.ImageJob("image", FakeOpenCode.SessionId, 101, JobStatus.Completed),
                     ],
                 };
             });
@@ -78,7 +78,7 @@ public sealed class BackgroundJobsTests
 
     [Test]
     [Arguments("running")]
-    [Arguments("cancelled")]
+    [Arguments("completed")]
     [Arguments("nested")]
     [Arguments("shell")]
     [Arguments("image")]
@@ -101,7 +101,7 @@ public sealed class BackgroundJobsTests
             "shell" => [TurnEvents.ShellJob("shell", "child", 100, JobStatus.Running)],
             "image" => [TurnEvents.ImageJob("image", "child", 100, JobStatus.Running)],
             "other" => [TurnEvents.SubagentJob("other", FakeOpenCode.SessionId, "other", 100, JobStatus.Running)],
-            _ => [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, scenario == "cancelled" ? JobStatus.Cancelled : JobStatus.Running)],
+            _ => [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, scenario == "completed" ? JobStatus.Completed : JobStatus.Running)],
         });
         TraceInboxes("child");
         if (scenario == "restart")
@@ -234,7 +234,7 @@ public sealed class BackgroundJobsTests
     {
         var child = _fake.AddSession("child", FakeOpenCode.SessionId);
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        ListJobs(check => check == 1 ? [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Cancelled)] : []);
+        ListJobs(check => check == 1 ? [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Completed)] : []);
         TraceInboxes(FakeOpenCode.SessionId, "child");
 #pragma warning disable OPENCODE001 // ExperimentalSessionWaitResponse holds the root idle wait.
         var releases = new List<TaskCompletionSource<ExperimentalSessionWaitResponse>>();
@@ -294,7 +294,7 @@ public sealed class BackgroundJobsTests
             stage = check;
             if (check != 1) { return []; }
             Advance(TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User, "child"));
-            return [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Cancelled)];
+            return [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Completed)];
         });
         TraceInboxes("child");
         _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
@@ -360,7 +360,7 @@ public sealed class BackgroundJobsTests
 
     [Test]
     [Arguments("running")]
-    [Arguments("cancelled")]
+    [Arguments("completed")]
     [Arguments("external")]
     public async Task ReadAsync_Should_Keep_Waiting_After_A_Reject_With_A_Message(string scenario)
     {
@@ -372,7 +372,7 @@ public sealed class BackgroundJobsTests
                     _fake.Emit(TurnEvents.PermissionAsked("checkpoint"));
                 }
 
-                var status = scenario == "running" ? JobStatus.Running : JobStatus.Cancelled;
+                var status = scenario == "running" ? JobStatus.Running : JobStatus.Completed;
                 return checks == 1 ? [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, status)] : [];
             });
         TraceInboxes(FakeOpenCode.SessionId, "child");
@@ -737,7 +737,12 @@ public sealed class BackgroundJobsTests
     }
 
     /// <summary>With a grace that no test waits for.</summary>
-    private BackgroundJobs Jobs(CancellationToken cancellationToken = default) => new(_fake.Client, Prompt, TimeSpan.FromHours(1), cancellationToken);
+    private BackgroundJobs Jobs(CancellationToken cancellationToken = default)
+    {
+        var jobs = new BackgroundJobs(_fake.Client, Prompt, TimeSpan.FromHours(1), cancellationToken);
+        jobs.FollowJobs();
+        return jobs;
+    }
 
     private async Task<Exception?> WaitOutcomeAsync(PermissionResponder permissions, CancellationToken cancellationToken = default)
     {

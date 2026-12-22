@@ -31,8 +31,8 @@ maintainer's decision and is written down here with its reason.
 A run sends one prompt and returns every answer that the prompt leads to.
 
 1. The run subscribes to the server's events and waits for the first `server.connected`.
-2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first, so two
-   clients do not mix their work. The CLI steers instead: its prompt joins the running turn.
+2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first. The CLI
+   steers instead: its prompt joins the running turn.
 3. It answers the permission requests and forms that the session has pending.
 4. The delivery of the prompt opens the response; the end of that turn closes it.
 5. A subagent or a shell in the background outlives the turn. When it ends, OpenCode puts a notice in
@@ -59,10 +59,15 @@ cannot miss it.
   never does, so the run waits two seconds for a turn to start and then ends. OpenCode's client does
   the same since commit [`e7d1671f`](https://github.com/anomalyco/opencode/commit/e7d1671f), which is
   newer than 2.6.6.
+- A job that somebody cancels sends its notice within the same two seconds, or none when the
+  cancellation was quiet. The end of such a job therefore starts a check as well.
 - The attribution goes by time and kind, as in the CLI, not by cause. The job of another client that
-  starts in the same session during the run also counts. When another client's prompt joins a turn
-  that a notice opened, both get the one shared answer. A scheduled task's message does not open the
+  starts in the same session during the run also counts. A scheduled task's message does not open the
   response.
+
+Limit: OpenCode reports one end for everything that a session does without a pause. When another client
+queues a prompt while this run's turn is still going, OpenCode answers both and then reports one end. The
+run then also returns the other answer, and fails when that part fails. The CLI does the same.
 
 ### When a run fails
 
@@ -72,6 +77,7 @@ cannot miss it.
 - The session can stop before it takes the prompt, for example because its agent does not exist. The
   prompt then stays queued. The run waits until the session is idle, takes the prompt back and throws
   the session's error. If the session took the prompt after all, the run goes on.
+- When another client removes the prompt from the queue, the run throws. The CLI waits on.
 - When a user interrupts the turn, the run ends normally with the partial answer. The CLI exits with
   an error.
 - A failure of one of the run's own requests ends the run. The CLI ignores a failed permission list,
@@ -93,11 +99,18 @@ session would go on working unattended.
 
 All steps together get ten seconds, and a step that fails does not replace the error that the caller
 already gets. The caller's token does not go to the prompt request: a request that is cancelled halfway
-leaves open whether the server took the prompt. The run checks the token right after it.
+leaves open whether the server took the prompt. The run checks the token right after it. When the answer
+to that request is lost, the run takes the prompt back or interrupts its turn in the same way.
 
-Limits: an image or video job cannot be cancelled. An interrupt goes to the session, so it can also hit
-a turn that another client started there in the meantime. The CLI additionally follows the session until
-it is quiet; here the caller gets control back.
+Limits:
+
+- An image or video job cannot be cancelled.
+- An interrupt goes to the session, so it can also hit a turn that another client started there in the
+  meantime. It also holds back a prompt that another client has queued, until something wakes the session.
+- OpenCode stops everything that a cancelled subagent has running, its older jobs and persistent shells
+  included.
+- A job that starts while the interrupt still takes effect can be missed. The CLI follows the session
+  until it is quiet; here the caller gets control back.
 
 ## Permission requests
 
@@ -107,7 +120,8 @@ message, so the model continues without the action
 
 - One server carries the requests of all its clients. The run answers only those of its own session
   and of that session's subagents, whichever prompt caused them. When it cannot look up whose session
-  it is, it does not answer, and looks again at that session's next request.
+  it is, it does not answer, and looks again at that session's next request or after a reconnect, as
+  the CLI does.
 - Each request goes to the callback once and one after the other, also after a reconnect. The CLI
   answers the requests that it finds pending in parallel.
 - The callback's reply goes to OpenCode unchanged. A rejection without a message stops the turn; a
@@ -137,7 +151,8 @@ cancels it only on a server that it started itself.
   dollars, as OpenCode recorded it. Microsoft's provider rounds the cost to a whole number among the
   token counts, which would lose it here.
 - A failed step has no usage. The work of subagents is not counted.
-- `CreatedAt` is the time at which OpenCode recorded the event.
+- `CreatedAt` is the time at which OpenCode recorded the event. Updates for a few
+  short-lived events, such as a tool's progress, have none: the SDK exposes their time only per type.
 
 ## A lost connection
 
@@ -199,9 +214,9 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | Persistent shells do not hold the run | CLI 194–197 | Same, and they are not stopped |
 | Subagents always run in the background and announce their end | `core/src/tool/plugin/subagent.ts` 26–62 | The run follows them |
 | The end of a session is noted before the check reads anything | CLI 165–172, 258, 269 | Same; an end in a session that is not known yet repeats a check that is about to run |
-| An end before the delivery leaves the prompt queued | CLI 175–176, 262–264 | The run takes the prompt back |
+| An error before the delivery counts only while the prompt stays queued | CLI 175–176, 262–264 | Same, and the run takes the prompt back |
 | Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 275–303 | Quietly, and without following the session until it is quiet |
-| The stored messages are read once more at the end and add only what is missing | CLI 261, 317, 360–376, 395–411, 616–660 | Same, with live text as it streams |
+| The stored messages are read once more at the end and add only what is missing | CLI 261, 317, 360–376, 395–411, 616–660 | Same, with live text as it streams; not after a failed prompt turn, which ends the run at once |
 | A tool's name comes from the start of its input, otherwise `tool` | CLI 547–553 | Same |
 | Text for a tool that was interrupted | `core/src/session/runner/llm.ts` 604 | Same, without the subagent's session ID |
 

@@ -35,6 +35,8 @@ internal static class TurnOutcome
     public static Exception? FailureBeforeDelivery(SessionMessageIdle end) =>
         Failure(end) ?? (end.Outcome == SessionMessageIdleOutcome.Interrupted ? new InvalidOperationException(InterruptedMessage) : null);
 
+    public static Exception PromptCancelled() => new InvalidOperationException("Session error: the prompt was cancelled before the session took it.");
+
     private static string? ReadString(JsonElement payload, params string[] path)
     {
         foreach (var name in path)

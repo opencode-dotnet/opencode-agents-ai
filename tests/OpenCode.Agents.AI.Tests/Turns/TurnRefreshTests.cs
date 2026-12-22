@@ -86,7 +86,8 @@ public sealed class TurnRefreshTests
 
         await Assert.That(result.Delivered).IsTrue();
         await Assert.That(result.Open).IsFalse();
-        await Assert.That(result.OriginalEnded).IsTrue();
+        await Assert.That(result.Ended).IsEqualTo(1);
+        await Assert.That(result.OriginalFailed).IsEqualTo(failed);
         await Assert.That(Texts(result)).IsEquivalentTo(["one", "two"], CollectionOrdering.Matching);
         string?[] messageIds = ["a1", "a2"];
         await Assert.That(result.Updates.Select(update => update.MessageId)).IsEquivalentTo(messageIds, CollectionOrdering.Matching);

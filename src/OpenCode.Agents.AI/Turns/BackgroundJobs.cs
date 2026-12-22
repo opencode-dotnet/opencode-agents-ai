@@ -17,6 +17,7 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     private Task? _idle;
     private Task? _grace;
     private Task<bool>? _ready;
+    private bool _delivered;
     private bool _due;
     private bool _quiet;
 
@@ -34,6 +35,15 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     {
         _quiet = false;
         _grace = null;
+    }
+
+    /// <summary>The session took the prompt; the jobs that it had before belong to earlier turns.</summary>
+    public void FollowJobs() => _delivered = true;
+
+    /// <summary>A job that was cancelled quietly sends no notice, so nothing else tells that it is gone.</summary>
+    public void ObserveJob(IJobInfo job)
+    {
+        if (job.Status == JobStatus.Cancelled && job.SessionId is { } owner && _sessions.Contains(owner)) { RequestCheck(); }
     }
 
     /// <summary>Follows the start or the end of a turn in one of the run's sessions.</summary>
@@ -112,9 +122,10 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     /// <summary>Work moves from a job to an inbox to a turn, so reading in this order cannot miss it.</summary>
     public async ValueTask<Work> FindWorkAsync(CancellationToken token)
     {
-        if (await HasJobAsync(token).ConfigureAwait(false)) { return Work.Running; }
+        var jobs = _delivered ? await FindJobAsync(token).ConfigureAwait(false) : Work.None;
+        if (jobs == Work.Running) { return Work.Running; }
 
-        var queued = false;
+        var queued = jobs == Work.Queued;
         foreach (var id in _sessions)
         {
             var inbox = await client.Sessions.GetSessionClient(id).ListInboxAsync(cancellationToken: token).ConfigureAwait(false);
@@ -127,9 +138,9 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
         return queued ? Work.Queued : Work.None;
     }
 
-    private async ValueTask<bool> HasJobAsync(CancellationToken token)
+    private async ValueTask<Work> FindJobAsync(CancellationToken token)
     {
-        var pending = false;
+        var left = Work.None;
 #pragma warning disable OPENCODE001 // The pinned SDK exposes background selection only through its experimental API.
         var response = await client.Experimental.ListJobsAsync(new ExperimentalJobListRequest
         {
@@ -147,10 +158,12 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
             // A persistent shell is meant to outlive the turn, and the session's next turn may need it.
             if (time.Started < prompt.AdmittedAt || job is JobShell { Persistent: true }) { continue; }
 
-            pending = true;
+            // The notice of a cancelled job comes within moments, or never when the cancellation was quiet.
+            if (job.Status != JobStatus.Cancelled) { left = Work.Running; }
+            else if (left == Work.None) { left = Work.Queued; }
             _sessions.Add(owner);
             if (job is JobSubagent subagent) { _sessions.Add(subagent.ChildSessionId); }
         }
-        return pending;
+        return left;
     }
 }

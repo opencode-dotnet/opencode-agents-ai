@@ -30,11 +30,57 @@ public sealed class OpenCodeAgentRunEndTests
         if (end != "missed") { Stored([]); }
         await using var agent = Agent(TimeSpan.Zero);
 
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
-
-        await Assert.That(failure?.Message).IsEqualTo(expected);
+        await AssertRunFailsAsync(agent, expected);
         await _fake.Session.Received(1).CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
         await _fake.Session.DidNotReceive().InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Not_Wait_For_An_Earlier_Turns_Job_When_The_Session_Stops_Before_The_Prompt()
+    {
+        QueuedInbox();
+        _fake.Jobs([TurnEvents.ShellJob("earlier", FakeOpenCode.SessionId, 2, JobStatus.Running)]);
+        _fake.OnPrompt(_ => [TurnEvents.Failed("no such agent")]);
+        Stored([]);
+        await using var agent = Agent(TimeSpan.Zero);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Throw_When_Another_Client_Cancels_The_Queued_Prompt(bool missed)
+    {
+        _fake.OnPrompt(prompt => [missed ? TurnEvents.Connected() : TurnEvents.PromptCancelled(prompt.Id.Value!)]);
+        Stored([]);
+        await using var agent = Agent();
+
+        await AssertRunFailsAsync(agent, "Session error: the prompt was cancelled before the session took it.");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_End_When_Its_Last_Job_Is_Cancelled_Without_A_Notice(bool stillListed)
+    {
+        var running = TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 2, JobStatus.Running);
+        var cancelled = running with { Status = JobStatus.Cancelled };
+        var lists = 0;
+#pragma warning disable OPENCODE001 // The SDK marks its job list as experimental.
+        _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (++lists > 1) { return new ExperimentalJobListResponse { Status = 200, Jobs = stillListed ? [cancelled] : [] }; }
+            _fake.Emit(TurnEvents.JobUpdated(cancelled));
+            return new ExperimentalJobListResponse { Status = 200, Jobs = [running] };
+        });
+#pragma warning restore OPENCODE001
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        await using var agent = Agent(stillListed ? TimeSpan.Zero : null);
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("answer");
     }
 
     [Test]
@@ -79,9 +125,7 @@ public sealed class OpenCodeAgentRunEndTests
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.FormCreated(TurnEvents.Form("form_login", question: false))]);
         await using var agent = Agent();
 
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
-
-        await Assert.That(failure?.Message).IsEqualTo("Session error: cancelled a request for input that this run cannot answer: Which one?");
+        await AssertRunFailsAsync(agent, "Session error: cancelled a request for input that this run cannot answer: Which one?");
         await _fake.Session.Received(1).CancelFormAsync("form_login", null, OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         await _fake.Session.Received(1).InterruptAsync(null, null, Arg.Any<CancellationToken>());
     }
@@ -107,6 +151,22 @@ public sealed class OpenCodeAgentRunEndTests
         var response = await agent.RunAsync("hello");
 
         await Assert.That(response.Text).IsEqualTo("late answer");
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Check_Again_When_A_Whole_Turn_Ran_During_The_Final_Read()
+    {
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()]);
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+            Page([TurnEvents.StoredIdle("idle_late", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredNotice("notice"),
+                TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(PromptId())]));
+        await using var agent = Agent();
+
+        await agent.RunAsync("hello");
+
+#pragma warning disable OPENCODE001 // The SDK marks its job list as experimental.
+        await _fake.Experimental.Received(2).ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+#pragma warning restore OPENCODE001
     }
 
     [Test]
@@ -142,10 +202,18 @@ public sealed class OpenCodeAgentRunEndTests
     [Test]
     public async Task RunAsync_Should_Report_The_First_Failure_When_A_Later_Query_Fails_Too()
     {
-#pragma warning disable OPENCODE001 // The SDK marks its job list as experimental.
-        _fake.Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<ExperimentalJobListResponse>(new OpenCodeTransportException("later failure")));
-#pragma warning restore OPENCODE001
+        _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<SessionInboxListResponse>(new OpenCodeTransportException("later failure")));
+        _fake.OnPrompt(_ => [TurnEvents.Failed("original failure")]);
+        await using var agent = Agent();
+
+        await AssertRunFailsAsync(agent, "Session error: original failure");
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Not_Wait_For_A_Job_When_The_Prompts_Turn_Failed_During_A_Reconnect()
+    {
+        _fake.Jobs([TurnEvents.ShellJob("shell", FakeOpenCode.SessionId, 2, JobStatus.Running)]);
         _fake.OnPrompt(prompt =>
         {
             Stored([TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Failed, new SessionStructuredError { Type = "model", Message = "original failure" }),
@@ -154,9 +222,7 @@ public sealed class OpenCodeAgentRunEndTests
         });
         await using var agent = Agent();
 
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
-
-        await Assert.That(failure?.Message).IsEqualTo("Session error: original failure");
+        await AssertRunFailsAsync(agent, "Session error: original failure");
     }
 
     [Test]
@@ -170,7 +236,7 @@ public sealed class OpenCodeAgentRunEndTests
                 .Returns(_ => Page(++reads == 1 ? [user] : [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), user]));
             return [TurnEvents.Connected(),
                 (SessionTextDelta)TurnEvents.Text("another prompt's text", assistantMessageId: "msg_other") with { Created = 8 },
-                (SessionExecutionFailed)TurnEvents.Failed("another prompt's failure") with { Created = 9 },
+                (SessionExecutionFailed)TurnEvents.Failed("another prompt's failure") with { Created = 10 },
                 (SessionInboxDelivered)TurnEvents.Delivered(prompt.Id.Value!) with { Created = 10 },
                 TurnEvents.TextStarted() with { Created = 11 },
                 (SessionTextDelta)TurnEvents.Text("answer") with { Created = 11 },
@@ -185,6 +251,12 @@ public sealed class OpenCodeAgentRunEndTests
 
     /// <summary>Without a grace of its own, a test that waits for one fails by its time limit.</summary>
     private OpenCodeAgent Agent(TimeSpan? inboxGrace = null) => new(_fake.Client) { InboxGrace = inboxGrace ?? TimeSpan.FromHours(1) };
+
+    private static async Task AssertRunFailsAsync(OpenCodeAgent agent, string expected)
+    {
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
+        await Assert.That(failure?.Message).IsEqualTo(expected);
+    }
 
     private void QueuedInbox() =>
         _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

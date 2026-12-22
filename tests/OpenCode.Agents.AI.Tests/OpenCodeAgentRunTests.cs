@@ -771,6 +771,8 @@ public sealed class OpenCodeAgentRunTests
 
         await Assert.That(error).IsSameReferenceAs(failure);
         await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
+        // The answer can be lost although the server took the prompt.
+        await _fake.Session.Received(1).CancelInboxAsync(Arg.Is<string>(id => id.StartsWith("msg_", StringComparison.Ordinal)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
@@ -1390,6 +1392,9 @@ public sealed class OpenCodeAgentRunTests
             switch (scenario)
             {
                 case "queued":
+                    _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(
+                        new SessionInboxListResponse { Status = 200, Inbox = [TurnEvents.QueuedWake(prompt.Id.Value!, FakeOpenCode.SessionId)] },
+                        new SessionInboxListResponse { Status = 200, Inbox = [] });
                     _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
                         .Returns(new SessionMessageListResponse { Status = 200, Messages = [], Cursor = new ListCursor() },
                             new SessionMessageListResponse { Status = 200, Messages = [idle, user], Cursor = new ListCursor() });
@@ -1509,7 +1514,8 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(TextChunks(updates)).IsEquivalentTo(["a", "b"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(updates.SelectMany(update => update.Contents).OfType<FunctionResultContent>().Select(content => content.Result))
             .IsEquivalentTo(new object?[] { "Tool execution interrupted: shell" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        string[] expected = ["jobs"];
+        // A failed prompt turn ends the run at once.
+        string[] expected = outcome == "failed" && !liveTerminal ? [] : ["jobs"];
         await Assert.That(trace).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
     }
@@ -1546,7 +1552,7 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(error?.Message).IsEqualTo(found ? null : "Session error: the admitted prompt is missing from stored messages.");
         await Assert.That(updates.SelectMany(update => update.Contents).OfType<FunctionResultContent>().Select(content => content.Result))
             .IsEquivalentTo(new object?[] { "Tool execution interrupted: shell" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(reads).IsEqualTo(finalRead ? 2 : 1);
+        await Assert.That(reads).IsEqualTo(2);
         await Assert.That(TextChunks(updates)).IsEmpty();
     }
 
@@ -1860,20 +1866,17 @@ public sealed class OpenCodeAgentRunTests
         });
         await using var agent = new OpenCodeAgent(_fake.Client);
         var updates = new List<AgentResponseUpdate>();
-        var error = await CaptureFailureAsync(async () =>
+        await foreach (var update in agent.RunStreamingAsync("hello", cancellationToken: cancellation.Token))
         {
-            await foreach (var update in agent.RunStreamingAsync("hello", cancellationToken: cancellation.Token))
+            updates.Add(update);
+            if (update.Contents.OfType<TextContent>().Any())
             {
-                updates.Add(update);
-                if (update.Contents.OfType<TextContent>().Any())
-                {
-                    await cancellation.CancelOnWorkerAsync();
-                    break;
-                }
+                await cancellation.CancelOnWorkerAsync();
+                break;
             }
-        });
+        }
+
         await Assert.That(TextChunks(updates)).IsEquivalentTo(["recovered"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(error).IsNull();
         await Assert.That(trace).IsEquivalentTo(["cancel-inbox:" + PromptRequest().Id.Value, "interrupt", "jobs"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
     }

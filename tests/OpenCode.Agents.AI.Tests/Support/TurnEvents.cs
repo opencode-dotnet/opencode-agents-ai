@@ -32,6 +32,14 @@ internal static class TurnEvents
         Data = new SessionInboxDeliveredData { SessionId = sessionId, InboxId = inboxId },
     };
 
+    public static IEvent PromptCancelled(string inboxId) => new SessionInboxCancelled
+    {
+        Id = "event_cancelled",
+        Created = 1,
+        Durable = new SessionInboxCancelledDurable { AggregateId = FakeOpenCode.SessionId, Seq = 1, Version = 1 },
+        Data = new SessionInboxCancelledData { SessionId = FakeOpenCode.SessionId, InboxId = inboxId },
+    };
+
     public static IEvent Enqueued(string inboxId, string source = "subagent") => new SessionInboxEnqueued
     {
         Id = "event_enqueued",
@@ -54,7 +62,7 @@ internal static class TurnEvents
         Id = id,
         Text = "Background work finished",
         Metadata = Source(source),
-        Time = new SessionMessageSyntheticTime { Created = 1 },
+        Time = new SessionMessageSyntheticTime { Created = 0.5 },
     };
 
     private static Dictionary<string, JsonElement> Source(string source) =>
@@ -110,7 +118,7 @@ internal static class TurnEvents
     {
         Id = id,
         Text = text,
-        Time = new SessionMessageUserTime { Created = 1 },
+        Time = new SessionMessageUserTime { Created = 0.5 },
     };
 
     public static SessionMessageAssistant StoredAssistant(string id, IReadOnlyList<ISessionMessageAssistantContent> content,
@@ -329,6 +337,10 @@ internal static class TurnEvents
         Time = new JobTime { Started = started },
         Status = JobStatus.Running,
     };
+#pragma warning restore OPENCODE001
+
+#pragma warning disable OPENCODE001 // The SDK marks its job events as experimental.
+    public static IEvent JobUpdated(IJobInfo job) => new ExperimentalJobUpdated { Id = "event_job", Created = 1, Data = new ExperimentalJobUpdatedData { Info = job } };
 #pragma warning restore OPENCODE001
 
     public static JobImage ImageJob(string id, string sessionId, double started, JobStatus status) => new()

@@ -15,7 +15,15 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
         var location = new LocationSelector { Directory = root.Session.Location.Directory };
         await permissions.ReconcileLocationAsync(client.Permissions, location, cancellationToken).ConfigureAwait(false);
         await forms.ReconcileLocationAsync(location, cancellationToken).ConfigureAwait(false);
-        return await ReadAsync(cancellationToken).ConfigureAwait(false);
+        var stored = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (stored.Delivered) { return stored; }
+
+        var inbox = await client.Sessions.GetSessionClient(prompt.SessionId).ListInboxAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (inbox.Inbox.Any(item => item.Id == prompt.Id)) { return stored; }
+
+        // Neither queued nor delivered: the session took it in between, or another client cancelled it.
+        stored = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        return stored.Delivered ? stored : stored with { Failure = stored.Failure ?? TurnOutcome.PromptCancelled() };
     }
 
     /// <summary>Reads the stored messages back to the run's prompt.</summary>
@@ -35,7 +43,7 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
         }
         // The prompt is still queued.
         var end = messages.OfType<SessionMessageIdle>().FirstOrDefault(idle => idle.Time.Created >= prompt.AdmittedAt);
-        return new(false, false, 0, false, [], end is null ? null : TurnOutcome.FailureBeforeDelivery(end));
+        return new(false, false, 0, 0, false, [], end is null ? null : TurnOutcome.FailureBeforeDelivery(end));
     }
 
     private TurnRefreshResult Reconcile(List<ISessionMessageInfo> messages)
@@ -44,7 +52,8 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
         mapper.BeginRecovery();
         var open = false;
         var openedAt = 0d;
-        var originalEnded = false;
+        var ended = 0;
+        var originalFailed = false;
         Exception? failure = null;
         var selected = new List<ISessionMessageInfo>();
         foreach (var message in messages)
@@ -54,10 +63,10 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
             selected.Add(message);
             if (message.Type != "idle") { continue; }
             open = false;
-            originalEnded = true;
             failure ??= TurnOutcome.Failure(message);
+            originalFailed |= ended++ == 0 && failure is not null;
         }
-        return new(true, open, openedAt, originalEnded, mapper.Reconcile(selected), failure);
+        return new(true, open, openedAt, ended, originalFailed, mapper.Reconcile(selected), failure);
     }
 
     private double? OpenedAt(ISessionMessageInfo message) => message switch

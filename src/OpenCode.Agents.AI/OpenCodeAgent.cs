@@ -118,14 +118,12 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
 
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";
-        // Not the caller's token: a request that stops halfway leaves open whether the server took the prompt.
-        var admission = await _client.Sessions.GetSessionClient(sessionId).PromptAsync(new SessionPromptRequest
+        var prompt = await SendAsync(sessionId, new SessionPromptRequest
         {
             Id = promptId,
             Text = string.Join('\n', texts),
             Delivery = SessionInboxDelivery.Queue,
-        }, cancellationToken: CancellationToken.None).ConfigureAwait(false);
-        var prompt = new RunPrompt(sessionId, promptId, admission.Prompt.Time.Created);
+        }).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
         var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest);
         var forms = new FormResponder(_client, sessionId, ownership);
@@ -147,6 +145,22 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         {
             // The caller cancelled or stopped reading, or the run failed on this side: nothing of it may go on unattended.
             if (!reader.Finished) { await new RunCancellation(_client, prompt).CancelAsync(reader.Delivered).ConfigureAwait(false); }
+        }
+    }
+
+    private async Task<RunPrompt> SendAsync(string sessionId, SessionPromptRequest request)
+    {
+        try
+        {
+            // Not the caller's token: a request that stops halfway leaves open whether the server took the prompt.
+            var admission = await _client.Sessions.GetSessionClient(sessionId).PromptAsync(request, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            return new RunPrompt(sessionId, request.Id.Value!, admission.Prompt.Time.Created); // The caller of this method sets the id.
+        }
+        catch (OpenCodeTransportException)
+        {
+            // The server can have taken the prompt although its answer was lost. Without the admission time no job is known to be ours.
+            await new RunCancellation(_client, new RunPrompt(sessionId, request.Id.Value!, double.MaxValue)).CancelAsync(delivered: false).ConfigureAwait(false); // As above.
+            throw;
         }
     }
 

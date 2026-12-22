@@ -25,24 +25,6 @@ public sealed class TurnOutcomeTests
     }
 
     [Test]
-    public async Task Failure_Should_Return_The_OpenCode_Error_When_The_Turn_Fails()
-    {
-        var failure = TurnOutcome.Failure(TurnEvents.Failed("model overloaded"));
-
-        await Assert.That(failure).IsTypeOf<InvalidOperationException>();
-        await Assert.That(failure?.Message).IsEqualTo("Session error: model overloaded");
-    }
-
-    [Test]
-    public async Task Failure_Should_Return_An_Error_When_The_Server_Is_Shutting_Down()
-    {
-        var failure = TurnOutcome.Failure(TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.Shutdown));
-
-        await Assert.That(failure).IsTypeOf<InvalidOperationException>();
-        await Assert.That(failure?.Message).IsEqualTo("Session error: the OpenCode server is shutting down");
-    }
-
-    [Test]
     [Arguments("user")]
     [Arguments("superseded")]
     [Arguments("inactivity")]

@@ -25,7 +25,7 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt)
         var listed = await AttemptAsync(() => client.Experimental.ListJobsAsync(
             new ExperimentalJobListRequest { SessionId = prompt.SessionId, Descendants = true }, cancellationToken: token)).ConfigureAwait(false);
         var started = listed?.Jobs.Where(job => job.Time?.Started >= prompt.AdmittedAt
-            && job is JobSubagent or JobCodeMode or JobShell { Persistent: not true }) ?? [];
+            && job.Status == JobStatus.Running && job is JobSubagent or JobCodeMode or JobShell { Persistent: not true }) ?? [];
         // Quiet: a notice of the cancellation would start a new turn.
         await Task.WhenAll(started.Select(job => AttemptAsync(() => client.Experimental.CancelJobAsync(
             job.Id!, new ExperimentalJobCancelRequest { Quiet = true }, cancellationToken: token)))).ConfigureAwait(false); // These kinds always have an id.
@@ -40,7 +40,7 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt)
             response = await step().ConfigureAwait(false);
         }
         // slopwatch-ignore: SW003 Best-effort cleanup: the caller already gets the reason why the run stopped.
-        catch (Exception error) when (error is OpenCodeException or OperationCanceledException)
+        catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
         {
             // The next steps still run.
         }

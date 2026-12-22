@@ -71,7 +71,7 @@ public sealed class RunCancellationTests
                 Jobs = [TurnEvents.SubagentJob("old", "owner", "old-child", 99, JobStatus.Running),
                     TurnEvents.SubagentJob("child", "owner", "child-session", 100, JobStatus.Running),
                     TurnEvents.CodeModeJob("code", FakeOpenCode.SessionId, 101), TurnEvents.ShellJob("shell", "owner", 102, JobStatus.Running),
-                    TurnEvents.ShellJob("persistent", "owner", 102, JobStatus.Running, persistent: true),
+                    TurnEvents.ShellJob("persistent", "owner", 102, JobStatus.Running, persistent: true), TurnEvents.ShellJob("finished", "owner", 102, JobStatus.Completed),
                     TurnEvents.ImageJob("image", "owner", 100, JobStatus.Running), TurnEvents.UnknownJob("future")],
             }, call.Arg<CancellationToken>()));
         _fake.Experimental.CancelJobAsync(Arg.Any<string>(), Arg.Is<ExperimentalJobCancelRequest>(request => request.Quiet == true),
@@ -84,6 +84,8 @@ public sealed class RunCancellationTests
     private Task<T> Record<T>(string step, T response, CancellationToken token)
     {
         if (token.CanBeCanceled) { _trace.Enqueue(step); }
-        return step == _failure ? Task.FromException<T>(new OpenCodeTransportException("cleanup failed: " + step)) : Task.FromResult(response);
+        if (step != _failure) { return Task.FromResult(response); }
+        // The application can dispose its client while the run stops.
+        return Task.FromException<T>(step == "interrupt" ? new ObjectDisposedException(nameof(OpenCodeClient)) : new OpenCodeTransportException("cleanup failed: " + step));
     }
 }

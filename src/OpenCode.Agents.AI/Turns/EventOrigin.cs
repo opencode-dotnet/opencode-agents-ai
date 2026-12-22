@@ -20,9 +20,7 @@ internal readonly record struct EventOrigin(double? Created, string? MessageId =
         SessionToolCalled item => new(item.Created, item.Data.AssistantMessageId),
         SessionToolSuccess item => new(item.Created, item.Data.AssistantMessageId),
         SessionToolFailed item => new(item.Created, item.Data.AssistantMessageId),
-        SessionExecutionSucceeded item => new(item.Created),
-        SessionExecutionFailed item => new(item.Created),
-        SessionExecutionInterrupted item => new(item.Created),
+        ISessionEventDurable item => new(item.Created),
         UnknownEvent item when item.Payload.TryGetProperty("created", out var created) && created.ValueKind == JsonValueKind.Number =>
             new(created.GetDouble()),
         _ => default,

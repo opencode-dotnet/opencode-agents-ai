@@ -18,7 +18,8 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
     private bool _open;
     /// <summary>When the stored messages opened the turn; events still waiting from before belong to another prompt.</summary>
     private double _openedAt;
-    private bool _originalEnded;
+    /// <summary>How many turns of the response have ended; the first is the prompt's own.</summary>
+    private int _ended;
     /// <summary>The first failure wins; one from before the prompt's delivery counts only while the prompt stays queued.</summary>
     private ExceptionDispatchInfo? _failure;
 
@@ -69,6 +70,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
                 return await RecoverAsync(current, cancellationToken).ConfigureAwait(false);
         }
 
+        if (current is ExperimentalJobUpdated { Data.Info: { } job } && Delivered && !_open) { jobs.ObserveJob(job); }
         var sessionId = GetEventSessionId(current);
         var ends = sessionId is not null && TurnOutcome.EndsTurn(current);
         var updates = sessionId is null || sessionId == prompt.SessionId ? ReadRootEvent(current, ends) : [];
@@ -89,7 +91,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         {
             _failure ??= ExceptionDispatchInfo.Capture(stranded);
         }
-        if (!_open || created < _openedAt) { return []; }
+        if (!_open || created < _openedAt || (ends && created <= _openedAt)) { return []; }
         if (current is SessionStepStarted stepStarted) { tags.Step(stepStarted.Data.Model); }
         if (ends) { EndTurn(current); }
         return [mapper.Map(current)];
@@ -111,6 +113,11 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
                 jobs.KeepWaiting();
             }
         }
+        else if (current is SessionInboxCancelled cancelled && cancelled.Data.InboxId == prompt.Id && !Delivered)
+        {
+            _failure ??= ExceptionDispatchInfo.Capture(TurnOutcome.PromptCancelled());
+            Finished = true;
+        }
     }
 
     private void TakeDelivery()
@@ -118,6 +125,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         if (Delivered) { return; }
         Delivered = true;
         _failure = null;
+        jobs.FollowJobs();
     }
 
     private void EndTurn(IEvent terminal)
@@ -126,16 +134,17 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         {
             _failure ??= ExceptionDispatchInfo.Capture(failure);
             // A shutdown ends everything. A failed reply to a job's notice leaves the other jobs running.
-            Finished = !_originalEnded || terminal.Type == "session.execution.interrupted";
+            Finished = _ended == 0 || terminal.Type == "session.execution.interrupted";
         }
         _open = false;
-        _originalEnded = true;
+        _ended++;
     }
 
     private async ValueTask<IReadOnlyList<AgentResponseUpdate>> RecoverAsync(IEvent connected, CancellationToken cancellationToken)
     {
         var recovered = await refresh.RefreshAsync(cancellationToken).ConfigureAwait(false);
         TakeStored(recovered);
+        Finished = recovered.OriginalFailed;
         // An open turn still runs or waits for a restarted server to resume it, so its own end starts the check.
         if (!_open && (Delivered || _failure is not null)) { jobs.RequestCheck(); }
         return Delivered ? [mapper.Map(connected), .. recovered.Updates] : [];
@@ -143,11 +152,13 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
 
     private async ValueTask<IReadOnlyList<AgentResponseUpdate>> ReadStoredRestAsync(CancellationToken cancellationToken)
     {
+        var known = _ended;
         var stored = await refresh.ReadAsync(cancellationToken).ConfigureAwait(false);
         TakeStored(stored);
         if (!Delivered) { _failure!.Throw(); } // Only a failure starts a check before the delivery.
-        // A turn that opened after the check still has to end.
-        Finished = !_open;
+        // A turn that opened after the check still has to end, and one that also ended may have started a job.
+        Finished = !_open && _ended == known;
+        if (!_open && !Finished) { jobs.RequestCheck(); }
         return stored.Updates;
     }
 
@@ -156,7 +167,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         if (stored.Delivered) { TakeDelivery(); }
         else if (Delivered) { throw new InvalidOperationException("Session error: the admitted prompt is missing from stored messages."); }
         if (stored.Failure is { } failure) { _failure ??= ExceptionDispatchInfo.Capture(failure); }
-        _originalEnded |= stored.OriginalEnded;
+        _ended = Math.Max(_ended, stored.Ended);
         (_open, _openedAt) = (stored.Open, stored.OpenedAt);
         if (_open) { jobs.KeepWaiting(); }
     }

@@ -107,6 +107,7 @@ public sealed class TurnEventMapperTests
         await Assert.That(content.RawRepresentation).IsSameReferenceAs(ended);
         await Assert.That(update.Role).IsEqualTo(ChatRole.Assistant);
         await Assert.That(update.CreatedAt).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_123));
+        await Assert.That(_mapper.Map(TurnEvents.Delivered("msg_prompt")).CreatedAt).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1));
     }
 
     [Test]
