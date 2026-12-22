@@ -7,6 +7,9 @@
     <File Path="global.json" />
     <File Path="nuget.config" />
   </Folder>
+  <Folder Name="/playground/">
+    <Project Path="playground/OpenCode.Agents.AI.Playground.PermissionPrompt/OpenCode.Agents.AI.Playground.PermissionPrompt.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
   </Folder>
