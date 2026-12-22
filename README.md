@@ -150,7 +150,7 @@ using OpenCode.Sdk.Models;
 
 var reader = client.AsAIAgent(new OpenCodeAgentOptions
 {
-    Model = new ModelRef { ProviderId = "anthropic", Id = "claude-sonnet-4-5" },
+    Model = new ModelRef { ProviderId = "anthropic", Id = "claude-sonnet-5-5" },
     McpServers = new Dictionary<string, IMcpServerConfig>
     {
         ["docs"] = new McpRemoteConfig { Url = "https://docs.example.com/mcp" },
