@@ -126,12 +126,16 @@ public sealed class HookConnectionTests : IDisposable
         release.Release();
         var second = await _bridge.AnswerAsync();
 
-        _bridge.Ask("3", "tool.execute.before", Call("third"));
-        await _bridge.AnswerAsync();
-        _bridge.Ask("4", "tool.execute.before", Call("fourth"));
-        await _bridge.AnswerAsync();
+        // The bridge has an answer before the connection knows that it arrived, so the hook can still be in the next few lists.
+        var clock = Stopwatch.StartNew();
+        do
+        {
+            _bridge.Ask(Guid.NewGuid().ToString("N"), "tool.execute.before", Call("later"));
+            await _bridge.AnswerAsync();
+        }
+        while (_bridge.Have.Contains("2", StringComparer.Ordinal) && clock.Elapsed < FakeBridge.HangGuard);
 
-        await Assert.That(_bridge.Have).DoesNotContain("2"); // Its answer arrived long ago, so the list does not grow.
+        await Assert.That(_bridge.Have).DoesNotContain("2"); // So the list does not grow.
         await Assert.That(new[] { first, second }.Select(answer => answer.GetProperty("tool").GetString() ?? "")).IsEquivalentTo(["fast", "slow"], CollectionOrdering.Matching);
     }
 
