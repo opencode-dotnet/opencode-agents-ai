@@ -73,6 +73,26 @@ alone, and the pull request passes the full gate:
 A NuGetAudit advisory fails restore; its remedy is a prompt pin bump through this procedure, never a
 suppression or an audit override (`quality-gates.md`).
 
+### When the OpenCode .NET SDK moves
+
+A new SDK version brings two sets of changes: the SDK's own, and those of the OpenCode release it is
+built against. This package copies behaviour from OpenCode, so a green build does not show that the
+copy is still right. The pull request that raises the SDK does all of this:
+
+1. **The SDK.** Read its CHANGELOG from the old version to the new one. Adapt to changed API and
+   behaviour, and replace a workaround here that the new version makes unnecessary.
+2. **OpenCode.** `spec/SNAPSHOT.md` in the SDK repository names the OpenCode release at each SDK tag.
+   Between the old and the new release, read the diff of every file that `spec/source-watch.json`
+   lists for `opencode-agents-ai`, and close the issues that the SDK's refreshes opened here for
+   those files.
+3. **Decide each copied behaviour.** It is confirmed, adapted in the same pull request, or a
+   divergence that the maintainer approved, recorded with its reason. "Not checked" is not a result.
+4. **Record it.** `../architecture/agent-integration.md` names the OpenCode release its copied
+   behaviours were last checked against. That release is always the one of the referenced SDK.
+
+A behaviour newly copied from OpenCode gets an entry in the SDK's source watch, so that its next
+change is seen.
+
 ## Documentation sessions
 
 Research and decision sessions end with a documentation pass. Current canon or ADR updates when a
