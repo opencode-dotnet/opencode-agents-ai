@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.Permissions;
@@ -10,14 +11,17 @@ using OpenCode.Sdk.Models;
 namespace OpenCode.Agents.AI.Turns;
 
 internal sealed class TurnReader(TurnEventMapper mapper, PermissionResponder permissions, TurnRefresh refresh,
-    RunCancellation cancellation, string promptId, string agentId, RunTags tags)
+    BackgroundJobs jobs, RunCancellation cancellation, string sessionId, string promptId, RunTags tags)
 {
+    private readonly HashSet<string> _notices = new(StringComparer.Ordinal);
     private bool _delivered;
-    private bool _recovering;
+    /// <summary>The root session's current turn belongs to the response: the prompt or a job's notice started it.</summary>
+    private bool _open;
+    private bool _originalEnded;
     private bool _ended;
     private ExceptionDispatchInfo? _failure;
 
-    public async IAsyncEnumerable<AgentResponseUpdate> ReadAsync(IAsyncEnumerator<IEvent> events, string sessionId,
+    public async IAsyncEnumerable<AgentResponseUpdate> ReadAsync(ChannelReader<IEvent> events,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         while (!_ended)
@@ -25,8 +29,9 @@ internal sealed class TurnReader(TurnEventMapper mapper, PermissionResponder per
             IReadOnlyList<AgentResponseUpdate> updates;
             try
             {
-                if (!await events.MoveNextAsync().ConfigureAwait(false)) { break; }
-                updates = await ReadEventAsync(events.Current, sessionId, cancellationToken).ConfigureAwait(false);
+                updates = await jobs.NextAsync(events).ConfigureAwait(false) is { } current
+                    ? await ReadEventAsync(current, cancellationToken).ConfigureAwait(false)
+                    : await ReadStoredRestAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (Exception error) when (error is not OperationCanceledException cancelled || cancelled.CancellationToken != cancellationToken)
             {
@@ -52,10 +57,9 @@ internal sealed class TurnReader(TurnEventMapper mapper, PermissionResponder per
         }
         foreach (var closingResult in mapper.CloseOpenCalls()) { yield return closingResult; }
         _failure?.Throw();
-        if (!_ended) { throw new InvalidOperationException("The event stream ended before the turn ended."); }
     }
 
-    private async ValueTask<IReadOnlyList<AgentResponseUpdate>> ReadEventAsync(IEvent current, string sessionId, CancellationToken cancellationToken)
+    private async ValueTask<IReadOnlyList<AgentResponseUpdate>> ReadEventAsync(IEvent current, CancellationToken cancellationToken)
     {
         if (current is PermissionAsked asked)
         {
@@ -64,40 +68,73 @@ internal sealed class TurnReader(TurnEventMapper mapper, PermissionResponder per
 
         if (current.Type == "server.connected")
         {
-            var recovered = await refresh.RefreshAsync(_delivered, cancellationToken).ConfigureAwait(false);
-            _recovering |= _delivered || recovered.Delivered;
-            var updates = new List<AgentResponseUpdate>();
-            ObserveDelivery(recovered);
-            if (_delivered) { updates.AddRange(mapper.MapUpdates(current)); }
-            AddRecovered(updates, recovered);
-            return updates;
+            return await RecoverAsync(current, cancellationToken).ConfigureAwait(false);
         }
-        var eventSessionId = GetEventSessionId(current);
-        if (eventSessionId is not null && eventSessionId != sessionId) { return []; }
-        if (current is SessionInboxDelivered delivery && delivery.Data.InboxId == promptId)
-        {
-            _delivered = true;
-            cancellation.MarkDelivered();
-        }
-        if (!_delivered) { return []; }
-        if (current is SessionStepStarted stepStarted) { tags.Step(stepStarted.Data.Model); }
 
-        var terminal = eventSessionId == sessionId && TurnOutcome.EndsTurn(current);
-        var liveFailure = terminal ? TurnOutcome.Failure(current) : null;
-        var result = new List<AgentResponseUpdate>();
-        if (_recovering && terminal && !(current.Type == "session.execution.interrupted" && liveFailure is not null))
+        var eventSessionId = GetEventSessionId(current);
+        var terminal = eventSessionId is not null && TurnOutcome.EndsTurn(current);
+        // While the root turn is open, its own end starts the check, so another session's end needs no lookup.
+        if (terminal && _delivered && (!_open || eventSessionId == sessionId))
         {
-            var recovered = await refresh.ReadOutcomeAsync(cancellationToken).ConfigureAwait(false);
-            ObserveDelivery(recovered);
-            AddRecovered(result, recovered);
+            await jobs.ObserveEndAsync(eventSessionId!).ConfigureAwait(false); // A terminal has a session id.
         }
-        if (!_ended)
+
+        if (eventSessionId is not null && eventSessionId != sessionId) { return []; }
+        ObserveInbox(current);
+        if (!_open) { return []; }
+        if (current is SessionStepStarted stepStarted) { tags.Step(stepStarted.Data.Model); }
+        if (terminal) { EndTurn(current); }
+        return mapper.MapUpdates(current);
+    }
+
+    private void ObserveInbox(IEvent current)
+    {
+        if (current is SessionInboxEnqueued enqueued && BackgroundNotice.Is(enqueued))
         {
-            result.AddRange(mapper.MapUpdates(current));
-            _ended = terminal;
-            if (liveFailure is not null) { _failure = ExceptionDispatchInfo.Capture(liveFailure); }
+            _notices.Add(enqueued.Data.InboxId);
         }
-        return result;
+        else if (current is SessionInboxDelivered delivery)
+        {
+            if (delivery.Data.InboxId == promptId)
+            {
+                _delivered = true;
+                cancellation.MarkDelivered();
+            }
+            _open |= delivery.Data.InboxId == promptId || (_delivered && _notices.Contains(delivery.Data.InboxId));
+        }
+    }
+
+    private void EndTurn(IEvent terminal)
+    {
+        var shutdown = terminal.Type == "session.execution.interrupted";
+        if (TurnOutcome.Failure(terminal) is { } failure && (shutdown || !_originalEnded))
+        {
+            _failure = ExceptionDispatchInfo.Capture(failure);
+            _ended = true;
+        }
+        _open = false;
+        _originalEnded = true;
+    }
+
+    private async ValueTask<IReadOnlyList<AgentResponseUpdate>> RecoverAsync(IEvent connected, CancellationToken cancellationToken)
+    {
+        var recovered = await refresh.RefreshAsync(_delivered, cancellationToken).ConfigureAwait(false);
+        ObserveDelivery(recovered);
+        if (!_delivered) { return []; }
+        _open = recovered.Open;
+        _originalEnded |= recovered.OriginalEnded;
+        // An open turn still runs or waits for a restarted server to resume it, so its own end starts the check.
+        if (!_open) { jobs.RequestCheck(); }
+        return [.. mapper.MapUpdates(connected), .. recovered.Updates];
+    }
+
+    private async ValueTask<IReadOnlyList<AgentResponseUpdate>> ReadStoredRestAsync(CancellationToken cancellationToken)
+    {
+        var stored = await refresh.ReadAsync(cancellationToken).ConfigureAwait(false);
+        ObserveDelivery(stored);
+        if (stored.Failure is { } failure) { _failure = ExceptionDispatchInfo.Capture(failure); }
+        _ended = true;
+        return stored.Updates;
     }
 
     private void ObserveDelivery(TurnRefreshResult recovered)
@@ -109,24 +146,6 @@ internal sealed class TurnReader(TurnEventMapper mapper, PermissionResponder per
         _delivered |= recovered.Delivered;
         if (_delivered) { cancellation.MarkDelivered(); }
     }
-
-    private void AddRecovered(List<AgentResponseUpdate> updates, TurnRefreshResult recovered)
-    {
-        updates.AddRange(recovered.Updates);
-        if (recovered.End is { } end)
-        {
-            updates.Add(StoredEnd(end));
-            _ended = true;
-            if (recovered.Failure is { } failure) { _failure = ExceptionDispatchInfo.Capture(failure); }
-        }
-    }
-
-    private AgentResponseUpdate StoredEnd(ISessionMessageInfo end) => new(ChatRole.Assistant, [new AIContent { RawRepresentation = end }])
-    {
-        AgentId = agentId,
-        ResponseId = promptId,
-        MessageId = end.Id,
-    };
 
     private static string? GetEventSessionId(IEvent current) => current switch
     {

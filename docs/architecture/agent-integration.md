@@ -29,12 +29,33 @@ owns; the layer above MAF belongs to a separate, later repository.
 
 ## A run
 
-One run sends one prompt. Its original turn ends on exactly one of
-`session.execution.succeeded`, `session.execution.failed` or `session.execution.interrupted`, or
-is recovered after a reconnect from the first stored idle after its exact typed user message.
-Normal run completion follows a later background-work quietness check. A failed original turn and
-a `Shutdown` interruption throw without draining background work; any other interruption enters
-the normal quietness check.
+One run sends one prompt and returns every answer that the prompt leads to. The delivery of the
+prompt opens the response, and the next end of a root-session turn closes it:
+`session.execution.succeeded`, `session.execution.failed` or `session.execution.interrupted`.
+A background job (a subagent or a shell) outlives that turn, and OpenCode puts a notice in the
+session's inbox when the job ends. The delivery of such a notice opens the response again until the
+next root end, so the caller gets the answer that the model gives after the job. A notice delivered
+while the response is open changes nothing. The text of a child session never contributes.
+
+A notice is a synthetic inbox item whose `source` is not `automation`; a scheduled task arrives the
+same way but is another prompt's work. Another user's prompt does not open the response either. The
+stored messages carry the same kinds, so live events and stored messages follow one rule. Like the
+CLI, this attributes turns by time and kind, not by cause: the notice of another client's job in the
+same session also counts. When someone else's prompt joins a turn that our notice opened, the run
+returns the one shared answer, because it cannot be split.
+
+Each turn keeps its own OpenCode message IDs in the response, so a caller can take the last message.
+
+The run ends when a check finds nothing left: the root session is idle, then no job, no inbox item
+and no active session of this run remains. A check starts after each end of a remembered or owned
+session. Events that already wait are read before a finished check counts. After the check the run
+reads the stored messages once and adds only the content that the live stream missed, because a
+session can go idle before its last events arrive. The CLI does the same on every run.
+
+A failed original turn and a server shutdown throw at once, without waiting for background work.
+Otherwise the first failed turn of the response decides after the stored read, so its text is not
+lost. A user's interruption is not a failure here, while the CLI exits with an error for it:
+the caller still gets the partial answer.
 
 The prompt uses `Delivery.Queue`: a busy session queues it behind the existing turn, rather than
 steering it into another prompt's work as the CLI does. This preserves prompt isolation. Reverse
@@ -52,35 +73,28 @@ Background selection uses the server's admitted `Prompt.Time.Created`: descendan
 `Time.Started >= Created` belong to the wait, without a running-only status filter. This is the
 CLI's time-boundary heuristic, not exclusive causal attribution: another client can start work in
 the same tree after admission. Selected owner and subagent-child sessions stay remembered in
-first-seen order. Quietness checks jobs, then remembered-session inboxes, then owned active
-sessions. Root idleness alone does not establish descendant completion.
+first-seen order. The check reads jobs, then remembered-session inboxes, then owned active
+sessions, the order in which work moves. Root idleness alone does not establish descendant completion.
 
-The waiter captures a fresh terminal generation before each root idle wait and check. A terminal
-during the queries authorizes one immediate recheck, not indefinite polling. Pending work with no
-new terminal waits on events while permission handling continues. We wake for remembered **or
-owned** sessions, whereas the CLI wakes only for remembered sessions. This bounded widening keeps
-a child's terminal from being lost before its job is first listed. Reverse it when upstream
+A persistent shell does not hold the run and is not stopped: the session lives on after the run, and
+its next turn may need the server that the agent started. The CLI skips it too, but stops it because
+its own process exits.
+
+An end that arrives during the idle wait or the queries causes one more check, not polling. Pending
+work with no new end waits on events while permission handling continues. We check after ends of
+remembered **or owned** sessions, whereas the CLI wakes only for remembered sessions. This bounded
+widening keeps a child's end from being lost before its job is first listed. Reverse it when upstream
 supplies equivalent pre-list descendant tracking, or when it attaches unrelated work and the scope
 rule is revised. Remembered membership alone never grants permission ownership.
 
 The following approved differences delimit this wait:
 
-- **Original-only output and outcome (D1).** Nothing is emitted during settling: no waiting
-  content, child or root-wake output, or projected-message replay. Later job errors and wake failures
-  do not replace the original outcome. Listening ends at the final quiet check, not after the CLI's
-  final reconciliation. An ask arriving after return need not be answered. This adds a completion
-  wait, not a multi-turn MAF response. Reverse with an approved multi-turn projection and
-  finalization-lifetime contract.
 - **Original failure exit (D2).** Failed and Shutdown original turns throw without background
   draining, so established failures are not delayed. Reverse with an approved failure-drain policy.
 - **Fail-closed queries (D3).** Root permission-list failures and unsupported-content-type job-list
   failures propagate rather than becoming empty lists as in the CLI. The pinned server supports
   these endpoints; false emptiness can strand work. Reverse only with an equivalent recorded
   recovery path. Wait, inbox and active failures already propagate upstream.
-- **Defensive quiet stream end.** When the event stream ends quietly and the background check is
-  quiet, the run returns; OpenCode's CLI throws (`packages/cli/src/run/noninteractive.ts:148–151`
-  at v2.3.0). Ordinary live-bus drops reconnect without ending the subscription, so a quiet end
-  is defensive only. Reverse this difference when the SDK gives a normal stream end a meaning.
 
 ### Declined child work
 
@@ -115,7 +129,7 @@ carries the requests of every client.
 After prompt admission, before reading or mapping queued turn events, the run lists and answers
 its root session's pending requests in returned order. This admission pass does not enumerate
 descendants' pending requests, so it cannot recover a child ask emitted before subscription unless
-a later reconnect snapshot includes it. Live owned asks remain answerable through background settling.
+a later reconnect snapshot includes it. Live owned asks remain answerable until the run ends.
 
 Every consumed replacement `server.connected` frame takes one root-location pending-permission
 snapshot: one root lookup supplies its current directory, then one explicit-location list is
@@ -160,21 +174,26 @@ no guarantee of current connection liveness. It does not trigger reconnect recov
 post-prompt root permission pass still runs.
 
 The [SDK live bus](https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/v2.2.0/docs/architecture/client-runtime.md#L674-L710)
-retries ordinary attempt failures indefinitely, including initial failures and HTTP 401.
-The SDK reports those failures through connection state while the subscription stays open.
-Its connection and idle windows govern physical attempts; `NetworkTimeout` does not bound the
-event subscription or the run. The caller owns the run lifetime through its cancellation token.
+retries ordinary attempt failures indefinitely, including initial failures and HTTP 401, and reports
+them through its connection state while the subscription stays open. The run ends at the sixth failure
+in a row, the drop included: about 5 to 15 s after a drop. A server that restarts at the same address
+gets that time to answer. The error says that the server did not come back and that the session can
+continue later; the SDK's last failure is its inner exception. The same number applies to a first
+connection that never succeeds. Events received before the end are delivered first. When the network
+disappears without closing the connection, the SDK notices only after its 45 s idle window, and the
+count starts there. The turn may still finish on the server. `NetworkTimeout` does not bound the event
+subscription or the run; the caller owns the run's deadline through its cancellation token.
 
 The live bus reconnects without replay or a shared projection cursor. A later marker signals
 a possible gap and triggers an authoritative refresh. It is consumed sequentially after any
-current query, callback or yielded update resumes. Its permission pass precedes the original-turn
-message query. The run keeps the same subscription and sends no new prompt.
+current query, callback or yielded update resumes. Its permission pass precedes the message query.
+The run keeps the same subscription and sends no new prompt.
 
 Message recovery walks descending 200-message pages to the exact typed user id, following opaque
 cursors without repeating Order, then reverses the collected suffix without timestamp sorting.
-The first stored idle bounds original output and outcome; later wakes and turns are excluded.
+Each stored idle closes the response and each stored notice opens it again, as in the live stream.
 An absent user before observed delivery leaves the prompt queued and ordinary mapping unchanged.
-An absent user after observed delivery fails explicitly, including on the final projection read.
+An absent user after observed delivery fails explicitly, including on the final read.
 Neither root activity, SessionInfo.Outcome nor assistant Finish establishes that prompt's outcome.
 
 After delivery evidence, each reconnect invalidates open parts' live-start authorization, not
@@ -192,24 +211,18 @@ result. Streaming input strings are never parsed into arguments. Filtered duplic
 never reopen a call; only actual completion or failure closes remaining calls with interrupted
 results. A finished assistant with stored tokens and no step error supplies usage once across
 snapshot/live overlap, with the existing rounding and token-field mapping. The live path maps
-usage only from an ended step. Unknown message, content and tool-state carriers remain raw;
-stored parts and assistants retain their actual `RawRepresentation`. Unknown stored outcomes
-retain the non-failure default.
+usage only from an ended step. Stored messages only supply missing content, so a stored item that maps
+to no content is not emitted; recovered content keeps its stored item as `RawRepresentation`. Unknown
+stored outcomes retain the non-failure default.
 
-A recovered first idle ends original reading after its content and raw end update. A stored failed
-idle throws its error, or `Session error: the turn failed while the event stream was reconnecting`
-when no error is present, without background draining. Interrupted stored outcomes enter settling.
-When only a live original terminal arrives after recovery activation, a final projection read
-(without another permission pass) prefers the first stored idle; a found user without idle retains
-the live outcome. Observed Shutdown fails immediately. Unseen Shutdown cannot be reconstructed:
-at OpenCode v2.3.0, the server stores no idle for it, so the resumed turn is followed instead
-(`packages/schema/src/session-message.ts:294–303`, `packages/core/src/session/execution.ts:155–159`).
-
-Background reconnects reconcile permissions and increment the existing generation once. They never
-project messages or wake output, poll, or start a concurrent idle wait. A buffered original
-live terminal following recovered idle can authorize one extra
-quietness cycle. Cancellation unwinds sequential refresh calls with their phase token; the finite
-sweep adds no event consumer, permission reply or message query and abandons buffered markers.
+A reconnect during background work starts one new check, because an end may have been missed. A turn of
+the response that is still open in the stored messages starts none: it still runs, or the restarted
+server resumes it, and its own end starts the check. A managed OpenCode service resumes such a turn; a
+plain `opencode serve` does not, and the run then lasts until the caller cancels it. A stored failed
+idle throws its error after the final read, or `Session error: the turn failed while the event stream
+was reconnecting` when no error is present. Observed Shutdown fails immediately. Unseen Shutdown cannot
+be reconstructed: the server stores no idle for it, so the resumed turn is followed instead
+([OpenCode v2.6.6](https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/core/src/session/execution.ts#L301-L318)).
 
 ### Terminal subscription faults
 
@@ -219,11 +232,10 @@ source fault instead preserves the SDK's queued prefix before surfacing the orig
 The adapter eagerly transfers yielded events into its own unbounded run queue. An SDK overflow
 cannot discard a prefix already transferred to that queue.
 
-Before the original turn ends, the run emits the mapped prefix in order, closes open calls with
-interrupted tool results, and surfaces the subscription error when it reaches the fault. During
-settling it still processes already pumped owned asks, preserves D1's original-only output, and
-surfaces an observed subscription fault. A terminal subscription fault alone starts no cancellation
-sweep, new subscription, or prompt resend.
+The run emits the mapped prefix in order, closes open calls with interrupted tool results, and surfaces
+the subscription error when it reaches the fault. A subscription that ends or faults before a check
+finished always fails the run. That alone starts no cancellation sweep, new subscription, or prompt
+resend.
 
 ### Reconnect divergence records
 
@@ -234,8 +246,6 @@ Each decision below is under the maintainer's 2026-11-15 delegation, “decide f
 | **R8-0: replacement connections** | Under that delegation, survive/recover the SDK's replacement connection; ignoring the gap loses the run. At OpenCode v2.3.0, the CLI could win an independent wait/projection race, but did not revive its subscription on a drop (`packages/cli/src/run/noninteractive.ts:144–151,242–253`; `packages/client/src/promise/shared-events.ts:46–65`). | The SDK stops reconnecting, or the CLI adopts reconnect. |
 | **R8-a: permission recovery** | Under that delegation, take one root-location pending list filtered through existing ownership, in returned order; CLI reconciles only root at admission. Otherwise an owned same-location child ask can be lost in the gap. Moved-session and cached-negative limits above remain. | Upstream supplies equivalent owned-request replay/reconciliation, or the ownership/snapshot contract is explicitly revised. |
 | **R8-b: per-part delta handoff** | Under that delegation, recover ended parts immediately while only gap-spanning/mid-part keys wait for full ends. New live starts stream normally; the CLI renders text/reasoning at ended boundaries. This preserves MAF cadence without insertion or duplicate content. | The SDK supplies an exact part/delta resume cursor, or an approved MAF replacement-update contract removes per-part suppression. |
-| **R8-d: background wake / extra cycle** | Under that delegation, reconnect authorizes a refreshed generation because a terminal may be lost, unlike the CLI's dropped subscription. Keep the existing terminal drain, including the extra cycle for a buffered original terminal after recovered idle, rather than adding terminal-id deduplication. | Upstream replay/independent background completion covers missed transitions, or an approved completion model removes the redundant cycle. |
-| **R8-e: MAF recovery / first-turn boundary** | Under that delegation, recover missing call/result pairs and usage with actual stored carriers, bounded by the original first idle. The CLI renders terminal tool summaries and can include wake output/outcomes. MAF content and D1 require original-only projection here. | An approved multi-turn MAF projection supersedes D1, or MAF changes the representation. |
 
 **R8-b known limits (CLI prefix parity, not another divergence):** we compare the provider's final
 text with the deltas we already streamed, not two full values, so when OpenCode uses the provider's
@@ -256,18 +266,18 @@ representations on individual response contents.
 | Tag | Value |
 |---|---|
 | `gen_ai.conversation.id` | Resolved OpenCode session id. |
-| `gen_ai.response.model` | Model id of the latest accepted live step start in the original turn. |
+| `gen_ai.response.model` | Model id of the latest accepted live step start in the response. |
 | `opencode.model.provider_id` | The same step's OpenCode model provider id, verbatim. |
-| `opencode.cost` | Running sum of observed original-turn step costs as an unrounded USD `double`, including numeric zero. |
+| `opencode.cost` | Running sum of the observed step costs of the response as an unrounded USD `double`, including numeric zero. |
 | `opencode.server.version` | Version returned by the OpenCode server-info request. |
 
-Cost follows the original turn's emitted `UsageContent`. A live `SessionStepEnded` that emits
+Cost follows the response's emitted `UsageContent`, turns after background jobs included. A live `SessionStepEnded` that emits
 usage contributes its cost regardless of finish reason. `SessionStepFailed` and recovered
 assistants with a stored error emit no usage and contribute no cost. Recovered usage contributes
 the stored cost when present. Snapshot/live overlap contributes only when it emits usage.
 Recovered usage without a stored cost adds nothing, even if a later raw-only duplicate carries
-cost. Session-wide totals and background settling do not contribute. Model and provider come
-only from live starts after the own-session and delivery gates. A step known only through
+cost. Session-wide totals, child sessions and other prompts' turns do not contribute. Model and
+provider come only from live starts of the response's own turns. A step known only through
 recovery leaves the prior observed model and provider unchanged. Missing observations produce
 no tag.
 
@@ -322,9 +332,9 @@ replace the caller's cancellation. Non-SDK cleanup failures still propagate and 
 caller's cancellation, including `ObjectDisposedException` if the client is disposed during cleanup.
 Cancellation tolerates SDK failures while permission-reply failures
 surface because a lost reply blocks a session without a trace, whereas a failed cleanup leaves the
-caller already informed by cancellation. Independent local cleanup faults remain observable in
-their established order: the background waiter cancels and joins its idle/readiness operations
-before the sweep, and responder rejection finishes before the sweep; the bus closes afterwards.
+caller already informed by cancellation. The run cancels and joins its idle wait before the sweep and
+drops that wait's own failure, because the caller already gets the reason the run stopped. Responder
+rejection also finishes before the sweep; the bus closes afterwards.
 
 **Admission uncertainty (M3).** `PromptAsync` retains the caller token and arms the sweep only on a
 successful admission response. This differs from the CLI, which checks before sending but does not
@@ -343,7 +353,7 @@ include another client's work. A root interrupt targets the session's active exe
 identity; after delivery it can hit another client's turn, including in the background phase or just
 after our original turn ends, as in the CLI. The delivery gate removes only the certainly-foreign
 pre-delivery case. Delivery unseen during reconciliation or a permission callback before the turn
-reader observes it live or in projection, or racing cancellation after its delivery flag was read, can leave our own started turn
+reader observes it live or in the stored messages, or racing cancellation after its delivery flag was read, can leave our own started turn
 running because inbox cancellation is then a no-op. Local idle-wait cancellation itself proves
 neither server termination nor continuation.
 
@@ -397,9 +407,9 @@ The limits and approved differences above qualify this list; it is not full CLI 
 9. Attribution uses server admission time, Started >= Created, without a running-only filter — `packages/cli/src/run/noninteractive.ts:184–198`.
 10. Quietness checks selected jobs, remembered inboxes, then owned active drains — `packages/cli/src/run/noninteractive.ts:181–207`.
 11. Permission listening stays alive during idle waits and terminal-wake cycles — `packages/cli/src/run/noninteractive.ts:142–178,242–253`.
-12. CLI captures execution-end before queries and wakes only for remembered sessions — `packages/cli/src/run/noninteractive.ts:80,164–170,242–253`; our separately recorded remembered-or-owned widening still consumes each generation once.
+12. CLI captures execution-end before queries and wakes only for remembered sessions — `packages/cli/src/run/noninteractive.ts:80,164–170,242–253`; we also check after ends of owned sessions, as recorded above.
 13. Cancellation partially mirrors the CLI's inbox, selected-child interrupt and shell-removal actions — `packages/cli/src/run/noninteractive.ts:262–275`; the delivery gate, admission uncertainty and no-drain boundary above qualify it.
-14. Original projection uses descending pages, timeline/content order, the first idle and prefix-only suffix recovery — `packages/cli/src/run/noninteractive.ts:318–353,388–392,596–638`; the R8 records qualify delta streaming, tools and transport survival.
+14. The stored read uses descending pages, timeline/content order and prefix-only suffix recovery — `packages/cli/src/run/noninteractive.ts:318–353,388–392,596–638`; the R8 records qualify delta streaming, tools and transport survival.
 
 ### Experimental SDK declarations used by the provider
 

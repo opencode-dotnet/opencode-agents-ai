@@ -116,9 +116,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var permissions = new PermissionResponder(_client.Sessions, typedSession.SessionId!, _options.OnPermissionRequest); // The resolved session has an id.
         var pump = EventPump.Start(_client.Events, cancellationToken);
         await using var pumpLifetime = pump.ConfigureAwait(false);
-        var events = pump.Reader.ReadAllAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
-        await using var eventLifetime = events.ConfigureAwait(false);
-        if (!await events.MoveNextAsync().ConfigureAwait(false) || events.Current.Type != "server.connected")
+        if (!await pump.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)
+            || !pump.Reader.TryRead(out var first) || first.Type != "server.connected")
         {
             throw new InvalidOperationException("The event stream did not start with a server.connected frame.");
         }
@@ -133,17 +132,16 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var cancellation = new RunCancellation(_client, typedSession.SessionId!, promptId, admission.Prompt.Time.Created); // Successful admission has assigned the session id.
         var mapper = new TurnEventMapper(Id, promptId);
         var refresh = new TurnRefresh(_client, typedSession.SessionId!, promptId, permissions, mapper); // Admission has assigned the session id.
-        var reader = new TurnReader(mapper, permissions, refresh, cancellation, promptId, Id, tags);
         try
         {
+            var jobs = new BackgroundJobs(_client, typedSession.SessionId!, admission.Prompt.Time.Created, permissions, cancellationToken); // Admission has assigned the session id.
+            await using var jobsLifetime = jobs.ConfigureAwait(false);
+            var reader = new TurnReader(mapper, permissions, refresh, jobs, cancellation, typedSession.SessionId!, promptId, tags); // Admission has assigned the session id.
             await permissions.ReconcileAsync(cancellationToken).ConfigureAwait(false);
-            await foreach (var update in reader.ReadAsync(events, typedSession.SessionId!, cancellationToken).ConfigureAwait(false)) // Admission has assigned the session id.
+            await foreach (var update in reader.ReadAsync(pump.Reader, cancellationToken).ConfigureAwait(false))
             {
                 yield return update;
             }
-
-            await new BackgroundJobs(_client, typedSession.SessionId!, admission.Prompt.Time.Created, permissions) // Session admission has already assigned the id.
-                .WaitAsync(pump.Reader, cancellationToken).ConfigureAwait(false);
         }
         finally
         {

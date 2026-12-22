@@ -93,8 +93,8 @@ await using var agent = new OpenCodeAgent(client, options, ownsClient: true);
 After OpenCode accepts the prompt, the agent lists pending requests for the root session
 only. It can miss a child request made before the event subscription started. The callback
 handles requests the agent observes for the root and its descendants, at most once per
-request ID per run. A child can ask after the original turn ends, while the agent waits for
-background work. The agent forwards your reply unchanged.
+request ID per run. A child can ask while the agent waits for background work. The agent forwards
+your reply unchanged.
 If your callback throws, is cancelled or returns no reply, the agent tries once to reject
 the request without feedback, even after cancellation. It reports the callback error first
 and includes the rejection error if that attempt also fails. With no callback configured,
@@ -111,8 +111,13 @@ job is listed, even if it is marked cancelled. Delivery can fail or wait for a s
 
 ### Set a deadline and plan for reconnects
 
-A busy session queues your prompt. The SDK retries ordinary event-stream disconnects, so give
-each run a cancellation token. A network inactivity timeout is not a run deadline.
+A busy session queues your prompt, and background work can take long, so give each run a
+cancellation token. A network inactivity timeout is not a run deadline.
+
+If the server goes away, the SDK reconnects. After six failed attempts in a row (about 5 to 15
+seconds after a drop) the run ends with an `InvalidOperationException`. The turn may still finish
+on the server, and you can continue the session when the server is back. If the network fails
+without closing the connection, the SDK needs up to 45 seconds to notice.
 
 While you pause iteration or a permission callback waits, the run buffers events without
 a fixed limit, including events from other sessions. Keep reading the stream, make callbacks
@@ -125,10 +130,16 @@ sessions and shells. It interrupts child sessions and removes shells for jobs in
 tree that started at or after prompt admission. A session interrupt can affect another
 client's turn. Cleanup can outlast the deadline, and a lost acknowledgement can leave work running.
 
-After a reconnect during the original turn, the agent reads stored messages without resending
-the prompt. If you inspect `RawRepresentation`, the same stored item can appear more than once.
-An observed terminal stream error, including overflow, fails the run. Normal completion waits for
-background work, but only the original turn contributes response content.
+After a reconnect, the agent reads stored messages without resending the prompt. If you inspect
+`RawRepresentation`, the same stored item can appear more than once. An observed terminal stream
+error, including overflow, fails the run.
+
+### Get the answer after background work
+
+OpenCode can start a subagent or a shell in the background and answer again when it ends. The run
+waits for that work and returns all of these answers. Each answer is a separate message with its
+own ID, so `response.Messages[^1].Text` is the last one. The run does not wait for persistent
+shells, such as a development server that the agent started, and does not stop them.
 
 ### Trace each invocation
 
@@ -140,9 +151,9 @@ request.
 | Tag | What it records |
 |---|---|
 | `gen_ai.conversation.id` | Resolved OpenCode session ID. |
-| `gen_ai.response.model` | Model ID from the latest live step start observed for this turn. |
+| `gen_ai.response.model` | Model ID from the latest live step start observed for this run. |
 | `opencode.model.provider_id` | Provider ID from that same step. |
-| `opencode.cost` | Unrounded USD sum of available costs for this turn's emitted usage, including recovered usage and zero. It excludes background work and is not a billing total. |
+| `opencode.cost` | Unrounded USD sum of available costs for this run's emitted usage, including recovered usage, answers after background work and zero. It excludes subagent sessions and is not a billing total. |
 | `opencode.server.version` | Version from a successful server-info lookup, shared across runs of this agent. |
 
 Missing observations produce no tag. The first eligible run supplies the token for the one

@@ -32,6 +32,34 @@ internal static class TurnEvents
         Data = new SessionInboxDeliveredData { SessionId = sessionId, InboxId = inboxId },
     };
 
+    public static IEvent Enqueued(string inboxId, string source = "subagent") => new SessionInboxEnqueued
+    {
+        Id = "event_enqueued",
+        Created = 1,
+        Durable = new SessionInboxEnqueuedDurable { AggregateId = FakeOpenCode.SessionId, Seq = 1, Version = 1 },
+        Data = new SessionInboxEnqueuedData
+        {
+            SessionId = FakeOpenCode.SessionId,
+            InboxId = inboxId,
+            Item = new SessionInboxItemSynthetic
+            {
+                Payload = new SessionInboxSyntheticPayload { Text = "Background work finished", Metadata = Source(source) },
+                Delivery = SessionInboxDelivery.Queue,
+            },
+        },
+    };
+
+    public static SessionMessageSynthetic StoredNotice(string id, string source = "subagent") => new()
+    {
+        Id = id,
+        Text = "Background work finished",
+        Metadata = Source(source),
+        Time = new SessionMessageSyntheticTime { Created = 1 },
+    };
+
+    private static Dictionary<string, JsonElement> Source(string source) =>
+        new(StringComparer.Ordinal) { ["source"] = JsonSerializer.SerializeToElement(source) };
+
     public static IEvent Text(string delta, string sessionId = FakeOpenCode.SessionId, string assistantMessageId = "msg_assistant", long ordinal = 0) => new SessionTextDelta
     {
         Id = "event_text",
@@ -266,7 +294,7 @@ internal static class TurnEvents
         Description = "Background implementation",
     };
 
-    public static JobShell ShellJob(string id, string sessionId, double started, JobStatus status) => new()
+    public static JobShell ShellJob(string id, string sessionId, double started, JobStatus status, bool? persistent = null) => new()
     {
         Id = id,
         SessionId = sessionId,
@@ -274,6 +302,7 @@ internal static class TurnEvents
         Status = status,
         ShellId = "shell_test",
         Command = "build",
+        Persistent = persistent,
     };
 
     public static JobImage ImageJob(string id, string sessionId, double started, JobStatus status) => new()

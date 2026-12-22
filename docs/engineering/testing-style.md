@@ -267,16 +267,16 @@ restore it. A proof counts only when:
 This product's critical rules:
 
 - A session with an id is continued, not created again.
-- The original turn ends on exactly one of `session.execution.succeeded`, `session.execution.failed` or `session.execution.interrupted`. Normal run completion follows the later background-work quietness check.
+- The response contains the turns that the prompt and its background jobs' notices started, and no other turn. The run ends after a check finds no work left.
 - A run answers its session's pending permission requests after the prompt is admitted, before it reads the turn.
 - A tool result closes its call.
 - With no callback a permission request is rejected.
 - The callback's reply reaches OpenCode unchanged.
 - A cancelled run interrupts the turn on the server.
 - A reconnect recovers pending owned permission requests through one root-location list.
-- An unseen original end is recovered from stored messages, bounded by the first idle after the exact user.
+- A turn that the live stream missed is recovered from the stored messages after the exact prompt.
 - Recovery does not duplicate semantic text, reasoning, calls, results or usage across snapshot/live overlap.
-- A reconnect can wake background settling without projecting wake output or reusing a consumed generation.
+- A reconnect starts one new check, and a server that does not come back ends the run.
 
 Mutation-tool scores are advisory. A tool that compiles mutants without the analyzer wall reports
 kills that the real build would reject, so its results are replayed through the full build before

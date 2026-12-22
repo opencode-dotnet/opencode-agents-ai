@@ -15,7 +15,7 @@ internal sealed class TurnRefresh(OpenCodeClient client, string sessionId, strin
         return Reconcile(messages);
     }
 
-    public async ValueTask<TurnRefreshResult> ReadOutcomeAsync(CancellationToken cancellationToken) =>
+    public async ValueTask<TurnRefreshResult> ReadAsync(CancellationToken cancellationToken) =>
         Reconcile(await ReadMessagesAsync(cancellationToken).ConfigureAwait(false));
 
     private async ValueTask<List<ISessionMessageInfo>?> ReadMessagesAsync(CancellationToken cancellationToken)
@@ -47,10 +47,21 @@ internal sealed class TurnRefresh(OpenCodeClient client, string sessionId, strin
 
     private TurnRefreshResult Reconcile(List<ISessionMessageInfo>? messages)
     {
-        if (messages is null) { return new(false, null, [], null); }
-        var endIndex = messages.FindIndex(message => message.Type == "idle");
-        var end = endIndex < 0 ? null : messages[endIndex];
-        var selected = endIndex < 0 ? messages : messages.GetRange(0, endIndex);
-        return new(true, end, mapper.Reconcile(selected), end is null ? null : TurnOutcome.Failure(end));
+        if (messages is null) { return new(false, false, false, [], null); }
+        var open = true;
+        var originalEnded = false;
+        Exception? failure = null;
+        var selected = new List<ISessionMessageInfo>();
+        foreach (var message in messages)
+        {
+            open |= BackgroundNotice.Is(message);
+            if (!open) { continue; }
+            selected.Add(message);
+            if (message.Type != "idle") { continue; }
+            open = false;
+            originalEnded = true;
+            failure ??= TurnOutcome.Failure(message);
+        }
+        return new(true, open, originalEnded, mapper.Reconcile(selected), failure);
     }
 }

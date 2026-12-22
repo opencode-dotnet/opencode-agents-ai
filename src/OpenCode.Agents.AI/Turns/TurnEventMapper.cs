@@ -65,11 +65,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId)
         var updates = new List<AgentResponseUpdate>();
         foreach (var message in messages)
         {
-            if (message is not SessionMessageAssistant assistant)
-            {
-                updates.Add(Raw(message, message.Id));
-                continue;
-            }
+            if (message is not SessionMessageAssistant assistant) { continue; }
             long textOrdinal = 0;
             long reasoningOrdinal = 0;
             foreach (var part in assistant.Content)
@@ -86,9 +82,6 @@ internal sealed class TurnEventMapper(string agentId, string promptId)
                         break;
                     case SessionMessageAssistantTool tool:
                         updates.AddRange(StoredTool(assistant.Id, tool));
-                        break;
-                    default:
-                        updates.Add(Raw(part, assistant.Id));
                         break;
                 }
             }
@@ -154,7 +147,6 @@ internal sealed class TurnEventMapper(string agentId, string promptId)
             _ => null,
         };
         if (result is not null && _results.Add(key)) { updates.Add(WithRaw(MapResult(messageId, tool.Id, result), tool, messageId)); }
-        if (input is null && result is null && tool.State is not SessionMessageToolStateStreaming) { updates.Add(Raw(tool.State, messageId)); }
         return updates;
     }
 

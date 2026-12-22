@@ -409,21 +409,6 @@ public sealed class TurnEventMapperTests
         await Assert.That(Semantics(updates)).IsEquivalentTo(["result:c1:malformed"], CollectionOrdering.Matching);
     }
 
-    [Test]
-    public async Task Reconcile_Should_Keep_Unknown_Carriers_Raw()
-    {
-        var payload = JsonSerializer.SerializeToElement(new Dictionary<string, string>(StringComparer.Ordinal) { ["type"] = "future" });
-        var message = new UnknownSessionMessageInfo("future", payload);
-        var part = new UnknownSessionMessageAssistantContent("future", payload);
-        var state = new UnknownSessionMessageToolState("future", JsonSerializer.SerializeToElement(new Dictionary<string, string>(StringComparer.Ordinal) { ["status"] = "future" }));
-
-        var updates = _mapper.Reconcile([message, TurnEvents.StoredAssistant("msg_assistant", [part, TurnEvents.StoredTool("c1", "read", state)])]);
-
-        await Assert.That(updates.Select(update => update.Contents.Single().RawRepresentation)).IsEquivalentTo(new object?[] { message, part, state }, CollectionOrdering.Matching);
-        await Assert.That(updates.Select(update => update.Contents.Single().GetType())).IsEquivalentTo([typeof(AIContent), typeof(AIContent), typeof(AIContent)], CollectionOrdering.Matching);
-        await Assert.That(updates.Select(update => update.MessageId)).IsEquivalentTo([null, "msg_assistant", "msg_assistant"], CollectionOrdering.Matching);
-    }
-
     private static IEnumerable<string> Semantics(IEnumerable<AgentResponseUpdate> updates) => updates.SelectMany(update => update.Contents).Select(content => content switch
     {
         TextContent text => "text:" + text.Text,

@@ -11,6 +11,8 @@ internal sealed class FakeOpenCode
     public const string DefaultServerVersion = "2.3.0";
 
     private readonly Channel<IEvent> _bus = Channel.CreateUnbounded<IEvent>();
+    private readonly Dictionary<string, string> _prompts = new(StringComparer.Ordinal);
+    private readonly Channel<EventConnectionState> _connection = Channel.CreateUnbounded<EventConnectionState>();
 
     public FakeOpenCode()
     {
@@ -47,6 +49,7 @@ internal sealed class FakeOpenCode
             });
         events.SubscribeAsync(Arg.Any<EventSubscribeRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(call => _bus.Reader.ReadAllAsync(call.Arg<CancellationToken>()));
+        events.WatchConnectionAsync(Arg.Any<CancellationToken>()).Returns(call => _connection.Reader.ReadAllAsync(call.Arg<CancellationToken>()));
         Emit(TurnEvents.Connected());
         OnPrompt(request => [TurnEvents.Delivered(PromptId(request)), TurnEvents.Succeeded()]);
     }
@@ -89,7 +92,7 @@ internal sealed class FakeOpenCode
         client.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInboxListResponse { Status = 200, Inbox = [] });
         client.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(new SessionMessageListResponse { Status = 200, Messages = [], Cursor = new ListCursor() });
+            .Returns(_ => StoredMessages(sessionId));
         client.CancelInboxAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionInboxCancelResponse { Status = 204 });
         client.InterruptAsync(Arg.Any<SessionInterruptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -108,6 +111,7 @@ internal sealed class FakeOpenCode
             .Returns(call =>
             {
                 var request = call.Arg<SessionPromptRequest>();
+                StoredTurn(PromptId(request), sessionId);
                 foreach (var item in turn(request))
                 {
                     writer.TryWrite(item);
@@ -127,6 +131,20 @@ internal sealed class FakeOpenCode
                 };
             });
     }
+
+    /// <summary>Stores a prompt whose turn ended without content, so a run's read of the stored messages adds nothing.</summary>
+    public void StoredTurn(string promptId, string sessionId = SessionId) => _prompts[sessionId] = promptId;
+
+    private SessionMessageListResponse StoredMessages(string sessionId) => new()
+    {
+        Status = 200,
+        Messages = _prompts.TryGetValue(sessionId, out var promptId)
+            ? [TurnEvents.StoredIdle("idle_stored", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(promptId)] : [],
+        Cursor = new ListCursor(),
+    };
+
+    public void ConnectionFailed(int attempt, Exception? error) =>
+        _connection.Writer.TryWrite(new EventConnectionState(EventConnectionStatus.Reconnecting, attempt, error));
 
     public void Emit(IEvent @event) => _bus.Writer.TryWrite(@event);
 

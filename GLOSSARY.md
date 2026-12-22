@@ -61,11 +61,16 @@ An MAF workflow execution.
 _Avoid_: run (when ambiguous), agent run (when referring to a workflow execution)
 
 **Turn**:
-The work that one prompt starts in the OpenCode session the prompt was sent to, ending on exactly
-one of `session.execution.succeeded`, `session.execution.failed` or `session.execution.interrupted`.
-Background work the prompt started can outlive its turn
+Everything an OpenCode session does from one idle point to the next, prompts that join it while it is
+busy included. A server shutdown does not close a turn, because the resumed session continues it. One
+run can span several turns: a background job's notice starts another one
 ([run boundary](docs/architecture/agent-integration.md#a-run)).
 _Avoid_: execution, run (when referring to the OpenCode side)
+
+**Background job**:
+A subagent or shell that OpenCode runs beside a turn and that can outlive it. When the job ends, OpenCode
+puts a notice in the session's inbox, and the agent answers it in a new turn.
+_Avoid_: background task, background work (when one job is meant)
 
 **Application tool**:
 A function of the consuming application that the model may call during a turn; in MAF, an `AIFunction`.

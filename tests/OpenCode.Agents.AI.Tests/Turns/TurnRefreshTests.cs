@@ -62,7 +62,7 @@ public sealed class TurnRefreshTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task ReadOutcomeAsync_Should_Find_The_Prompt_Across_Ordered_Pages(bool failed)
+    public async Task ReadAsync_Should_Find_The_Prompt_Across_Ordered_Pages(bool failed)
     {
         using var cancellation = new CancellationTokenSource();
         var first = TurnEvents.StoredAssistant("a1", [new SessionMessageAssistantText { Text = "one" }]);
@@ -81,10 +81,11 @@ public sealed class TurnRefreshTests
             };
         });
 
-        var result = await Refresh().ReadOutcomeAsync(cancellation.Token);
+        var result = await Refresh().ReadAsync(cancellation.Token);
 
         await Assert.That(result.Delivered).IsTrue();
-        await Assert.That(result.End).IsSameReferenceAs(idle);
+        await Assert.That(result.Open).IsFalse();
+        await Assert.That(result.OriginalEnded).IsTrue();
         await Assert.That(Texts(result)).IsEquivalentTo(["one", "two"], CollectionOrdering.Matching);
         string?[] messageIds = ["a1", "a2"];
         await Assert.That(result.Updates.Select(update => update.MessageId)).IsEquivalentTo(messageIds, CollectionOrdering.Matching);
@@ -115,7 +116,7 @@ public sealed class TurnRefreshTests
         var ended = _mapper.MapUpdates(TurnEvents.TextEnded("whole"));
 
         await Assert.That(result.Delivered).IsEqualTo(found);
-        await Assert.That(result.End).IsNull();
+        await Assert.That(result.Open).IsEqualTo(found);
         await Assert.That(result.Updates).IsEmpty();
         string[] expected = found ? [] : ["mid"];
         await Assert.That(delta.SelectMany(update => update.Contents).OfType<TextContent>().Select(content => content.Text))
@@ -127,7 +128,7 @@ public sealed class TurnRefreshTests
     }
 
     [Test]
-    public async Task ReadOutcomeAsync_Should_Return_Ended_Parts_Before_The_Original_Idle()
+    public async Task ReadAsync_Should_Return_Ended_Parts_Before_The_Original_Idle()
     {
         var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var step = (SessionStepEnded)TurnEvents.StepEnded(10.6, 4.4, 2.5, 3.5, 0);
@@ -139,10 +140,10 @@ public sealed class TurnRefreshTests
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(Page([assistant, TurnEvents.StoredUser("msg_prompt"), TurnEvents.StoredIdle("old", SessionMessageIdleOutcome.Succeeded)]));
 
-        var result = await Refresh().ReadOutcomeAsync(CancellationToken.None);
+        var result = await Refresh().ReadAsync(CancellationToken.None);
 
         await Assert.That(result.Delivered).IsTrue();
-        await Assert.That(result.End).IsNull();
+        await Assert.That(result.Open).IsTrue();
         await Assert.That(result.Updates.SelectMany(update => update.Contents).Select(content => content.GetType()))
             .IsEquivalentTo([typeof(TextContent), typeof(TextReasoningContent), typeof(FunctionCallContent), typeof(FunctionResultContent), typeof(FunctionCallContent), typeof(FunctionResultContent), typeof(UsageContent)], CollectionOrdering.Matching);
         await Assert.That(Texts(result)).IsEquivalentTo(["done"], CollectionOrdering.Matching);
@@ -154,7 +155,7 @@ public sealed class TurnRefreshTests
     [Arguments("message")]
     [Arguments("idle")]
     [Arguments("outcome")]
-    public async Task ReadOutcomeAsync_Should_Preserve_Raw_Unknowns_And_Surface_Query_Failures(string kind)
+    public async Task ReadAsync_Should_Tolerate_Unknown_Messages_And_Surface_Query_Failures(string kind)
     {
         var failure = new OpenCodeTransportException("messages failed");
         var type = kind == "idle" ? "idle" : "future";
@@ -164,20 +165,15 @@ public sealed class TurnRefreshTests
             .Returns(kind == "query" ? Task.FromException<SessionMessageListResponse>(failure) : Task.FromResult(Page([unknown, TurnEvents.StoredUser("msg_prompt")])));
         if (kind == "query")
         {
-            var error = await Assert.ThrowsAsync<OpenCodeTransportException>(async () => await Refresh().ReadOutcomeAsync(CancellationToken.None));
+            var error = await Assert.ThrowsAsync<OpenCodeTransportException>(async () => await Refresh().ReadAsync(CancellationToken.None));
             await Assert.That(error).IsSameReferenceAs(failure);
         }
         else
         {
-            var result = await Refresh().ReadOutcomeAsync(CancellationToken.None);
+            var result = await Refresh().ReadAsync(CancellationToken.None);
             await Assert.That(result.Failure).IsNull();
-            if (kind is "idle" or "outcome") { await Assert.That(result.End).IsSameReferenceAs(unknown); }
-            else
-            {
-                var raw = result.Updates.Single().Contents.Single();
-                await Assert.That(raw.RawRepresentation).IsSameReferenceAs(unknown);
-                await Assert.That(raw.GetType()).IsEqualTo(typeof(AIContent));
-            }
+            await Assert.That(result.Open).IsEqualTo(kind == "message");
+            await Assert.That(result.Updates).IsEmpty();
         }
     }
 

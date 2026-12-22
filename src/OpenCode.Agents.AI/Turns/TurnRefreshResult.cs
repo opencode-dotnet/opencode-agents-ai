@@ -1,8 +1,8 @@
 using Microsoft.Agents.AI;
-using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.Turns;
 
+/// <summary>What the stored messages say about the run; <c>Open</c> means that a turn of the response has not ended.</summary>
 internal sealed record TurnRefreshResult(
-    bool Delivered, ISessionMessageInfo? End,
+    bool Delivered, bool Open, bool OriginalEnded,
     IReadOnlyList<AgentResponseUpdate> Updates, Exception? Failure);

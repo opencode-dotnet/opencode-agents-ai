@@ -381,7 +381,7 @@ public sealed class OpenCodeAgentTelemetryTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Only_Tag_Original_Turn_Steps()
+    public async Task RunAsync_Should_Only_Tag_Steps_Of_The_Response()
     {
         const string childId = "ses_child";
         const string foreignId = "ses_foreign";
@@ -400,8 +400,9 @@ public sealed class OpenCodeAgentTelemetryTests
             });
         var preDelivery = IgnoredStep("queued", FakeOpenCode.SessionId);
         IEvent[] otherSessions = [.. IgnoredStep("child", childId), .. IgnoredStep("foreign", foreignId)];
-        IEvent[] settling = [.. IgnoredStep("wake", FakeOpenCode.SessionId), .. IgnoredStep("child_wake", childId),
-            TurnEvents.PermissionAsked(checkpoint, childId), TurnEvents.Succeeded()];
+        IEvent[] wake = [TurnEvents.Delivered("notice"), TurnEvents.StepStarted(ModelA, "wake"), TurnEvents.StepEnded(TokensB, StepACost, "wake"), TurnEvents.Succeeded()];
+        IEvent[] settling = [.. IgnoredStep("another_turn", FakeOpenCode.SessionId), .. IgnoredStep("child_wake", childId),
+            TurnEvents.PermissionAsked(checkpoint, childId), TurnEvents.Enqueued("notice"), .. wake];
         var original = new List<IEvent>();
         _fake.OnPrompt(request =>
         {
@@ -427,9 +428,9 @@ public sealed class OpenCodeAgentTelemetryTests
         while (await run.MoveNextAsync()) { contents.AddRange(run.Current.Contents); }
 
         await Assert.That(atDelivery).IsEquivalentTo(ExpectedTags(), CollectionOrdering.Matching);
-        await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelB, cost: SuccessfulTurnCost), CollectionOrdering.Matching);
-        IEnumerable<object?> expectedRaw = original;
-        (long?, long?)[] expectedUsage = [(ExpectedInputA, ExpectedOutputA), (ExpectedInputB, 4)];
+        await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelA, cost: SuccessfulTurnCost + StepACost), CollectionOrdering.Matching);
+        IEnumerable<object?> expectedRaw = original.Concat(wake);
+        (long?, long?)[] expectedUsage = [(ExpectedInputA, ExpectedOutputA), (ExpectedInputB, 4), (ExpectedInputB, 4)];
         await Assert.That(contents.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedRaw, CollectionOrdering.Matching);
         await Assert.That(contents.OfType<UsageContent>().Select(item => (item.Details.InputTokenCount, item.Details.OutputTokenCount)))
             .IsEquivalentTo(expectedUsage, CollectionOrdering.Matching);
@@ -488,11 +489,12 @@ public sealed class OpenCodeAgentTelemetryTests
         await Assert.That(error?.Message).IsEqualTo(row == "e" ? "Session error: " + failedMessage : null);
         object?[] orderedRaw = row switch
         {
-            "a" => [delivery, start, end, marker, storedText, idle],
-            "d" => [delivery, marker, idle],
+            "a" => [delivery, start, end, marker, storedText],
+            "d" => [delivery, marker],
+            "f" => [delivery, marker, terminal, storedText, assistant],
             "e" => [delivery, failed, terminal],
             "g" => [delivery, marker, storedText, assistant, end, terminal],
-            _ => [delivery, marker, storedText, assistant, idle],
+            _ => [delivery, marker, storedText, assistant],
         };
         await Assert.That(contents.Select(item => item.RawRepresentation)).IsEquivalentTo(orderedRaw, CollectionOrdering.Matching);
         string[] expectedText = row is "d" or "e" ? [] : [Answer];
@@ -509,7 +511,7 @@ public sealed class OpenCodeAgentTelemetryTests
         await Assert.That(usage.Select(item => (item.Details.InputTokenCount, item.Details.OutputTokenCount, item.Details.ReasoningTokenCount, item.Details.CachedInputTokenCount)))
             .IsEquivalentTo(expectedUsage, CollectionOrdering.Matching);
         if (row == "g") { await Assert.That(contents[^2].GetType()).IsEqualTo(typeof(AIContent)); }
-        await _fake.Session.Received(row switch { "e" => 0, "f" or "g" => 2, _ => 1 })
+        await _fake.Session.Received(row == "e" ? 0 : 2)
             .ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
         await Assert.That(activity.TagObjects.ToArray())
             .IsEquivalentTo(ExpectedTags(model: row == "a" ? ModelA : null, cost: expectedCost), CollectionOrdering.Matching);

@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 using OpenCode.Agents.AI.Internal.Threading;
 using OpenCode.Agents.AI.Permissions;
@@ -7,160 +6,91 @@ using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.Turns;
 
-internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, double admittedAt, PermissionResponder permissions)
+/// <summary>Hands out the run's events until no work that its prompt started is left.</summary>
+internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, double admittedAt, PermissionResponder permissions,
+    CancellationToken cancellationToken) : IAsyncDisposable
 {
-    internal const string PendingWorkEofMessage = "The event stream ended before background work settled.";
+    internal const string StreamEndedMessage = "The event stream ended before the run finished.";
 
     private readonly HashSet<string> _remembered = new(StringComparer.Ordinal) { sessionId };
     private readonly List<string> _sessions = [sessionId];
-    private long _terminalGeneration;
-    private bool _ended;
+    private readonly CancellationTokenSource _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    private Task? _idle;
+    private Task<bool>? _ready;
+    private bool _due;
+    private bool _quiet;
 
-    public async Task WaitAsync(ChannelReader<IEvent> events, CancellationToken cancellationToken)
+    /// <summary>Asks for a check, because work of this run may have ended.</summary>
+    public void RequestCheck()
     {
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var failures = new List<Exception>();
-        Task? idle = null;
-        Task<bool>? ready = null;
+        _due = true;
+        _quiet = false;
+    }
+
+    /// <summary>Asks for a check when the session whose turn ended belongs to this run.</summary>
+    public async ValueTask ObserveEndAsync(string endedSessionId)
+    {
+        if (_remembered.Contains(endedSessionId) || await permissions.OwnsAsync(endedSessionId, cancellationToken).ConfigureAwait(false))
+        {
+            RequestCheck();
+        }
+    }
+
+    /// <summary>Returns the next event, or null when a check found nothing left and no event is waiting.</summary>
+    public async ValueTask<IEvent?> NextAsync(ChannelReader<IEvent> events)
+    {
         try
         {
             while (true)
             {
-                lifetime.Token.ThrowIfCancellationRequested();
-                var generation = _terminalGeneration;
-#pragma warning disable OPENCODE001 // This SDK wait observes root idleness, not descendant completion.
-                idle = client.Experimental.WaitForSessionAsync(sessionId, cancellationToken: lifetime.Token);
-#pragma warning restore OPENCODE001
-                while (!idle.IsCompleted && !_ended)
+                _lifetime.Token.ThrowIfCancellationRequested();
+                if (events.TryRead(out var current)) { return current; }
+                if (_quiet) { return null; }
+                if (_due && _idle is null)
                 {
-                    await DrainAsync(events, lifetime.Token).ConfigureAwait(false);
-                    if (!_ended && !idle.IsCompleted)
-                    {
-                        ready ??= WaitForEventsAsync(events, lifetime.Token);
-                        await Task.WhenAny(idle, ready).ConfigureAwait(false);
-                        if (ready.IsCompleted)
-                        {
-                            _ended |= !await ready.ConfigureAwait(false);
-                            ready = null;
-                        }
-                    }
+                    _due = false;
+                    _idle = WaitForRootAsync();
+                }
+                if (_idle is { IsCompleted: true })
+                {
+                    await _idle.ConfigureAwait(false);
+                    _idle = null;
+                    // A turn that ended since the wait began can still have its job listed, so it gets one more check.
+                    _quiet = !await HasPendingAsync(_lifetime.Token).ConfigureAwait(false) && !_due;
+                    continue;
                 }
 
-                await idle.ConfigureAwait(false);
-                idle = null;
-                await DrainAsync(events, lifetime.Token).ConfigureAwait(false);
-                var pending = await HasPendingAsync(lifetime.Token).ConfigureAwait(false);
-                await DrainAsync(events, lifetime.Token).ConfigureAwait(false);
-                if (ready is { IsCompleted: true })
+                _ready ??= events.WaitToReadAsync(_lifetime.Token).AsTask();
+                await Task.WhenAny(_ready, _idle ?? _ready).ConfigureAwait(false);
+                if (_ready.IsCompleted)
                 {
-                    _ended |= !await ready.ConfigureAwait(false);
-                    ready = null;
-                    await DrainAsync(events, lifetime.Token).ConfigureAwait(false);
-                }
-
-                if (_terminalGeneration == generation && !pending) { break; }
-                while (_terminalGeneration == generation)
-                {
-                    ThrowIfEnded();
-                    ready ??= WaitForEventsAsync(events, lifetime.Token);
-                    _ended |= !await ready.ConfigureAwait(false);
-                    ready = null;
-                    await DrainAsync(events, lifetime.Token).ConfigureAwait(false);
+                    if (!await _ready.ConfigureAwait(false)) { throw new InvalidOperationException(StreamEndedMessage); }
+                    _ready = null;
                 }
             }
         }
         catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested)
         {
-            failures.Add(new OperationCanceledException(error.Message, error, cancellationToken));
+            throw new OperationCanceledException(error.Message, error, cancellationToken);
         }
-        catch (Exception error)
-        {
-            failures.Add(error);
-        }
-        finally
-        {
-            await lifetime.CancelOnWorkerAsync().ConfigureAwait(false);
-            try
-            {
-                if (idle is not null) { await idle.ConfigureAwait(false); }
-            }
-            catch (Exception error) { RecordCleanupFailure(error, failures, lifetime.Token); }
-            try
-            {
-                if (ready is not null) { await ready.ConfigureAwait(false); }
-            }
-            catch (Exception error) { RecordCleanupFailure(error, failures, lifetime.Token); }
-        }
-
-        ThrowFailures(failures);
     }
 
-    private static void ThrowFailures(List<Exception> failures)
+    public async ValueTask DisposeAsync()
     {
-        if (failures.Count > 1)
-        {
-            throw new AggregateException(failures);
-        }
-
-        if (failures.Count == 1)
-        {
-            ExceptionDispatchInfo.Capture(failures[0]).Throw();
-        }
+        await _lifetime.CancelOnWorkerAsync().ConfigureAwait(false);
+        // Whatever stopped the run is already on its way to the caller; these waits only have to end.
+        await Task.WhenAny(Task.WhenAll(_idle ?? Task.CompletedTask, _ready ?? Task.CompletedTask)).ConfigureAwait(false);
+        _lifetime.Dispose();
     }
 
-    private static async Task<bool> WaitForEventsAsync(ChannelReader<IEvent> events, CancellationToken cancellationToken) =>
-        await events.WaitToReadAsync(cancellationToken).ConfigureAwait(false);
-
-    private void ThrowIfEnded()
+    private async Task WaitForRootAsync()
     {
-        if (_ended)
-        {
-            throw new InvalidOperationException(PendingWorkEofMessage);
-        }
+#pragma warning disable OPENCODE001 // This SDK wait observes root idleness, not descendant completion.
+        await client.Experimental.WaitForSessionAsync(sessionId, cancellationToken: _lifetime.Token).ConfigureAwait(false);
+#pragma warning restore OPENCODE001
     }
 
-    private async Task DrainAsync(ChannelReader<IEvent> events, CancellationToken cancellationToken)
-    {
-        while (events.TryRead(out var current))
-        {
-            if (current.Type == "server.connected")
-            {
-                await permissions.ReconcileLocationAsync(client.Permissions, cancellationToken).ConfigureAwait(false);
-                _terminalGeneration++;
-            }
-            else if (current is PermissionAsked asked)
-            {
-                await permissions.RespondAsync(asked, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (current is ISessionScopedEvent scoped && TurnOutcome.EndsTurn(current)
-                && (_remembered.Contains(scoped.SessionId) || await permissions.OwnsAsync(scoped.SessionId, cancellationToken).ConfigureAwait(false)))
-            {
-                _terminalGeneration++;
-            }
-        }
-
-        if (!_ended && events.Completion.IsCompleted)
-        {
-            // The channel's readiness operation preserves its completion fault without a foreign-task join.
-            _ended |= !await events.WaitToReadAsync(cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static void RecordCleanupFailure(Exception error, List<Exception> failures, CancellationToken cancellationToken)
-    {
-        if (error is OperationCanceledException cancelled && cancelled.CancellationToken == cancellationToken && cancellationToken.IsCancellationRequested)
-        {
-            return;
-        }
-
-        if (!failures.Contains(error))
-        {
-            failures.Add(error);
-        }
-    }
-
-    public async ValueTask<bool> HasPendingAsync(CancellationToken cancellationToken)
+    public async ValueTask<bool> HasPendingAsync(CancellationToken token)
     {
         var pending = false;
 #pragma warning disable OPENCODE001 // The pinned SDK exposes background selection only through its experimental API.
@@ -168,7 +98,7 @@ internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, do
         {
             SessionId = sessionId,
             Descendants = true,
-        }, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }, cancellationToken: token).ConfigureAwait(false);
         foreach (var job in response.Jobs)
 #pragma warning restore OPENCODE001
         {
@@ -177,7 +107,8 @@ internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, do
                 throw new InvalidOperationException($"Background job kind '{job.Kind}' does not expose the session and start time needed to determine completion.");
             }
 
-            if (time.Started < admittedAt)
+            // A persistent shell is meant to outlive the turn, and the session's next turn may need it.
+            if (time.Started < admittedAt || job is JobShell { Persistent: true })
             {
                 continue;
             }
@@ -196,17 +127,17 @@ internal sealed class BackgroundJobs(OpenCodeClient client, string sessionId, do
 
         foreach (var id in _sessions)
         {
-            var inbox = await client.Sessions.GetSessionClient(id).ListInboxAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            var inbox = await client.Sessions.GetSessionClient(id).ListInboxAsync(cancellationToken: token).ConfigureAwait(false);
             if (inbox.Inbox.Count != 0)
             {
                 return true;
             }
         }
 
-        var active = await client.Sessions.GetActiveAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        var active = await client.Sessions.GetActiveAsync(cancellationToken: token).ConfigureAwait(false);
         foreach (var id in active.Active.Keys)
         {
-            if (await permissions.OwnsAsync(id, cancellationToken).ConfigureAwait(false))
+            if (await permissions.OwnsAsync(id, token).ConfigureAwait(false))
             {
                 return true;
             }
