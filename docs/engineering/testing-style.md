@@ -21,7 +21,8 @@ proven. When a test is needed:
 - extend an existing test, or add a case to it, before writing a new one;
 - test a behaviour at one layer, the cheapest one that shows the defect.
 
-The last test for a distinct failure in one of these always stays:
+The last test for a distinct failure in one of these always stays, unless another enforced check shows
+the same failure:
 
 - the public API and the contract of `AIAgent`;
 - secrets and the user's own machine;
@@ -70,10 +71,8 @@ sized to need:
   and fixtures used by several slices stay in the test project's root `Support/` and `Fixtures/`.
   Embedded fixtures retain their `Fixtures.` resource-name prefix through explicit `LogicalName`
   metadata. There is no separate test-support project and no shared test library.
-  Exception: SdkExperimentalSurfaceTests embeds the canonical docs/architecture/agent-integration.md
-  as Fixtures.AgentIntegration.md and reads that named resource directly; it does not copy the
-  document into Fixtures or create a resource-loader helper. Other fixtures retain the
-  fixture-folder and helper conventions.
+  Exception: `CanonTests` checks facts in `docs/architecture/` pages. The project embeds those pages
+  themselves, not copies.
 - Where a test helper earns its own test (above), the mirror rule applies: `Support/X.cs` is
   tested in `Support/XTests.cs`. A subject with several test files keeps those files beside the
   subject.
@@ -107,10 +106,6 @@ test body states *intent*; the data it runs on lives in one of three sanctioned 
    project's root `Fixtures/` when several slices share them, loaded through a resource-loader helper
    by name. The default for wire-shaped data:
    one small file per quirk, named for the construct it isolates, reviewable on its own.
-   Exception: SdkExperimentalSurfaceTests embeds the canonical docs/architecture/agent-integration.md
-   as Fixtures.AgentIntegration.md and reads that named resource directly; it does not copy the
-   document into Fixtures or create a resource-loader helper. Other fixtures retain the
-   fixture-folder and helper conventions.
 2. **Typed builders** — for variation families where files would multiply: red tests
    composing a valid base plus exactly one offending construct through the builder. The
    variation reads as a domain statement in the test body, not as a diff between two

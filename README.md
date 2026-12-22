@@ -10,6 +10,22 @@ Microsoft Agent Framework (MAF) workflow. `OpenCodeAgent` derives from MAF's `AI
 uses the published OpenCode .NET SDK. Your graph decides which agent runs next. OpenCode
 manages the conversation history and runs the tools.
 
+## Install and start OpenCode
+
+The agent talks to an OpenCode server. The server is a separate program that you install yourself, on
+your machine or another one. This version is built for OpenCode 2.6.6 and was checked against it:
+
+```bash
+npm i -g @opencode/cli@2.6.6
+```
+
+The [OpenCode README](https://github.com/anomalyco/opencode#installation) lists the other ways to
+install it. Then connect a model once and start the server:
+
+1. Run `opencode`, enter `/connect`, sign in to a model provider, and close it again.
+2. Set the environment variable `OPENCODE_PASSWORD` to a password of your choice and run
+   `opencode serve --port 4096`.
+
 ## Use the provider from source
 
 `OpenCodeDotNet.Agents.AI` is not published yet. Use the .NET SDK selected by this repository's
@@ -22,11 +38,11 @@ project reference to the app's project file:
 </ItemGroup>
 ```
 
-Connect to a running OpenCode server with a configured model. Replace the example endpoint.
+Connect to the server that you started. Replace the example endpoint if yours is another one.
 To choose the repository for a new session, set `OpenCodeAgentOptions.Directory` to its path
 on the server and pass the options to the agent as shown under **Answer permission requests**.
 If you omit `Directory`, the new session uses the server process's working directory.
-For a CLI server, put its password in the app's `OPENCODE_PASSWORD` environment variable.
+Put the server's password in the app's `OPENCODE_PASSWORD` environment variable.
 This example gives the agent ownership of the client, so disposing the agent disposes the client.
 
 ```csharp
@@ -105,8 +121,8 @@ To choose a model, a directory or a permission callback as well, set `Tools` and
 `OpenCodeAgentOptions` and pass the options instead.
 
 - **Ask before a function runs:** wrap it in `ApprovalRequiredAIFunction`. OpenCode then asks your
-  permission callback first. A rule in `Permissions` that names the function wins, and the agent logs a
-  warning when that rule allows it without asking. If your callback answers `Always`, OpenCode does not
+  permission callback first. A rule in `Permissions` that names or denies the function wins, and the agent
+  logs a warning when that rule allows it without asking. If your callback answers `Always`, OpenCode does not
   ask again for that function in the same session.
 - **What the model gets:** text, JSON and images. When a function throws, the model gets a general error
   message and your logger gets the exception. Pass an `ILoggerFactory` to the `OpenCodeAgent`

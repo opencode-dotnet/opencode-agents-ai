@@ -54,15 +54,6 @@ public sealed class SdkExperimentalSurfaceTests
         }
     }
 
-    /// <summary>A new SDK version can bring a new OpenCode release, and the behaviour copied from it has to be checked again.</summary>
-    [Test]
-    public async Task Canon_Should_Name_The_Sdk_Version_That_Its_Copied_Behaviour_Was_Checked_Against()
-    {
-        var version = typeof(OpenCodeClient).Assembly.GetCustomAttributes<AssemblyInformationalVersionAttribute>().Single().InformationalVersion.Split('+')[0];
-
-        await Assert.That(await ReadCanonAsync()).Contains($"Checked against OpenCodeDotNet.Sdk {version}, which is built for OpenCode ", StringComparison.Ordinal);
-    }
-
     private static async Task<string> ReadCanonAsync()
     {
         using var stream = typeof(SdkExperimentalSurfaceTests).Assembly.GetManifestResourceStream("Fixtures.AgentIntegration.md")
