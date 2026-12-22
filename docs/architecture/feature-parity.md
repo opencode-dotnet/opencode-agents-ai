@@ -33,11 +33,26 @@ same for OpenCode. This file owns the state of each feature; the roadmap only li
 How OpenCode meets a row is in `agent-integration.md`: when a turn ends, what happens without a
 permission callback, and what a cancelled run does on the server.
 
-MAF's workflows, checkpoints and middleware work with any `AIAgent`, so they need no row. The proof of
-runs, sessions and `tools` includes one inside a MAF workflow.
+MAF's workflows, checkpoints and agent middleware take any `AIAgent`, so they need no row. The proof of
+runs, sessions and `tools` includes one inside a MAF workflow. Two parts of MAF are made for agents over an
+`IChatClient`, and neither this package nor Microsoft's provider has them:
+
+- In a handoff workflow another agent can hand off to an OpenCode agent, but an OpenCode agent cannot hand
+  off. MAF gives the handoff functions and their instructions in the run options, which both providers
+  ignore (row 18). Real server 2026-12-22: a handoff to an OpenCode agent worked, one from it did not, and a
+  group chat with turns in a fixed order worked.
+- Function middleware refuses an agent without MAF's own tool loop. OpenCode runs the tool loop here, as
+  Copilot does there. Real server 2026-12-22: function middleware refused, and agent middleware worked for
+  both kinds of run.
+
+Web links and hosted files as attachments have no row, because Microsoft's provider sends only
+`DataContent` and leaves everything else out without an error. This package fails the run instead.
 
 ## Rules
 
+- The abstractions come from MAF, and the list of capabilities comes from Microsoft's provider. The shape of
+  what the vendor owns, such as hooks, agents, skills and the provider, is OpenCode's: its names and its
+  meaning, not Copilot's translated.
 - The state is `Proven`, `Partly` with what is missing, `Planned`, or `Dropped` with the date and the
   reason. Only the maintainer drops a row, because OpenCode cannot support it, and the reason links
   the checks (`../engineering/workflow.md`, Claims about OpenCode). A row without a state is a defect.

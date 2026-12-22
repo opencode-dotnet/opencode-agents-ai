@@ -4,7 +4,7 @@ using OpenCode.Sdk;
 
 namespace OpenCode.Agents.AI.Tools;
 
-/// <summary>Turns what a function returned into content that OpenCode accepts: text and images.</summary>
+/// <summary>Turns what a function returned into content for OpenCode. A client-hosted function can return text and images.</summary>
 internal static class FunctionResult
 {
 #pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
@@ -22,7 +22,7 @@ internal static class FunctionResult
     {
         TextContent text => ClientMcpContent.FromText(text.Text),
         DataContent image when image.HasTopLevelMediaType("image") => ClientMcpContent.FromImage(image.Base64Data.ToString(), image.MediaType),
-        _ => throw new NotSupportedException($"OpenCode accepts text and images from a function, not {content.GetType().Name}."),
+        _ => throw new NotSupportedException($"A function of this agent can return text and images to OpenCode, not {content.GetType().Name}."),
     };
 #pragma warning restore OPENCODE001
 
