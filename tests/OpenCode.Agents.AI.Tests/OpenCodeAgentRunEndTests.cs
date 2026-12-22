@@ -324,6 +324,7 @@ public sealed class OpenCodeAgentRunEndTests
 
         await agent.RunAsync("hello");
 
+        if (!answered) { await global.DidNotReceive().ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()); }
         await global.Received(answered ? 1 : 0).ReplyToFormAsync("frm_1", answer, Arg.Is<OpenCodeRequestOptions>(options => options.Location!.Directory == "test-directory"), Arg.Any<CancellationToken>());
     }
 

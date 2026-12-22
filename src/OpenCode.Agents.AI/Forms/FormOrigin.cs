@@ -44,17 +44,22 @@ internal sealed class FormOrigin(OpenCodeClient client, string sessionId, Sessio
     {
         if (!await IsInAsync(session, directory, cancellationToken).ConfigureAwait(false)) { return false; }
         var newest = await session.ListMessagesAsync(new SessionMessageListRequest { Limit = NewestMessages, Order = ListOrder.Descending },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        return newest.Messages.OfType<SessionMessageAssistant>().SelectMany(message => message.Content).OfType<SessionMessageAssistantTool>()
+            OpenCodeRequestOptions.NoThrow, cancellationToken).ConfigureAwait(false);
+        return Exists(newest) && newest.Messages.OfType<SessionMessageAssistant>().SelectMany(message => message.Content).OfType<SessionMessageAssistantTool>()
             .Any(tool => tool.State is SessionMessageToolStateRunning && (tool.Name == AgentTools.CodeModeAction || tool.Name.StartsWith(prefix, StringComparison.Ordinal)));
     }
 
     private static async ValueTask<bool> IsInAsync(SessionClient session, string directory, CancellationToken cancellationToken)
     {
         var info = await session.GetAsync(OpenCodeRequestOptions.NoThrow, cancellationToken).ConfigureAwait(false);
-        // A subagent's session can be deleted while the form of another run is looked at.
-        if (info.Error is SessionNotFoundError) { return false; }
-        info.EnsureSettled("lookup of a session");
-        return info.Session.Location.Directory == directory;
+        return Exists(info) && info.Session.Location.Directory == directory;
+    }
+
+    /// <summary>A subagent's session can be deleted while the form of another run is looked at. Any other error ends the run.</summary>
+    private static bool Exists(OpenCodeResponse response)
+    {
+        if (response.Error is SessionNotFoundError) { return false; }
+        response.EnsureSettled("lookup of a session");
+        return true;
     }
 }
