@@ -32,6 +32,6 @@ public static class OpenCodeClientExtensions
     /// <returns>An <see cref="AIAgent"/> instance backed by the OpenCode client.</returns>
     public static AIAgent AsAIAgent(this OpenCodeClient client, bool ownsClient = false,
         string? id = null, string? name = null, string? description = null,
-        IList<AIFunctionDeclaration>? tools = null, string? instructions = null) =>
+        IList<AIFunction>? tools = null, string? instructions = null) =>
         new OpenCodeAgent(client, ownsClient, id, name, description, tools, instructions);
 }

@@ -18,15 +18,10 @@ internal sealed class AgentTools
     /// <summary>Without case: on Windows a permission for one name also counts for a name that differs in case only.</summary>
     private readonly Dictionary<string, AIFunction> _functions = new(StringComparer.OrdinalIgnoreCase);
 
-    public AgentTools(IEnumerable<AIFunctionDeclaration>? tools)
+    public AgentTools(IEnumerable<AIFunction>? tools)
     {
-        foreach (var tool in tools ?? [])
+        foreach (var function in tools ?? [])
         {
-            if (tool is not AIFunction function)
-            {
-                throw new ArgumentException($"The tool '{tool.Name}' is only a declaration, so this agent has no code to run when OpenCode calls it. Pass an AIFunction.", nameof(tools));
-            }
-
             var name = Normalize(function.Name);
             if (_functions.ContainsKey(name)) { throw new ArgumentException($"Two tools have the name '{name}'. Case makes no difference.", nameof(tools)); }
             _functions.Add(name, function);

@@ -3,7 +3,7 @@
     public sealed class OpenCodeAgent : Microsoft.Agents.AI.AIAgent, System.IAsyncDisposable
     {
         public OpenCodeAgent(OpenCode.Sdk.OpenCodeClient client, OpenCode.Agents.AI.OpenCodeAgentOptions options, bool ownsClient = false, string? id = null, string? name = null, string? description = null, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null) { }
-        public OpenCodeAgent(OpenCode.Sdk.OpenCodeClient client, bool ownsClient = false, string? id = null, string? name = null, string? description = null, System.Collections.Generic.IList<Microsoft.Extensions.AI.AIFunctionDeclaration>? tools = null, string? instructions = null, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null) { }
+        public OpenCodeAgent(OpenCode.Sdk.OpenCodeClient client, bool ownsClient = false, string? id = null, string? name = null, string? description = null, System.Collections.Generic.IList<Microsoft.Extensions.AI.AIFunction>? tools = null, string? instructions = null, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null) { }
         public override string Description { get; }
         protected override string? IdCore { get; }
         public override string Name { get; }
@@ -27,7 +27,7 @@
         public System.Func<OpenCode.Sdk.Models.PermissionRequest, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<OpenCode.Sdk.Models.SessionPermissionReplyRequest>>? OnPermissionRequest { get; set; }
         public System.Collections.Generic.IReadOnlyList<OpenCode.Sdk.Models.PermissionRule>? Permissions { get; set; }
         public string? Title { get; set; }
-        public System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunctionDeclaration>? Tools { get; set; }
+        public System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction>? Tools { get; set; }
     }
     [System.Diagnostics.DebuggerDisplay("{DebuggerDisplay,nq}")]
     public sealed class OpenCodeAgentSession : Microsoft.Agents.AI.AgentSession
@@ -41,6 +41,6 @@ namespace OpenCode.Sdk
     public static class OpenCodeClientExtensions
     {
         public static Microsoft.Agents.AI.AIAgent AsAIAgent(this OpenCode.Sdk.OpenCodeClient client, OpenCode.Agents.AI.OpenCodeAgentOptions options, bool ownsClient = false, string? id = null, string? name = null, string? description = null) { }
-        public static Microsoft.Agents.AI.AIAgent AsAIAgent(this OpenCode.Sdk.OpenCodeClient client, bool ownsClient = false, string? id = null, string? name = null, string? description = null, System.Collections.Generic.IList<Microsoft.Extensions.AI.AIFunctionDeclaration>? tools = null, string? instructions = null) { }
+        public static Microsoft.Agents.AI.AIAgent AsAIAgent(this OpenCode.Sdk.OpenCodeClient client, bool ownsClient = false, string? id = null, string? name = null, string? description = null, System.Collections.Generic.IList<Microsoft.Extensions.AI.AIFunction>? tools = null, string? instructions = null) { }
     }
 }

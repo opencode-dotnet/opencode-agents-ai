@@ -40,7 +40,7 @@ public sealed class OpenCodeAgentOptions
     /// warning when such a rule lets the function run without asking. OpenCode remembers the reply
     /// <c>always</c> and does not ask again for that function in the same session.
     /// </remarks>
-    public IReadOnlyList<AIFunctionDeclaration>? Tools { get; set; }
+    public IReadOnlyList<AIFunction>? Tools { get; set; }
 
     /// <summary>Gets or sets the MCP servers that every run makes available in the session's directory, by name.</summary>
     /// <remarks>

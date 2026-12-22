@@ -34,8 +34,10 @@ A run sends one prompt and returns every answer that the prompt leads to.
    subscribes to the server's events and waits for the first `server.connected`. Then it configures the
    session: agent profile, model, instructions, MCP servers, permission rules and functions, each only
    when the application set it.
-2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first. The CLI
-   steers instead: its prompt joins the running turn.
+2. It sends the prompt with `Delivery.Queue`. A busy session finishes its current turn first. OpenCode's
+   default, which the CLI uses, steers: the prompt joins the running turn. A run needs a turn of its own.
+   Otherwise it would return the answer to another client's prompt, and a cancelled run would stop that
+   client's work.
 3. It answers the permission requests and forms that the session has pending.
 4. The delivery of the prompt opens the response; the end of that turn closes it.
 5. A subagent or a shell in the background outlives the turn. When it ends, OpenCode puts a notice in
@@ -49,15 +51,24 @@ message IDs. The text of a subagent's session is not part of the response.
 
 ### What the prompt contains
 
-The prompt's text is the text of all input messages. A `DataContent` goes with it as an inline file, and
-a `UriContent` with a `file:` or `data:` URI goes as it is. The server reads and checks both. OpenCode
-accepts the bytes, so this package writes no temporary file. Any other URI and a hosted file or vector
-store fail the run before anything is sent. OpenCode's prompt API takes no web link and has no hosted
-files; an OpenCode plugin, which runs inside the server, could pass them on, and this package has none. The
-API also takes a `media:` reference to a file of an earlier message, which this package does not send.
-Microsoft's provider sends only `DataContent` and leaves every other attachment out without an error. Content that records an agent's work, such as a tool call or its
-result, is not sent: a workflow passes it on with every earlier agent's messages. Without any text the prompt is empty, as in Microsoft's provider: the model goes on with what
-the session holds. A new session holds nothing, and the run fails when the model's provider refuses that.
+The prompt's text is the text of all input messages, whatever their role. OpenCode's prompt is one user
+message, so a `system` message has no more weight in it than the others. What the model must trust belongs in
+`instructions`. The run does not move `system` messages there, because MAF's OpenAI and Foundry endpoints turn
+the `system` role of a remote caller into a `system` message: that caller's text would get into the system
+prompt, and it would stay there after the run, because the instructions belong to the session.
+
+A `DataContent` goes with the prompt as an inline file. A `UriContent` with a `file:`, `data:` or `media:` URI
+goes as it is; `media:` is how OpenCode names a file of an earlier message when a client asks for references.
+The server reads and checks them. OpenCode accepts the bytes, so this package writes no temporary file. Any
+other URI and a hosted file or vector store fail the run before anything is sent. OpenCode's prompt API takes
+no web link and has no hosted files; an OpenCode plugin, which runs inside the server, could pass them on, and
+this package has none. Microsoft's provider sends only `DataContent` and leaves every other attachment out
+without an error.
+
+Content that records an agent's work, such as a tool call or its result, is not sent: a workflow passes it on
+with every earlier agent's messages. Without any text the prompt is empty, as in Microsoft's provider: the
+model goes on with what the session holds. A new session holds nothing, and the run fails when the model's
+provider refuses that.
 
 ### When a run ends
 
@@ -259,6 +270,21 @@ plugin could, and this package has none. OpenCode reads them from `.opencode/ski
 that starts the server itself can also give them in the server's configuration. An MCP server can serve skills
 too, also one from `McpServers`; that is from OpenCode's source and was not tried here.
 
+### What OpenCode can do beside a run
+
+These abilities of OpenCode have no option here. The application uses the SDK's client with the `SessionId` of
+its `OpenCodeAgentSession`. A new session gets its ID in the first run; to prepare a session before that, create
+it with the client and pass its ID to `CreateSessionAsync`.
+
+| Ability | How |
+|---|---|
+| Environment variables for the session's shell commands | `SetEnvironmentAsync` before the run. They replace the server's whole environment for these commands, so include `PATH`. A subagent does not get them, and a restart of the server loses them |
+| Title, metadata and archive of a session | `UpdateAsync`. New metadata replaces the old |
+| A skill for the next prompt | Name it in the message, and the model loads it. To load it without the model's choice, call the experimental `ActivateSessionSkillAsync` with `Resume = false` before the run; `ListSkillsAsync` has the skill's ID |
+| A subagent for the next prompt | Write `@name` in the message. OpenCode gives the model only this text, also when a client attaches the agent to the prompt |
+| A command | Not through a run. `RunCommandAsync` starts a turn of its own, and its answer is in the session, not in a response. An application can send the command's text as the message instead |
+| Metadata of a single prompt | Not through a run. `PromptAsync` takes it, and starts a turn of its own |
+
 ## The application's functions
 
 `tools` are functions that run in the application's process. OpenCode reaches them through the SDK's
@@ -275,8 +301,8 @@ client-hosted MCP connection, which each run opens and closes.
   and resource links there as from every MCP server.
 - A function that throws returns `Error: Function failed.`, and the exception goes to the log: its text can
   hold what the model must not see. A run that ends cancels the functions that still run.
-- A tool without code, an `AIFunctionDeclaration` alone, is refused when the agent is created. OpenCode
-  runs the tool loop and waits for the function's result, and this package has nothing to run.
+- `tools` takes `AIFunction`, where Microsoft's provider takes `AIFunctionDeclaration`. OpenCode runs the tool
+  loop and waits for the function's result, so a declaration without code would have nothing to run.
 
 ### Rules in the session
 

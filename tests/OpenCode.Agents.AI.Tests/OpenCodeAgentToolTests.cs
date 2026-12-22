@@ -253,15 +253,10 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     }
 
     [Test]
-    [Arguments(false, "is only a declaration")]
-    [Arguments(true, "Two tools have the name 'Get_weather'")]
-    public async Task AsAIAgent_Should_Refuse_Tools_Without_Code_Or_With_The_Same_Name(bool twice, string expected)
+    public async Task AsAIAgent_Should_Refuse_Two_Tools_With_The_Same_Name()
     {
-        IList<AIFunctionDeclaration> tools = twice
-            ? [Weather(), AIFunctionFactory.Create(() => "", "Get weather")]
-            : [AIFunctionFactory.CreateDeclaration("get_weather", "", JsonSerializer.SerializeToElement(new { }))];
-
-        await Assert.That(() => _fake.Client.AsAIAgent(tools: tools)).Throws<ArgumentException>().WithMessageContaining(expected, StringComparison.Ordinal);
+        await Assert.That(() => _fake.Client.AsAIAgent(tools: [Weather(), AIFunctionFactory.Create(() => "", "Get weather")]))
+            .Throws<ArgumentException>().WithMessageContaining("Two tools have the name 'Get_weather'", StringComparison.Ordinal);
     }
 
     [Test]
@@ -292,7 +287,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
     private static AIFunction Weather() => AIFunctionFactory.Create((string city) => "sunny in " + city, "get_weather", "The weather of a city.");
 
-    private OpenCodeAgent Agent(params AIFunctionDeclaration[] tools) => new(_fake.Client, tools: tools, loggerFactory: _logger)
+    private OpenCodeAgent Agent(params AIFunction[] tools) => new(_fake.Client, tools: tools, loggerFactory: _logger)
     {
         ConnectTools = options =>
         {
