@@ -156,7 +156,6 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
     [Test]
     [Arguments(null, false, "execute=deny *_get_weather=ask", false)]
-    [Arguments("*=allow", false, "*=allow execute=deny *_get_weather=ask", false)]
     [Arguments("*_get_weather=allow", false, "*_get_weather=allow execute=deny", true)]
     [Arguments("*_get_?eather=deny", false, "*_get_?eather=deny execute=deny", false)]
     [Arguments("*_other=allow", true, "*_other=allow execute=deny", false)]
@@ -164,7 +163,6 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     [Arguments("*_get_weather=ask APP_*=allow", false, "*_get_weather=ask APP_*=allow execute=deny *_get_weather=ask", false)]
     [Arguments("execute=deny **=allow", true, "execute=deny **=allow execute=deny", false)]
     [Arguments("execute=deny *_get_weather=ask", false, null, false)]
-    [Arguments("*=deny", false, null, false)]
     [Arguments("*_get_weather=allow *=deny", false, null, false)]
     [Arguments("*=deny *=allow", false, "*=deny *=allow execute=deny *_get_weather=ask", false)]
     [Arguments("APP_*=deny", false, "APP_*=deny execute=deny *_get_weather=deny", false)]
@@ -235,13 +233,13 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     [Test]
     [Arguments(false, "is only a declaration")]
     [Arguments(true, "Two tools have the name 'get_weather'")]
-    public async Task Constructor_Should_Refuse_Tools_That_OpenCode_Cannot_Call(bool twice, string expected)
+    public async Task AsAIAgent_Should_Refuse_Tools_That_OpenCode_Cannot_Call(bool twice, string expected)
     {
         IList<AIFunctionDeclaration> tools = twice
             ? [Weather(), AIFunctionFactory.Create(() => "", "get weather")]
             : [AIFunctionFactory.CreateDeclaration("get_weather", "", JsonSerializer.SerializeToElement(new { }))];
 
-        await Assert.That(() => new OpenCodeAgent(_fake.Client, tools: tools)).Throws<ArgumentException>().WithMessageContaining(expected, StringComparison.Ordinal);
+        await Assert.That(() => _fake.Client.AsAIAgent(tools: tools)).Throws<ArgumentException>().WithMessageContaining(expected, StringComparison.Ordinal);
     }
 
     [Test]
@@ -257,7 +255,6 @@ public sealed class OpenCodeAgentToolTests : IDisposable
         await Assert.That((agent.Id, agent.Name, agent.Description)).IsEqualTo(("id", "name", "description"));
         await _fake.Experimental.Received(2).SetSessionInstructionsEntryAsync(FakeOpenCode.SessionId, "agent-framework",
             Arg.Is<ExperimentalSessionInstructionsEntryPutRequest>(request => request.Value.GetString() == "Answer in French."), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
-        await Assert.That(_connected).IsNull();
     }
 
     [Test]

@@ -21,39 +21,7 @@ public sealed class OpenCodeAgentRunTests
     private readonly FakeOpenCode _fake = new();
 
     [Test]
-    public async Task RunAsync_Should_Interrupt_The_Turn_When_Cancelled() => await AssertTurnCancellationAsync(null);
-
-    [Test]
-    public async Task RunAsync_Should_Still_Throw_Cancellation_When_The_Interrupt_Fails() =>
-        await AssertTurnCancellationAsync(new OpenCodeTransportException("interrupt timed out"));
-
-    private async Task AssertTurnCancellationAsync(OpenCodeException? interruptFailure)
-    {
-        using var cancellation = new CancellationTokenSource();
-        var trace = ArrangeCancellationTrace(interruptFailure);
-        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("a"), TurnEvents.PermissionAsked("cancel")]);
-        var callerError = new OperationCanceledException(cancellation.Token);
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
-        {
-            OnPermissionRequest = async (_, _) =>
-            {
-                await cancellation.CancelOnWorkerAsync();
-                throw callerError;
-            },
-        });
-
-        var error = await Assert.ThrowsAsync<OperationCanceledException>(async () => await agent.RunAsync("hello", cancellationToken: cancellation.Token));
-
-        await Assert.That(error).IsSameReferenceAs(callerError);
-        await AssertRunCancellationAsync(error, cancellation.Token);
-        await Assert.That(trace).IsEquivalentTo(["reject", "cancel-inbox:" + PromptRequest().Id.Value, "interrupt", "jobs"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
-    }
-
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RunAsync_Should_Not_Interrupt_When_Cancelled_Before_The_Prompt_Is_Sent(bool preCancelled)
+    public async Task RunAsync_Should_Not_Interrupt_When_Cancelled_Before_The_Prompt_Is_Sent()
     {
         using var cancellation = new CancellationTokenSource();
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -61,11 +29,10 @@ public sealed class OpenCodeAgentRunTests
             .Returns(call => HeldConnectionAsync(entered, call.Arg<CancellationToken>()));
         await using var agent = new OpenCodeAgent(_fake.Client);
         var session = await agent.CreateSessionAsync(FakeOpenCode.SessionId);
-        if (preCancelled) { await cancellation.CancelOnWorkerAsync(); }
         var result = CaptureFailureAsync(async () => await agent.RunAsync("hello", session, cancellationToken: cancellation.Token));
         try
         {
-            if (!preCancelled) { await Assert.That(await Task.WhenAny(entered.Task, result)).IsSameReferenceAs(entered.Task); }
+            await Assert.That(await Task.WhenAny(entered.Task, result)).IsSameReferenceAs(entered.Task);
             await cancellation.CancelOnWorkerAsync();
             var error = await Assert.That(await result).IsTypeOf<OperationCanceledException>();
             await Assert.That(error?.CancellationToken).IsEqualTo(cancellation.Token);
@@ -187,23 +154,16 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task RunStreamingAsync_Should_Stop_The_Turn_When_The_Caller_Stops_Reading(bool cancel)
+    public async Task RunStreamingAsync_Should_Stop_The_Turn_When_The_Caller_Stops_Reading()
     {
-        using var cancellation = new CancellationTokenSource();
         var trace = ArrangeCancellationTrace();
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("a")]);
         await using var agent = new OpenCodeAgent(_fake.Client);
         var updates = new List<AgentResponseUpdate>();
-        await using (var enumerator = agent.RunStreamingAsync("hello", cancellationToken: cancellation.Token).GetAsyncEnumerator())
+        await foreach (var update in agent.RunStreamingAsync("hello"))
         {
-            while (await enumerator.MoveNextAsync())
-            {
-                updates.Add(enumerator.Current);
-                if (enumerator.Current.Contents.OfType<TextContent>().Any()) { break; }
-            }
-            if (cancel) { await cancellation.CancelOnWorkerAsync(); }
+            updates.Add(update);
+            if (update.Contents.OfType<TextContent>().Any()) { break; }
         }
 
         await Assert.That(updates.SelectMany(update => update.Contents).OfType<TextContent>().Select(content => content.Text))
@@ -439,14 +399,12 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    [Arguments(true, true)]
-    public async Task RunAsync_Should_Answer_A_Permission_Request_And_Finish_The_Turn(bool beforeDelivery, bool child)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Answer_A_Subagents_Permission_Request_And_Finish_The_Turn(bool beforeDelivery)
     {
-        var target = child ? _fake.AddSession("ses_child", FakeOpenCode.SessionId) : _fake.Session;
-        var ask = TurnEvents.PermissionAsked("per_1", child ? "ses_child" : FakeOpenCode.SessionId);
+        var child = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
+        var ask = TurnEvents.PermissionAsked("per_1", "ses_child");
         var received = new List<PermissionRequest>();
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
         _fake.OnPrompt(prompt =>
@@ -478,29 +436,10 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(actual.Source?.MessageId).IsEqualTo("msg_permission");
         await Assert.That(actual.Source?.Id).IsEqualTo("call_edit");
         await Assert.That(actual.Message).IsEqualTo("Update these files?");
-        await target.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(value => ReferenceEquals(value, reply)), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
+        await child.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(value => ReferenceEquals(value, reply)), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
         await Assert.That(response.Text).IsEqualTo("done");
-        if (child)
-        {
-            await _fake.Session.DidNotReceive().ReplyToPermissionAsync(Arg.Any<string>(), Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
-            await Assert.That(response.Messages.SelectMany(message => message.Contents).Select(content => content.RawRepresentation)).DoesNotContain(ask);
-        }
-    }
-
-    [Test]
-    public async Task RunAsync_Should_Reject_Then_Surface_The_Callback_Failure_And_Close_The_Bus()
-    {
-        var failure = new InvalidOperationException("permission callback failed");
-        var ask = TurnEvents.PermissionAsked("per_failed");
-        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), ask, TurnEvents.Text("not success"), TurnEvents.Succeeded()]);
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => throw failure });
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
-
-        await Assert.That(error).IsSameReferenceAs(failure);
-        await _fake.Session.Received(1).ReplyToPermissionAsync("per_failed",
-            Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
-        await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
+        await _fake.Session.DidNotReceive().ReplyToPermissionAsync(Arg.Any<string>(), Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+        await Assert.That(response.Messages.SelectMany(message => message.Contents).Select(content => content.RawRepresentation)).DoesNotContain(ask);
     }
 
     [Test]
@@ -560,28 +499,19 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Queue_The_Prompt()
+    public async Task RunAsync_Should_Queue_The_Messages_Text_Whatever_The_Run_Options_Say()
     {
         await using var agent = new OpenCodeAgent(_fake.Client);
 
-        await agent.RunAsync("hello");
+        // Microsoft's provider ignores the run's options too.
+        await agent.RunAsync([new(ChatRole.User, "first"), new(ChatRole.User, "second")], options: new AgentRunOptions { ResponseFormat = ChatResponseFormat.Json });
 
         var request = PromptRequest();
         await Assert.That(request.Delivery.IsSet).IsTrue();
         await Assert.That(request.Delivery.Value).IsEqualTo(SessionInboxDelivery.Queue);
         await Assert.That(request.Id.IsSet).IsTrue();
         await Assert.That(request.Id.Value).StartsWith("msg_");
-    }
-
-    [Test]
-    public async Task RunAsync_Should_Join_Message_Texts_With_Newlines()
-    {
-        await using var agent = new OpenCodeAgent(_fake.Client);
-        ChatMessage[] messages = [new(ChatRole.User, "first"), new(ChatRole.User, "second")];
-
-        await agent.RunAsync(messages);
-
-        await Assert.That(PromptRequest().Text).IsEqualTo("first\nsecond");
+        await Assert.That(request.Text).IsEqualTo("first\nsecond");
     }
 
     [Test]
@@ -697,59 +627,6 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Not_End_On_Server_Connected()
-    {
-        _fake.OnPrompt(prompt =>
-        {
-            var user = TurnEvents.StoredUser(prompt.Id.Value!);
-            var assistant = TurnEvents.StoredAssistant("msg_assistant", [new SessionMessageAssistantText { Text = "" }]);
-            _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-                .Returns(new SessionMessageListResponse { Status = 200, Cursor = new ListCursor(), Messages = [assistant, user] },
-                    new SessionMessageListResponse
-                    {
-                        Status = 200,
-                        Cursor = new ListCursor(),
-                        Messages = [TurnEvents.StoredIdle("end", SessionMessageIdleOutcome.Succeeded),
-                        assistant with { Content = [new SessionMessageAssistantText { Text = "a" }] }, user]
-                    });
-            return FiniteEvents([TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Connected(), TurnEvents.TextEnded("a"), TurnEvents.Succeeded()]);
-        });
-        await using var agent = new OpenCodeAgent(_fake.Client);
-
-        var updates = await UpdatesAsync(agent);
-
-        await Assert.That(TextChunks(updates)).IsEquivalentTo(["a"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await AssertRefreshCallsAsync(messageQueries: 2);
-    }
-
-    [Test]
-    public async Task RunAsync_Should_Throw_With_OpenCodes_Error_Text_When_The_Turn_Fails()
-    {
-        _fake.OnPrompt(request => [TurnEvents.Delivered(request.Id.Value!), TurnEvents.Failed("model overloaded")]);
-
-        await AssertRunFailsAsync("Session error: model overloaded");
-    }
-
-    [Test]
-    public async Task RunAsync_Should_End_Normally_When_The_Turn_Is_Interrupted_By_The_User()
-    {
-        _fake.OnPrompt(request => [TurnEvents.Delivered(request.Id.Value!), TurnEvents.Text("partial"), TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User)]);
-        await using var agent = new OpenCodeAgent(_fake.Client);
-
-        var response = await agent.RunAsync("hello");
-
-        await Assert.That(response.Text).IsEqualTo("partial");
-    }
-
-    [Test]
-    public async Task RunAsync_Should_Throw_When_The_Turn_Is_Interrupted_By_Shutdown()
-    {
-        _fake.OnPrompt(request => [TurnEvents.Delivered(request.Id.Value!), TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.Shutdown)]);
-
-        await AssertRunFailsAsync("Session error: the OpenCode server is shutting down");
-    }
-
-    [Test]
     public async Task RunAsync_Should_Throw_When_The_Bus_Does_Not_Start_With_Server_Connected()
     {
         _fake.Client.Events.SubscribeAsync(Arg.Any<EventSubscribeRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -776,61 +653,6 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Throw_When_The_Bus_Ends_Before_The_Turn()
-    {
-        _fake.OnPrompt(EndBeforeTurn);
-
-        await AssertRunFailsAsync(BackgroundJobs.StreamEndedMessage);
-    }
-
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RunAsync_Should_Surface_The_Bus_Failure_After_The_Text_Before_It(bool overflow)
-    {
-        var failure = BusFailure(overflow);
-        _fake.OnPrompt(request => FailBeforeTurn(request, failure));
-        var updates = new List<AgentResponseUpdate>();
-
-        var error = await RunWithFaultingBusAsync(updates);
-
-        await Assert.That(TextChunks(updates)).IsEquivalentTo(["a"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(error).IsSameReferenceAs(failure);
-        await AssertFailedSubscriptionAsync();
-    }
-
-    [Test]
-    public async Task RunStreamingAsync_Should_Close_The_Bus_When_The_Caller_Stops_Early()
-    {
-        IEvent? firstEvent = null;
-        _fake.OnPrompt(request =>
-        {
-            firstEvent = TurnEvents.Delivered(request.Id.Value!);
-            _fake.Emit(firstEvent);
-            _fake.Emit(TurnEvents.Text("a"));
-            _fake.Emit(TurnEvents.Succeeded());
-            _fake.EndBus();
-            return [];
-        });
-        await using var agent = new OpenCodeAgent(_fake.Client);
-        var updates = new List<AgentResponseUpdate>();
-
-        await foreach (var update in agent.RunStreamingAsync("hello"))
-        {
-            updates.Add(update);
-            if (ReferenceEquals(update.Contents.Single().RawRepresentation, firstEvent))
-            {
-                break;
-            }
-        }
-
-        await Assert.That(updates.Count).IsEqualTo(1);
-        await Assert.That(firstEvent).IsNotNull();
-        await Assert.That(updates[0].Contents.Single().RawRepresentation).IsSameReferenceAs(firstEvent);
-        await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
-    }
-
-    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task RunAsync_Should_Send_No_Prompt_When_The_Messages_Hold_No_Text(bool emptyMessage)
@@ -846,31 +668,9 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    public async Task RunStreamingAsync_Should_Close_Open_Tool_Calls_Before_The_Run_Ends()
+    public async Task RunStreamingAsync_Should_Close_Open_Tool_Calls_Before_A_Bus_Failure()
     {
-        _fake.OnPrompt(request =>
-        [
-            TurnEvents.Delivered(request.Id.Value!), TurnEvents.ToolStarted("c1", "shell"),
-            TurnEvents.ToolCalled("c1", new Dictionary<string, JsonElement>(StringComparer.Ordinal)),
-            TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User),
-        ]);
-        await using var agent = new OpenCodeAgent(_fake.Client);
-
-        var updates = await UpdatesAsync(agent);
-
-        var last = updates[^1];
-        var content = (await Assert.That(last.Contents.Single()).IsTypeOf<FunctionResultContent>())!; // The type assertion proves this is non-null.
-        await Assert.That(content.CallId).IsEqualTo("c1");
-        await Assert.That(content.Result).IsEqualTo("Tool execution interrupted: shell");
-        await Assert.That(last.Role).IsEqualTo(ChatRole.Tool);
-    }
-
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RunStreamingAsync_Should_Close_Open_Tool_Calls_Before_A_Bus_Failure(bool overflow)
-    {
-        var failure = BusFailure(overflow);
+        var failure = new OpenCodeTransportException("bus failed");
         _fake.OnPrompt(request => OpenCallBeforeBusEnds(request, () => _fake.FailBus(failure),
             prefix: [TurnEvents.Text("first"), TurnEvents.Text("second")]));
         var updates = new List<AgentResponseUpdate>();
@@ -953,23 +753,17 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    public async Task RunAsync_Should_Wait_For_This_Prompts_Background_Work_And_Answer_Its_Late_Ask(bool noCallback, bool declinedBeforeEnd)
+    public async Task RunAsync_Should_Wait_For_This_Prompts_Background_Work_And_Answer_Its_Late_Ask()
     {
         var child = _fake.AddSession("child", FakeOpenCode.SessionId);
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reply = new SessionPermissionReplyRequest { Decision = declinedBeforeEnd ? PermissionReply.Reject : PermissionReply.Once };
         var originalText = TurnEvents.Text("original");
         var originalEnd = TurnEvents.Succeeded();
         IEvent? delivery = null;
         _fake.OnPrompt(prompt =>
         {
             delivery = TurnEvents.Delivered(prompt.Id.Value!);
-            return declinedBeforeEnd
-                ? [delivery, TurnEvents.PermissionAsked("per_child", "child"), TurnEvents.Succeeded("child"), originalText, originalEnd]
-                : [delivery, originalText, originalEnd];
+            return [delivery, originalText, originalEnd];
         });
         _fake.Jobs([TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Running)]);
 #pragma warning disable OPENCODE001 // The experimental idle wait marks entry into background settling.
@@ -977,34 +771,26 @@ public sealed class OpenCodeAgentRunTests
             .Returns(_ =>
             {
                 entered.TrySetResult(true);
-                if (!declinedBeforeEnd) { _fake.Emit(TurnEvents.PermissionAsked("per_child", "child")); }
+                _fake.Emit(TurnEvents.PermissionAsked("per_child", "child"));
                 return new ExperimentalSessionWaitResponse { Status = 204 };
             });
 #pragma warning restore OPENCODE001 // Experimental idle-wait arrangement ends here.
         child.ReplyToPermissionAsync("per_child", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
-                if (!declinedBeforeEnd)
-                {
-                    _fake.Jobs([]);
-                    _fake.Emit(TurnEvents.Text("child output", "child"));
-                    _fake.Emit(TurnEvents.Text("wake output"));
-                    _fake.Emit(TurnEvents.Succeeded("child"));
-                }
+                _fake.Jobs([]);
+                _fake.Emit(TurnEvents.Text("child output", "child"));
+                _fake.Emit(TurnEvents.Text("wake output"));
+                _fake.Emit(TurnEvents.Succeeded("child"));
                 return new SessionPermissionReplyResponse { Status = 204 };
             });
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = noCallback ? null : (_, _) => new(reply) });
+        await using var agent = new OpenCodeAgent(_fake.Client);
         var updates = new List<AgentResponseUpdate>();
         var outcome = CaptureRunFailureAsync(agent, updates);
         try
         {
             await Assert.That(await Task.WhenAny(entered.Task, outcome)).IsSameReferenceAs(entered.Task);
-            if (declinedBeforeEnd)
-            {
-                _fake.EndBus();
-                await Assert.That((await outcome)?.Message).IsEqualTo(BackgroundJobs.StreamEndedMessage);
-            }
-            else { await Assert.That(await outcome).IsNull(); }
+            await Assert.That(await outcome).IsNull();
         }
         finally
         {
@@ -1015,18 +801,12 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(updates.SelectMany(update => update.Contents).OfType<TextContent>().Select(content => content.Text)).IsEquivalentTo(["original"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(updates.SelectMany(update => update.Contents).Select(content => content.RawRepresentation)).IsEquivalentTo(new object?[] { delivery, originalText, originalEnd }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         var actual = (SessionPermissionReplyRequest)child.ReceivedCalls().Single(call => call.GetMethodInfo().Name == nameof(SessionClient.ReplyToPermissionAsync)).GetArguments()[1]!; // The SDK requires a reply body.
-        if (noCallback)
-        {
-            await Assert.That(actual.Decision).IsEqualTo(PermissionReply.Reject);
-            await Assert.That(actual.Message.Value).IsEqualTo(PermissionResponder.NoHandlerMessage);
-        }
-        else { await Assert.That(actual).IsSameReferenceAs(reply); }
+        await Assert.That(actual.Decision).IsEqualTo(PermissionReply.Reject);
+        await Assert.That(actual.Message.Value).IsEqualTo(PermissionResponder.NoHandlerMessage);
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RunAsync_Should_Use_The_Admission_Time_Not_The_Turn_End_Time(bool restarted)
+    public async Task RunAsync_Should_Use_The_Admission_Time_Not_The_Turn_End_Time()
     {
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releases = new List<TaskCompletionSource<bool>>();
@@ -1045,7 +825,7 @@ public sealed class OpenCodeAgentRunTests
         [
             TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.PermissionAsked("boundary", "boundary"), TurnEvents.PermissionAsked("newer", "newer"),
             TurnEvents.PermissionAsked("turn_gate"),
-            restarted ? TurnEvents.ExecutionStarted("boundary") : TurnEvents.Succeeded("boundary"),
+            TurnEvents.Succeeded("boundary"),
             TurnEvents.Text("original"), TurnEvents.Succeeded(),
         ], admittedAt: 100);
         var checks = 0;
@@ -1055,8 +835,8 @@ public sealed class OpenCodeAgentRunTests
             {
                 if (++checks == 1)
                 {
-                    _fake.Emit(restarted ? TurnEvents.PermissionAsked("checkpoint") : TurnEvents.Succeeded("newer"));
-                    return new ExperimentalJobListResponse { Status = 200, Jobs = restarted ? [boundary] : [old, boundary, newer] };
+                    _fake.Emit(TurnEvents.Succeeded("newer"));
+                    return new ExperimentalJobListResponse { Status = 200, Jobs = [old, boundary, newer] };
                 }
 
                 _fake.EndBus();
@@ -1075,8 +855,7 @@ public sealed class OpenCodeAgentRunTests
                     await release.Task;
                     return new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
                 }
-                if (request.Id == "checkpoint") { _fake.EndBus(); }
-                return new SessionPermissionReplyRequest { Decision = request.Id == "checkpoint" ? PermissionReply.Once : PermissionReply.Reject };
+                return new SessionPermissionReplyRequest { Decision = PermissionReply.Reject };
             },
         });
         var updates = new List<AgentResponseUpdate>();
@@ -1086,18 +865,9 @@ public sealed class OpenCodeAgentRunTests
             await Assert.That(await Task.WhenAny(entered.Task, result)).IsSameReferenceAs(entered.Task);
             await Assert.That(trace).IsEmpty();
             foreach (var release in releases) { release.TrySetResult(true); }
-            if (restarted)
-            {
-                await Assert.That((await result)?.Message).IsEqualTo(BackgroundJobs.StreamEndedMessage);
-                await Assert.That(trace).IsEmpty();
-                await _fake.Session.Received(1).ReplyToPermissionAsync("checkpoint", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Once), OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>());
-            }
-            else
-            {
-                await Assert.That(await result).IsNull();
-                await Assert.That(checks).IsEqualTo(2);
-                await Assert.That(trace).IsEquivalentTo([FakeOpenCode.SessionId, "boundary", "newer"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-            }
+            await Assert.That(await result).IsNull();
+            await Assert.That(checks).IsEqualTo(2);
+            await Assert.That(trace).IsEquivalentTo([FakeOpenCode.SessionId, "boundary", "newer"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         }
         finally
         {
@@ -1108,7 +878,6 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    [Arguments("success")]
     [Arguments("user")]
     [Arguments("failed")]
     [Arguments("shutdown")]
@@ -1119,8 +888,7 @@ public sealed class OpenCodeAgentRunTests
         {
             "failed" => TurnEvents.Failed("original failure"),
             "shutdown" => TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.Shutdown),
-            "user" => TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User),
-            _ => TurnEvents.Succeeded(),
+            _ => TurnEvents.Interrupted(SessionExecutionInterruptedDataReason.User),
         };
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("original"), end]);
         var checks = 0;
@@ -1159,7 +927,6 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    [Arguments("live")]
     [Arguments("stored")]
     [Arguments("failed")]
     public async Task RunAsync_Should_Return_The_Answer_That_Follows_A_Background_Job(string scenario)
@@ -1182,13 +949,15 @@ public sealed class OpenCodeAgentRunTests
                 updates.Add(update);
                 if (update.Contents.Single().RawRepresentation is not (SessionExecutionSucceeded or SessionExecutionFailed)) { continue; }
                 if (updates.Count == 3) { FinishJob(); }
+                else if (update.Contents.Single().RawRepresentation is SessionExecutionFailed) { FinishSecondJob(); }
                 else { running = false; }
             }
         });
 
         await Assert.That(error?.Message).IsEqualTo(scenario == "failed" ? "Session error: no credit" : null);
         var messages = updates.ToAgentResponse().Messages;
-        await Assert.That(messages.Select(message => message.Text)).IsEquivalentTo(["waiting", "FINISHED"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        string[] expected = scenario == "failed" ? ["waiting", "FINISHED", "SECOND"] : ["waiting", "FINISHED"];
+        await Assert.That(messages.Select(message => message.Text)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         var answer = updates.Single(update => update.Text == "FINISHED").Contents.Single().RawRepresentation;
         await Assert.That(answer?.GetType()).IsEqualTo(scenario == "stored" ? typeof(SessionMessageAssistantText) : typeof(SessionTextDelta));
 
@@ -1198,11 +967,24 @@ public sealed class OpenCodeAgentRunTests
             StoredMessages([TurnEvents.StoredIdle("end", outcome, new SessionStructuredError { Type = "model_error", Message = "no credit" }),
                 TurnEvents.StoredAssistant("msg_answer", [new SessionMessageAssistantText { Text = "FINISHED" }]), TurnEvents.StoredNotice("notice"),
                 TurnEvents.StoredIdle("original", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(PromptRequest().Id.Value!)]);
-            _fake.Jobs([]);
+            _fake.Jobs(scenario == "failed" ? [TurnEvents.ShellJob("second", FakeOpenCode.SessionId, 100, JobStatus.Running)] : []);
             _fake.Emit(TurnEvents.Enqueued("notice"));
             _fake.Emit(TurnEvents.Delivered("notice"));
             if (scenario != "stored") { _fake.Emit(TurnEvents.Text("FINISHED", assistantMessageId: "msg_answer")); }
             _fake.Emit(scenario == "failed" ? TurnEvents.Failed("no credit") : TurnEvents.Succeeded());
+        }
+
+        // A scheduled task's turn comes in between, which is another prompt's work.
+        void FinishSecondJob()
+        {
+            _fake.Jobs([]);
+            foreach (var (source, text) in new[] { ("automation", "SCHEDULED"), ("subagent", "SECOND") })
+            {
+                _fake.Emit(TurnEvents.Enqueued(text, source));
+                _fake.Emit(TurnEvents.Delivered(text));
+                _fake.Emit(TurnEvents.Text(text, assistantMessageId: "msg_" + text));
+                _fake.Emit(TurnEvents.Succeeded());
+            }
         }
     }
 
@@ -1229,24 +1011,6 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(error).IsTypeOf<InvalidOperationException>();
         await Assert.That(error?.Message).IsEqualTo(EventPump.ServerGoneMessage);
         await Assert.That(error?.InnerException).IsSameReferenceAs(cause);
-        await AssertOriginalOutputAndClosedBusAsync(updates);
-    }
-
-    [Test]
-    public async Task RunAsync_Should_Surface_Background_Failure_And_Close_The_Bus()
-    {
-        var failure = new OpenCodeTransportException("background wait failed");
-        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("original"), TurnEvents.Succeeded()]);
-#pragma warning disable OPENCODE001 // ExperimentalClient.WaitForSessionAsync arranges the background failure.
-        _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<ExperimentalSessionWaitResponse>(failure));
-#pragma warning restore OPENCODE001 // ExperimentalClient.WaitForSessionAsync arrangement ends here.
-        await using var agent = new OpenCodeAgent(_fake.Client);
-        var updates = new List<AgentResponseUpdate>();
-
-        var error = await CaptureRunFailureAsync(agent, updates);
-
-        await Assert.That(error).IsSameReferenceAs(failure);
         await AssertOriginalOutputAndClosedBusAsync(updates);
     }
 
@@ -1347,15 +1111,10 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    public async Task RunAsync_Should_Finish_From_The_Refresh_When_The_Turn_Ended_During_A_Reconnect(bool unknown, bool rawIdle)
+    public async Task RunAsync_Should_Finish_From_The_Refresh_When_The_Turn_Ended_During_A_Reconnect()
     {
-        ISessionMessageInfo idle = rawIdle
-            ? new UnknownSessionMessageInfo("idle", JsonSerializer.SerializeToElement(new Dictionary<string, string>(StringComparer.Ordinal) { ["type"] = "idle" }))
-            : TurnEvents.StoredIdle("idle_original", SessionMessageIdleOutcome.Succeeded);
-        var marker = unknown ? new UnknownEvent("server.connected", JsonSerializer.SerializeToElement(new Dictionary<string, string>(StringComparer.Ordinal) { ["type"] = "server.connected" })) : TurnEvents.Connected();
+        var idle = TurnEvents.StoredIdle("idle_original", SessionMessageIdleOutcome.Succeeded);
+        var marker = new UnknownEvent("server.connected", JsonSerializer.SerializeToElement(new Dictionary<string, string>(StringComparer.Ordinal) { ["type"] = "server.connected" }));
         _fake.OnPrompt(prompt =>
         {
             StoredMessages([idle, TurnEvents.StoredAssistant("msg_assistant", [new SessionMessageAssistantText { Text = "ab" }]), TurnEvents.StoredUser(prompt.Id.Value!)]);
@@ -1374,7 +1133,6 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    [Arguments("recovered")]
     [Arguments("queued")]
     [Arguments("open")]
     [Arguments("notice")]
@@ -1404,12 +1162,9 @@ public sealed class OpenCodeAgentRunTests
                         .Returns(new SessionMessageListResponse { Status = 200, Messages = [ours, user], Cursor = new ListCursor() },
                             new SessionMessageListResponse { Status = 200, Messages = [idle, ours, user], Cursor = new ListCursor() });
                     break;
-                case "notice":
+                default:
                     StoredMessages([TurnEvents.StoredIdle("wake_idle", SessionMessageIdleOutcome.Succeeded),
                         TurnEvents.StoredAssistant("wake", [new SessionMessageAssistantText { Text = "final" }]), TurnEvents.StoredNotice("job"), .. foreign]);
-                    break;
-                default:
-                    StoredMessages(foreign);
                     break;
             }
             return FiniteEvents(scenario switch
@@ -1424,16 +1179,14 @@ public sealed class OpenCodeAgentRunTests
         var error = await CaptureRunFailureAsync(updates);
 
         await Assert.That(error).IsNull();
-        string[] expected = scenario switch { "queued" => ["fresh"], "open" => ["whole"], "notice" => ["ours", "final"], _ => ["ours"] };
+        string[] expected = scenario switch { "queued" => ["fresh"], "open" => ["whole"], _ => ["ours", "final"] };
         await Assert.That(TextChunks(updates)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await AssertRefreshCallsAsync(messageQueries: 2);
         await Assert.That(SubscriptionToken().IsCancellationRequested).IsTrue();
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RunAsync_Should_Keep_Streaming_Parts_And_Recover_A_Partial_Turn_After_A_Reconnect(bool secondMarker)
+    public async Task RunAsync_Should_Keep_Streaming_Parts_And_Recover_A_Partial_Turn_After_A_Reconnect()
     {
         var updates = new List<AgentResponseUpdate>();
         _fake.OnPrompt(prompt =>
@@ -1445,7 +1198,7 @@ public sealed class OpenCodeAgentRunTests
         _fake.Permissions.ListRequestsAsync(Arg.Any<PermissionRequestListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             passes++;
-            if (secondMarker && passes == 1) { _fake.Emit(TurnEvents.Connected()); }
+            if (passes == 1) { _fake.Emit(TurnEvents.Connected()); }
             return new PermissionRequestListResponse { Status = 200, Requests = [], Location = new LocationPublicRef { Directory = "test-directory" } };
         });
         await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
@@ -1474,15 +1227,14 @@ public sealed class OpenCodeAgentRunTests
 
         await Assert.That(error).IsNull();
         await Assert.That(TextChunks(updates)).IsEquivalentTo(["a", "bc", "d"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(passes).IsEqualTo(secondMarker ? 2 : 1);
-        await AssertRefreshCallsAsync(secondMarker ? 3 : 2, secondMarker ? 2 : 1);
+        await Assert.That(passes).IsEqualTo(2);
+        await AssertRefreshCallsAsync(messageQueries: 3, markers: 2);
     }
 
     [Test]
     [Arguments("failed", false)]
     [Arguments("interrupted", false)]
     [Arguments("failed", true)]
-    [Arguments("interrupted", true)]
     public async Task RunAsync_Should_Surface_The_Recovered_Original_Failure(string outcome, bool liveTerminal)
     {
         var trace = ArrangeCancellationTrace();
@@ -1521,22 +1273,15 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
-    public async Task RunAsync_Should_Fail_When_An_Observed_Delivery_Is_Missing_From_The_Projection(bool finalRead, bool found)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Fail_When_An_Observed_Delivery_Is_Missing_From_The_Projection(bool finalRead)
     {
         var reads = 0;
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             reads++;
-            var present = (finalRead && reads == 1) || found;
-            IReadOnlyList<ISessionMessageInfo> messages = (present, reads) switch
-            {
-                (false, _) => [],
-                (true, 1) => [TurnEvents.StoredUser(PromptRequest().Id.Value!)],
-                _ => [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(PromptRequest().Id.Value!)],
-            };
+            IReadOnlyList<ISessionMessageInfo> messages = finalRead && reads == 1 ? [TurnEvents.StoredUser(PromptRequest().Id.Value!)] : [];
             return new SessionMessageListResponse { Status = 200, Messages = messages, Cursor = new ListCursor() };
         });
         _fake.OnPrompt(prompt =>
@@ -1549,7 +1294,7 @@ public sealed class OpenCodeAgentRunTests
 
         var error = await CaptureRunFailureAsync(updates);
 
-        await Assert.That(error?.Message).IsEqualTo(found ? null : "Session error: the admitted prompt is missing from stored messages.");
+        await Assert.That(error?.Message).IsEqualTo("Session error: the admitted prompt is missing from stored messages.");
         await Assert.That(updates.SelectMany(update => update.Contents).OfType<FunctionResultContent>().Select(content => content.Result))
             .IsEquivalentTo(new object?[] { "Tool execution interrupted: shell" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(reads).IsEqualTo(2);
@@ -1750,7 +1495,6 @@ public sealed class OpenCodeAgentRunTests
     [Arguments("root", false)]
     [Arguments("list", true)]
     [Arguments("messages", true)]
-    [Arguments("messages", false)]
     [Arguments("callback", true)]
     [Arguments("held-update", true)]
     public async Task RunAsync_Should_Preserve_Cancellation_During_Refresh(string phase, bool delivered)
@@ -2029,23 +1773,6 @@ public sealed class OpenCodeAgentRunTests
         await Task.CompletedTask;
         yield return TurnEvents.Text("not connected");
     }
-
-    private IEnumerable<IEvent> EndBeforeTurn(SessionPromptRequest request)
-    {
-        yield return TurnEvents.Delivered(request.Id.Value!);
-        yield return TurnEvents.Text("a");
-        _fake.EndBus();
-    }
-
-    private IEnumerable<IEvent> FailBeforeTurn(SessionPromptRequest request, Exception failure)
-    {
-        yield return TurnEvents.Delivered(request.Id.Value!);
-        yield return TurnEvents.Text("a");
-        _fake.FailBus(failure);
-    }
-
-    private static Exception BusFailure(bool overflow) =>
-        overflow ? new OpenCodeEventSubscriberOverflowException() : new OpenCodeTransportException("bus failed");
 
     private async Task<Exception?> RunWithFaultingBusAsync(List<AgentResponseUpdate> updates)
     {

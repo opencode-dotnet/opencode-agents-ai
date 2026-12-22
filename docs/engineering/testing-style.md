@@ -71,8 +71,8 @@ sized to need:
   and fixtures used by several slices stay in the test project's root `Support/` and `Fixtures/`.
   Embedded fixtures retain their `Fixtures.` resource-name prefix through explicit `LogicalName`
   metadata. There is no separate test-support project and no shared test library.
-  Exception: `CanonTests` checks facts in `docs/architecture/` pages. The project embeds those pages
-  themselves, not copies.
+  Exception: `CanonTests` and `SdkExperimentalSurfaceTests` check facts in `docs/architecture/`
+  pages. The project embeds those pages themselves, not copies.
 - Where a test helper earns its own test (above), the mirror rule applies: `Support/X.cs` is
   tested in `Support/XTests.cs`. A subject with several test files keeps those files beside the
   subject.

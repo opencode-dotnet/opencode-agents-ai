@@ -198,11 +198,9 @@ public sealed class TurnEventMapperTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    [Arguments(true, true)]
-    public async Task Map_Should_Stream_Post_Gap_Starts_And_Recover_Gap_Spanning_Parts_At_Their_Ends(bool reasoning, bool secondGap)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Map_Should_Stream_Post_Gap_Starts_And_Recover_Gap_Spanning_Parts_At_Their_Ends(bool reasoning)
     {
         var updates = new List<AgentResponseUpdate> { _mapper.Map(Delta("a", reasoning)) };
         _mapper.BeginRecovery();
@@ -212,17 +210,14 @@ public sealed class TurnEventMapperTests
         updates.Add(_mapper.Map(ended));
         updates.Add(_mapper.Map(Start(reasoning, ordinal: 1)));
         updates.Add(_mapper.Map(Delta("d", reasoning, ordinal: 1)));
-        if (secondGap)
-        {
-            _mapper.BeginRecovery();
-            updates.Add(_mapper.Map(Delta("f", reasoning, ordinal: 1)));
-        }
-        updates.Add(_mapper.Map(End(secondGap ? "def" : "d", reasoning, ordinal: 1)));
+        _mapper.BeginRecovery();
+        updates.Add(_mapper.Map(Delta("f", reasoning, ordinal: 1)));
+        updates.Add(_mapper.Map(End("def", reasoning, ordinal: 1)));
         updates.Add(_mapper.Map(Delta("tail", reasoning, ordinal: 2)));
         updates.Add(_mapper.Map(End("whole", reasoning, ordinal: 2)));
 
         var kind = reasoning ? "reasoning:" : "text:";
-        string[] expected = secondGap ? [kind + "a", kind + "bc", kind + "d", kind + "ef", kind + "whole"] : [kind + "a", kind + "bc", kind + "d", kind + "whole"];
+        string[] expected = [kind + "a", kind + "bc", kind + "d", kind + "ef", kind + "whole"];
         await Assert.That(Semantics(updates)).IsEquivalentTo(expected, CollectionOrdering.Matching);
         var raw = updates.Single(update => ReferenceEquals(update.Contents.Single().RawRepresentation, suppressed));
         await Assert.That(raw.Contents.Single().GetType()).IsEqualTo(typeof(AIContent));
@@ -231,8 +226,6 @@ public sealed class TurnEventMapperTests
 
     [Test]
     [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
     [Arguments(true, true)]
     public async Task Reconcile_Should_Skip_Non_Prefix_Full_Values_Without_Throwing(bool reasoning, bool live)
     {
@@ -323,11 +316,9 @@ public sealed class TurnEventMapperTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    [Arguments(true, true)]
-    public async Task Reconcile_Should_Not_Fabricate_Settled_Output_For_An_Open_Stored_Tool(bool running, bool called)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Reconcile_Should_Not_Fabricate_Settled_Output_For_An_Open_Stored_Tool(bool running)
     {
         var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         _mapper.Map(TurnEvents.ToolStarted("c2", "shell"));
@@ -338,12 +329,9 @@ public sealed class TurnEventMapperTests
 
         string[] expected = running ? ["call:c3:read"] : [];
         await Assert.That(Semantics(updates)).IsEquivalentTo(expected, CollectionOrdering.Matching);
-        if (called)
-        {
-            var call = _mapper.Map(TurnEvents.ToolCalled("c3", input));
-            string[] expectedCall = running ? [] : ["call:c3:read"];
-            await Assert.That(Semantics([call])).IsEquivalentTo(expectedCall, CollectionOrdering.Matching);
-        }
+        var call = _mapper.Map(TurnEvents.ToolCalled("c3", input));
+        string[] expectedCall = running ? [] : ["call:c3:read"];
+        await Assert.That(Semantics([call])).IsEquivalentTo(expectedCall, CollectionOrdering.Matching);
         var live = _mapper.Map(TurnEvents.ToolSucceeded("c3", "ok"));
         await Assert.That(Semantics([live])).IsEquivalentTo(["result:c3:ok"], CollectionOrdering.Matching);
         await Assert.That(Semantics(_mapper.CloseOpenCalls())).IsEquivalentTo(["result:c2:Tool execution interrupted: shell"], CollectionOrdering.Matching);

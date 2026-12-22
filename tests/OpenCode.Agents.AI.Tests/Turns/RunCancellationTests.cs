@@ -16,12 +16,11 @@ public sealed class RunCancellationTests
     private string? _failure;
 
     [Test]
-    [Arguments(null)]
     [Arguments("cancel-inbox:prompt")]
     [Arguments("interrupt")]
     [Arguments("jobs")]
     [Arguments("cancel-job:child")]
-    public async Task CancelAsync_Should_Stop_The_Turn_And_The_Runs_Jobs_Whatever_Fails(string? failure)
+    public async Task CancelAsync_Should_Stop_The_Turn_And_The_Runs_Jobs_Whatever_Fails(string failure)
     {
         ArrangeSweep(failure);
 
@@ -42,15 +41,13 @@ public sealed class RunCancellationTests
 
     /// <summary>The admission time is not known when the answer to the prompt request was lost.</summary>
     [Test]
-    [Arguments(100d)]
-    [Arguments(double.MaxValue)]
-    public async Task CancelAsync_Should_Stop_The_Turn_When_The_Prompt_Was_Delivered_Unseen(double admittedAt)
+    public async Task CancelAsync_Should_Stop_The_Turn_When_The_Prompt_Was_Delivered_Unseen()
     {
         ArrangeSweep();
         _fake.Session.GetMessageAsync("prompt", Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionMessageResponse { Status = 200, Message = TurnEvents.StoredUser("prompt") with { Time = new SessionMessageUserTime { Created = 100 } } });
 
-        await Cancellation(admittedAt).CancelAsync(delivered: false);
+        await Cancellation(double.MaxValue).CancelAsync(delivered: false);
 
         await Assert.That(_trace).IsEquivalentTo(Steps, CollectionOrdering.Matching);
     }

@@ -48,13 +48,15 @@ public sealed class OpenCodeAgentSessionTests
     }
 
     [Test]
-    public async Task SerializeSessionAsync_Should_Throw_When_The_Session_Is_Another_Agents()
+    public async Task SerializeSessionAsync_And_RunAsync_Should_Throw_When_The_Session_Is_Another_Agents()
     {
         await using var agent = new OpenCodeAgent(new FakeOpenCode().Client);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.SerializeSessionAsync(new ForeignSession()));
+        var runError = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello", new ForeignSession()));
 
         await Assert.That(error?.Message).IsEqualTo("The provided session type 'ForeignSession' is not compatible with this agent. Only sessions of type 'OpenCodeAgentSession' can be serialized by this agent.");
+        await Assert.That(runError?.Message).IsEqualTo("The provided session type 'ForeignSession' is not compatible with this agent. Only sessions of type 'OpenCodeAgentSession' can be used by this agent.");
     }
 
     private sealed class ForeignSession : AgentSession;

@@ -16,13 +16,14 @@ public sealed class OpenCodeAgentAttachmentTests
     {
         var sent = await SendAsync(
             new ChatMessage(ChatRole.User, [new TextContent(text), new DataContent("data:text/plain;base64,aGk=") { Name = "note.txt" }]),
-            new ChatMessage(ChatRole.User, [new UriContent("file:///srv/report.pdf?start=2&end=4", "application/pdf")]));
+            new ChatMessage(ChatRole.User, [new UriContent("file:///srv/report.pdf?start=2&end=4", "application/pdf"), new UriContent("data:image/png;base64,aGk=", "image/png")]));
 
         await Assert.That(sent.Text.Trim()).IsEqualTo(text);
         await Assert.That(sent.Files!).IsEquivalentTo(
         [
             new PromptInputFileAttachment { Uri = "data:text/plain;base64,aGk=", Name = "note.txt" },
             new PromptInputFileAttachment { Uri = "file:///srv/report.pdf?start=2&end=4" },
+            new PromptInputFileAttachment { Uri = "data:image/png;base64,aGk=" },
         ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 

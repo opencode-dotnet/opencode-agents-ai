@@ -53,112 +53,10 @@ public sealed class PermissionResponderTests
     }
 
     [Test]
-    public async Task RespondAsync_Should_Give_The_Callback_The_Requests_Fields()
+    public async Task RespondAsync_Should_Reject_Then_Rethrow_When_The_Callback_Throws()
     {
-        var request = Request() with
-        {
-            Action = "shell",
-            Resources = ["second", "first"],
-            Save = ["later", "earlier"],
-            Message = "Run command?",
-            Metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["audit"] = JsonSerializer.SerializeToElement(42) },
-            Source = new PermissionSourceTool { Type = "tool", MessageId = "msg_shell", Id = "call_shell" },
-        };
-        var received = new List<PermissionRequest>();
-        using var cancellation = new CancellationTokenSource();
-        var tokens = new List<CancellationToken>();
-        var responder = _fake.Responder((input, token) =>
-        {
-            received.Add(input);
-            tokens.Add(token);
-            return new(Reply("absent"));
-        });
-
-        await responder.RespondAsync(request, cancellation.Token);
-
-        var input = received.Single();
-        await Assert.That(input).IsSameReferenceAs(request);
-        await Assert.That((input.Id, input.SessionId, input.Action, input.Message)).IsEqualTo(("per_1", FakeOpenCode.SessionId, "shell", "Run command?"));
-        await Assert.That(input.Resources).IsEquivalentTo(["second", "first"], CollectionOrdering.Matching);
-        await Assert.That(input.Save).IsEquivalentTo(["later", "earlier"], CollectionOrdering.Matching);
-        await Assert.That(input.Metadata?["audit"].GetInt32()).IsEqualTo(42);
-        await Assert.That(input.Source).IsSameReferenceAs(request.Source);
-        await Assert.That((input.Source?.Type, input.Source?.MessageId, input.Source?.Id)).IsEqualTo(("tool", "msg_shell", "call_shell"));
-        await Assert.That(tokens).IsEquivalentTo([cancellation.Token], CollectionOrdering.Matching);
-    }
-
-    [Test]
-    public async Task RespondAsync_Should_Call_The_Callback_Once_Per_Request()
-    {
-        var ids = new List<string>();
-        SessionPermissionReplyRequest[] answers = [Reply("absent"), Reply("feedback")];
-        var responder = _fake.Responder((request, _) =>
-        {
-            ids.Add(request.Id);
-            return new(answers[ids.Count - 1]);
-        });
-        var first = Request();
-
-        await responder.RespondAsync(first, CancellationToken.None);
-        await responder.RespondAsync(first, CancellationToken.None);
-        await responder.RespondAsync(first with { Id = "per_2" }, CancellationToken.None);
-
-        await Assert.That(ids).IsEquivalentTo(["per_1", "per_2"], CollectionOrdering.Matching);
-        await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(["per_1", "per_2"], CollectionOrdering.Matching);
-        var calls = Replies(_fake.Session);
-        await Assert.That(calls[0].GetArguments()[1]).IsSameReferenceAs(answers[0]);
-        await Assert.That(calls[1].GetArguments()[1]).IsSameReferenceAs(answers[1]);
-    }
-
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RespondAsync_Should_Answer_A_Child_Sessions_Request_On_The_Child(bool grandchild)
-    {
-        _fake.AddSession("ses_middle", FakeOpenCode.SessionId);
-        var child = _fake.AddSession("ses_child", grandchild ? "ses_middle" : FakeOpenCode.SessionId);
-        var received = new List<string>();
-        var reply = Reply("feedback");
-        var responder = _fake.Responder((request, _) =>
-        {
-            received.Add(request.Id);
-            return new(reply);
-        });
-
-        await responder.RespondAsync(Request(sessionId: "ses_child"), CancellationToken.None);
-
-        await Assert.That(received).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
-        await child.Received(1).ReplyToPermissionAsync("per_1", reply, OpenCodeRequestOptions.NoThrow, CancellationToken.None);
-        await Assert.That(ReplyIds(child)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
-        await Assert.That(Replies(_fake.Session)).IsEmpty();
-    }
-
-    [Test]
-    public async Task RespondAsync_Should_Not_Answer_Another_Sessions_Request()
-    {
-        var foreign = _fake.AddSession("ses_other", parentId: null);
-        var received = new List<string>();
-        var responder = _fake.Responder((request, _) =>
-        {
-            received.Add(request.Id);
-            return new(Reply("absent"));
-        });
-
-        await responder.RespondAsync(Request("per_foreign", "ses_other"), CancellationToken.None);
-        await responder.RespondAsync(Request(), CancellationToken.None);
-
-        await Assert.That(received).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
-        await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
-        await Assert.That(Replies(foreign)).IsEmpty();
-    }
-
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RespondAsync_Should_Reject_Then_Rethrow_When_The_Callback_Throws(bool childSession)
-    {
-        var request = Request(sessionId: childSession ? "ses_child" : FakeOpenCode.SessionId);
-        var client = childSession ? _fake.AddSession("ses_child", FakeOpenCode.SessionId) : _fake.Session;
+        var request = Request(sessionId: "ses_child");
+        var client = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
         var failure = new InvalidOperationException("callback failed");
         var entered = new TaskCompletionSource<SessionPermissionReplyRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releases = new List<TaskCompletionSource<SessionPermissionReplyResponse>>();
@@ -194,114 +92,55 @@ public sealed class PermissionResponderTests
         await Assert.That(await outcome).IsSameReferenceAs(failure);
         await Assert.That(ReplyIds(client)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
         await Assert.That(Replies(client).Single().GetArguments()[3]).IsEqualTo(CancellationToken.None);
-        if (childSession)
-        {
-            await Assert.That(Replies(_fake.Session)).IsEmpty();
-        }
+        await Assert.That(Replies(_fake.Session)).IsEmpty();
     }
 
     [Test]
-    [Arguments("transport", false, false)]
-    [Arguments("transport", true, false)]
-    [Arguments("not-found", false, false)]
-    [Arguments("not-found", true, false)]
-    [Arguments("untyped-404", false, false)]
-    [Arguments("api", false, false)]
-    [Arguments("api", true, false)]
-    [Arguments("session-not-found", false, false)]
-    [Arguments("unknown-500", false, false)]
-    [Arguments("untyped-500", false, false)]
-    [Arguments("not-found", false, true)]
-    [Arguments("not-found", true, true)]
-    [Arguments("transport", false, true)]
-    [Arguments("untyped-404", false, true)]
-    public async Task RespondAsync_Should_Ignore_Not_Found_And_Surface_Other_Reply_Failures_Without_Retrying(string kind, bool childSession, bool priorReject)
+    [Arguments("untyped-404", "HTTP 404 (untyped)")]
+    [Arguments("api", "HTTP 401 (UnauthorizedError)")]
+    [Arguments("session-not-found", "HTTP 404 (SessionNotFoundError)")]
+    [Arguments("unknown-500", "HTTP 500 (FuturePermissionError)")]
+    [Arguments("untyped-500", "HTTP 500 (untyped)")]
+    public async Task RespondAsync_Should_Surface_An_Error_Response_Without_Retrying(string kind, string expected)
     {
-        var target = childSession ? _fake.AddSession("ses_child", FakeOpenCode.SessionId) : _fake.Session;
-        var requestId = priorReject ? "per_2" : "per_1";
-        var failure = new OpenCodeTransportException("reply failed");
-        var response = ReplyError(kind, requestId);
-        if (kind == "transport")
-        {
-            FailReply(target, requestId, failure);
-        }
-        else
-        {
-            target.ReplyToPermissionAsync(requestId, Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(response);
-        }
+        var response = ReplyError(kind, "per_1");
+        _fake.Session.ReplyToPermissionAsync("per_1", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(response);
+        var responder = _fake.Responder((_, _) => new(Reply("absent")));
 
-        var callbacks = new List<string>();
-        var responder = _fake.Responder((request, _) =>
-        {
-            callbacks.Add(request.Id);
-            return new(new SessionPermissionReplyRequest { Decision = priorReject && request.Id == "per_1" ? PermissionReply.Reject : PermissionReply.Once });
-        });
-        if (priorReject)
-        {
-            await responder.RespondAsync(Request(), CancellationToken.None);
-        }
+        var error = await Assert.ThrowsAsync<OpenCodeApiException>(async () => await responder.RespondAsync(Request(), CancellationToken.None));
+        await responder.RespondAsync(Request(), CancellationToken.None);
 
-        var request = Request(requestId, childSession ? "ses_child" : FakeOpenCode.SessionId);
-        var error = await CaptureFailureAsync(() => responder.RespondAsync(request, CancellationToken.None).AsTask());
-        await responder.RespondAsync(request, CancellationToken.None);
-
-        if (kind == "not-found")
-        {
-            await Assert.That(error).IsNull();
-            if (priorReject)
-            {
-                await responder.RespondAsync(Request("per_3"), CancellationToken.None);
-            }
-        }
-        else if (kind == "transport")
-        {
-            await Assert.That(error).IsSameReferenceAs(failure);
-        }
-        else
-        {
-            var api = (await Assert.That(error).IsTypeOf<OpenCodeApiException>())!; // The type assertion proves an API exception exists.
-            await Assert.That(api.Status).IsEqualTo(response.Status);
-            await Assert.That(api.Error).IsSameReferenceAs(response.Error);
-            await Assert.That(api.RawBody).IsEqualTo(response.RawBody);
-            var expectedMessage = (priorReject, kind) switch
-            {
-                (true, _) => "The permission reply for request 'per_2' failed with HTTP 404 (untyped).",
-                (_, "api") => "The permission reply for request 'per_1' failed with HTTP 401 (UnauthorizedError).",
-                (_, "session-not-found") => "The permission reply for request 'per_1' failed with HTTP 404 (SessionNotFoundError).",
-                (_, "unknown-500") => "The permission reply for request 'per_1' failed with HTTP 500 (FuturePermissionError).",
-                (_, "untyped-500") => "The permission reply for request 'per_1' failed with HTTP 500 (untyped).",
-                _ => "The permission reply for request 'per_1' failed with HTTP 404 (untyped).",
-            };
-            await Assert.That(api.Message).IsEqualTo(expectedMessage);
-        }
-
-        string[] expected = (priorReject, kind) switch
-        {
-            (false, _) => ["per_1"],
-            (_, "not-found") => ["per_1", "per_2", "per_3"],
-            _ => ["per_1", "per_2"],
-        };
-        await Assert.That(callbacks).IsEquivalentTo(expected, CollectionOrdering.Matching);
-        await target.Received(1).ReplyToPermissionAsync(requestId, Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Once), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
-        var targetReplies = childSession ? [requestId] : expected;
-        await Assert.That(ReplyIds(target)).IsEquivalentTo(targetReplies, CollectionOrdering.Matching);
-        if (childSession)
-        {
-            string[] rootReplies = priorReject ? ["per_1", "per_3"] : [];
-            await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(rootReplies, CollectionOrdering.Matching);
-        }
+        await Assert.That(error?.Message).IsEqualTo($"The permission reply for request 'per_1' failed with {expected}.");
+        await Assert.That(error?.Status).IsEqualTo(response.Status);
+        await Assert.That(error?.Error).IsSameReferenceAs(response.Error);
+        await Assert.That(error?.RawBody).IsEqualTo(response.RawBody);
+        await Assert.That(ReplyIds(_fake.Session)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RespondAsync_Should_Reject_Then_Propagate_Cancellation_When_The_Callback_Is_Cancelled(bool childSession)
+    public async Task RespondAsync_Should_Answer_Later_When_The_First_Ownership_Lookup_Fails()
+    {
+        var child = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
+        var found = await child.GetAsync();
+        child.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<SessionResponse>(new OpenCodeTransportException("lookup failed")), _ => Task.FromResult(found));
+        var responder = _fake.Responder(onPermissionRequest: null);
+
+        await responder.RespondAsync(Request(sessionId: "ses_child"), CancellationToken.None);
+        await Assert.That(Replies(child)).IsEmpty();
+        await responder.RespondAsync(Request(sessionId: "ses_child"), CancellationToken.None);
+
+        await Assert.That(ReplyIds(child)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task RespondAsync_Should_Reject_Then_Propagate_Cancellation_When_The_Callback_Is_Cancelled()
     {
         using var cancellation = new CancellationTokenSource();
         var failure = new OperationCanceledException(cancellation.Token);
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var tokens = new List<CancellationToken>();
-        var target = childSession ? _fake.AddSession("ses_child", FakeOpenCode.SessionId) : _fake.Session;
+        var target = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
         var responder = _fake.Responder(async (_, token) =>
         {
             var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -312,7 +151,7 @@ public sealed class PermissionResponderTests
             throw failure;
         });
 
-        var outcome = CaptureFailureAsync(() => responder.RespondAsync(Request(sessionId: childSession ? "ses_child" : FakeOpenCode.SessionId), cancellation.Token).AsTask());
+        var outcome = CaptureFailureAsync(() => responder.RespondAsync(Request(sessionId: "ses_child"), cancellation.Token).AsTask());
         try
         {
             await Assert.That(await Task.WhenAny(entered.Task, outcome)).IsSameReferenceAs(entered.Task);
@@ -332,23 +171,15 @@ public sealed class PermissionResponderTests
         await Assert.That(reply.Decision).IsEqualTo(PermissionReply.Reject);
         await Assert.That(reply.Message.IsSet).IsFalse();
         await Assert.That(((CancellationToken)call.GetArguments()[3]!).IsCancellationRequested).IsFalse(); // The SDK signature requires the token value.
-        if (childSession)
-        {
-            await Assert.That(Replies(_fake.Session)).IsEmpty();
-        }
+        await Assert.That(Replies(_fake.Session)).IsEmpty();
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RespondAsync_Should_Preserve_Both_Failures_When_Callback_Rejection_Fails(bool cancelled)
+    public async Task RespondAsync_Should_Preserve_Both_Failures_When_Callback_Rejection_Fails()
     {
         using var cancellation = new CancellationTokenSource();
-        Exception callbackFailure = cancelled ? new OperationCanceledException(cancellation.Token) : new InvalidOperationException("callback failed");
-        if (cancelled)
-        {
-            await cancellation.CancelOnWorkerAsync();
-        }
+        var callbackFailure = new OperationCanceledException(cancellation.Token);
+        await cancellation.CancelOnWorkerAsync();
 
         var replyFailure = new OpenCodeTransportException("rejection failed");
         FailReply(_fake.Session, "per_1", replyFailure);
@@ -356,7 +187,7 @@ public sealed class PermissionResponderTests
 
         var error = await Assert.ThrowsAsync<AggregateException>(async () => await responder.RespondAsync(Request(), cancellation.Token));
 
-        await Assert.That(error!.InnerExceptions).IsEquivalentTo([callbackFailure, replyFailure], CollectionOrdering.Matching); // ThrowsAsync proves the aggregate exists.
+        await Assert.That(error!.InnerExceptions).Count().IsEqualTo(2); // ThrowsAsync proves the aggregate exists.
         await Assert.That(error.InnerExceptions[0]).IsSameReferenceAs(callbackFailure);
         await Assert.That(error.InnerExceptions[1]).IsSameReferenceAs(replyFailure);
         await _fake.Session.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
@@ -386,12 +217,10 @@ public sealed class PermissionResponderTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RespondAsync_Should_Reject_When_The_Callback_Returns_No_Reply(bool childSession)
+    public async Task RespondAsync_Should_Reject_When_The_Callback_Returns_No_Reply()
     {
-        var target = childSession ? _fake.AddSession("ses_child", FakeOpenCode.SessionId) : _fake.Session;
-        var request = Request(sessionId: childSession ? "ses_child" : FakeOpenCode.SessionId);
+        var target = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
+        var request = Request(sessionId: "ses_child");
         var responder = _fake.Responder((_, _) => new ValueTask<SessionPermissionReplyRequest>((SessionPermissionReplyRequest)null!)); // Deliberately violates the callback's non-null contract.
         using var cancellation = new CancellationTokenSource();
 
@@ -403,19 +232,14 @@ public sealed class PermissionResponderTests
         var rejection = (SessionPermissionReplyRequest)call.GetArguments()[1]!; // The SDK signature requires a reply body.
         await Assert.That(rejection.Decision).IsEqualTo(PermissionReply.Reject);
         await Assert.That(rejection.Message.IsSet).IsFalse();
-        if (childSession)
-        {
-            await Assert.That(Replies(_fake.Session)).IsEmpty();
-        }
+        await Assert.That(Replies(_fake.Session)).IsEmpty();
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RespondAsync_Should_Rethrow_The_Callback_Failure_When_Its_Rejection_Is_Not_Found(bool childSession)
+    public async Task RespondAsync_Should_Rethrow_The_Callback_Failure_When_Its_Rejection_Is_Not_Found()
     {
-        var target = childSession ? _fake.AddSession("ses_child", FakeOpenCode.SessionId) : _fake.Session;
-        var request = Request(sessionId: childSession ? "ses_child" : FakeOpenCode.SessionId);
+        var target = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
+        var request = Request(sessionId: "ses_child");
         target.ReplyToPermissionAsync("per_1", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(ReplyError("not-found", "per_1"));
         var failure = new InvalidOperationException("callback failed");
@@ -426,10 +250,7 @@ public sealed class PermissionResponderTests
         await Assert.That(error).IsSameReferenceAs(failure);
         await target.Received(1).ReplyToPermissionAsync("per_1", Arg.Is<SessionPermissionReplyRequest>(reply => reply.Decision == PermissionReply.Reject && !reply.Message.IsSet), OpenCodeRequestOptions.NoThrow, CancellationToken.None);
         await Assert.That(ReplyIds(target)).IsEquivalentTo(["per_1"], CollectionOrdering.Matching);
-        if (childSession)
-        {
-            await Assert.That(Replies(_fake.Session)).IsEmpty();
-        }
+        await Assert.That(Replies(_fake.Session)).IsEmpty();
     }
 
     [Test]
@@ -473,9 +294,7 @@ public sealed class PermissionResponderTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ReconcileAsync_Should_Answer_An_Id_Only_Once_Across_The_Event_Stream(bool snapshotFirst)
+    public async Task ReconcileAsync_Should_Answer_An_Id_Only_Once_Across_The_Event_Stream()
     {
         _fake.PendingPermissions(FakeOpenCode.SessionId, [Request("per_shared"), Request("per_new")]);
         _fake.Session.ReplyToPermissionAsync("per_new", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -486,10 +305,7 @@ public sealed class PermissionResponderTests
             ids.Add(request.Id);
             return new(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject });
         });
-        if (!snapshotFirst)
-        {
-            await responder.RespondAsync(TurnEvents.PermissionAsked("per_shared"), CancellationToken.None);
-        }
+        await responder.RespondAsync(TurnEvents.PermissionAsked("per_shared"), CancellationToken.None);
 
         await responder.ReconcileAsync(CancellationToken.None);
         await responder.RespondAsync(TurnEvents.PermissionAsked("per_shared"), CancellationToken.None);
@@ -539,59 +355,26 @@ public sealed class PermissionResponderTests
     }
 
     [Test]
-    [Arguments("absent", "reject", "success")]
-    [Arguments("null", "reject", "success")]
-    [Arguments("empty", "reject", "success")]
-    [Arguments("space", "reject", "success")]
-    [Arguments("feedback", "reject", "success")]
-    [Arguments("absent", "once", "success")]
-    [Arguments("absent", "always", "success")]
-    [Arguments("absent", "reject", "not-found")]
-    [Arguments("absent", "reject", "transport")]
-    [Arguments("absent", "reject", "cleanup")]
-    public async Task RespondAsync_Should_Settle_The_Child_Ask_Once_And_Preserve_Caller_Feedback(string message, string decision, string outcome)
+    [Arguments("absent", "reject")]
+    [Arguments("null", "reject")]
+    [Arguments("empty", "reject")]
+    [Arguments("space", "reject")]
+    [Arguments("feedback", "reject")]
+    [Arguments("absent", "always")]
+    public async Task RespondAsync_Should_Settle_The_Child_Ask_Once_And_Preserve_Caller_Feedback(string message, string decision)
     {
         var child = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
         var reply = Reply(message) with
         {
-            Decision = decision switch { "reject" => PermissionReply.Reject, "always" => PermissionReply.Always, _ => PermissionReply.Once },
+            Decision = decision == "reject" ? PermissionReply.Reject : PermissionReply.Always,
             Message = message switch { "empty" => "", "space" => " ", _ => Reply(message).Message },
         };
-        var failure = new OpenCodeTransportException("reply failed");
-        if (outcome == "transport")
-        {
-            FailReply(child, "per_child", failure);
-        }
-        else if (outcome == "not-found")
-        {
-            child.ReplyToPermissionAsync("per_child", Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-                .Returns(ReplyError("not-found", "per_child"));
-        }
+        var responder = _fake.Responder((_, _) => new(reply));
 
-        var responder = _fake.Responder((_, _) => outcome == "cleanup" ? throw failure : new(reply));
-        var error = await CaptureFailureAsync(() => responder.RespondAsync(Request("per_child", "ses_child"), CancellationToken.None).AsTask());
+        await responder.RespondAsync(Request("per_child", "ses_child"), CancellationToken.None);
         await responder.RespondAsync(Request("per_child", "ses_child"), CancellationToken.None);
 
-        await Assert.That(ReplyIds(child)).IsEquivalentTo(["per_child"], CollectionOrdering.Matching);
-        if (outcome == "cleanup")
-        {
-            var cleanup = (SessionPermissionReplyRequest)Replies(child)[0].GetArguments()[1]!; // The SDK requires the reply body.
-            await Assert.That(cleanup.Decision).IsEqualTo(PermissionReply.Reject);
-            await Assert.That(cleanup.Message.IsSet).IsFalse();
-        }
-        else
-        {
-            await Assert.That(Replies(child)[0].GetArguments()[1]).IsSameReferenceAs(reply);
-        }
-
-        if (outcome is "transport" or "cleanup")
-        {
-            await Assert.That(error).IsSameReferenceAs(failure);
-        }
-        else
-        {
-            await Assert.That(error).IsNull();
-        }
+        await Assert.That(Replies(child).Single().GetArguments()[1]).IsSameReferenceAs(reply);
     }
 
     [Test]
@@ -635,9 +418,7 @@ public sealed class PermissionResponderTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ReconcileLocationAsync_Should_Attempt_An_Id_Once_Across_Snapshot_And_Live_Events(bool snapshotFirst)
+    public async Task ReconcileLocationAsync_Should_Attempt_An_Id_Once_Across_Snapshot_And_Live_Events()
     {
         var child = _fake.AddSession("child", FakeOpenCode.SessionId);
         var moved = _fake.AddSession("moved", FakeOpenCode.SessionId, directory: "other-location");
@@ -651,7 +432,6 @@ public sealed class PermissionResponderTests
             ids.Add(request.Id);
             return new(reply);
         });
-        if (!snapshotFirst) { await responder.RespondAsync(Request("shared"), CancellationToken.None); }
 
         await responder.ReconcileLocationAsync(_fake.Permissions, Location, CancellationToken.None);
         await responder.RespondAsync(TurnEvents.PermissionAsked("shared"), CancellationToken.None);

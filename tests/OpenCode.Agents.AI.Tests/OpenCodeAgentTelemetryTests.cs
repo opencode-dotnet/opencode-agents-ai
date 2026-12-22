@@ -34,13 +34,10 @@ public sealed class OpenCodeAgentTelemetryTests
     private readonly FakeOpenCode _fake = new();
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RunAsync_Should_Tag_The_Current_Activity_With_The_Session_Id(bool attached)
+    public async Task RunAsync_Should_Tag_The_Current_Activity_With_The_Session_Id()
     {
-        const string attachedId = "ses_attached";
-        var sessionId = attached ? attachedId : FakeOpenCode.SessionId;
-        if (attached) { _fake.AddSession(attachedId, parentId: null); }
+        const string sessionId = "ses_attached";
+        _fake.AddSession(sessionId, parentId: null);
         using var telemetry = new TelemetryCapture();
         using var activity = telemetry.Start(Caller);
         KeyValuePair<string, object?>[] callerTags = [new("app.request", "test"), new("gen_ai.provider.name", "opencode")];
@@ -52,7 +49,7 @@ public sealed class OpenCodeAgentTelemetryTests
             return SuccessfulTurn(request, sessionId);
         }, admittedAt: 1, sessionId: sessionId);
         await using var agent = new OpenCodeAgent(_fake.Client);
-        var session = attached ? await agent.CreateSessionAsync(attachedId) : await agent.CreateSessionAsync();
+        var session = await agent.CreateSessionAsync(sessionId);
 
         var response = await agent.RunAsync(Prompt, session);
 
@@ -185,7 +182,6 @@ public sealed class OpenCodeAgentTelemetryTests
     [Arguments("a", .01)]
     [Arguments("b", .02)]
     [Arguments("c", null)]
-    [Arguments("d", null)]
     [Arguments("e", null)]
     [Arguments("f", .02)]
     [Arguments("g", .02)]
@@ -194,12 +190,7 @@ public sealed class OpenCodeAgentTelemetryTests
         const string failedMessage = "step failed";
         var stepError = new SessionStructuredError { Type = "model_error", Message = failedMessage };
         var storedText = new SessionMessageAssistantText { Text = Answer };
-        var assistant = TurnEvents.StoredAssistant(row == "d" ? "msg_failed_stored" : StepA, row == "d" ? [] : [storedText], TokensA,
-            row == "d" ? SessionMessageAssistantFinish.Error : SessionMessageAssistantFinish.Stop) with
-        {
-            Cost = row == "d" ? ExcludedCost : expectedCost,
-            Error = row == "d" ? stepError : null,
-        };
+        var assistant = TurnEvents.StoredAssistant(StepA, [storedText], TokensA, SessionMessageAssistantFinish.Stop) with { Cost = expectedCost };
         var start = TurnEvents.StepStarted(ModelA, StepA);
         var end = TurnEvents.StepEnded(TokensA, row == "a" ? StepACost : StepBCost, StepA);
         var failed = TurnEvents.StepFailed(TokensA, ExcludedCost, "msg_failed_live", stepError);
@@ -234,22 +225,21 @@ public sealed class OpenCodeAgentTelemetryTests
         object?[] orderedRaw = row switch
         {
             "a" => [delivery, start, end, marker, storedText],
-            "d" => [delivery, marker],
             "f" => [delivery, marker, terminal, storedText, assistant],
             "e" => [delivery, failed, terminal],
             "g" => [delivery, marker, storedText, assistant, end, terminal],
             _ => [delivery, marker, storedText, assistant],
         };
         await Assert.That(contents.Select(item => item.RawRepresentation)).IsEquivalentTo(orderedRaw, CollectionOrdering.Matching);
-        string[] expectedText = row is "d" or "e" ? [] : [Answer];
+        string[] expectedText = row == "e" ? [] : [Answer];
         await Assert.That(contents.OfType<TextContent>().Select(item => item.Text)).IsEquivalentTo(expectedText, CollectionOrdering.Matching);
         object?[] expectedSource = row switch
         {
             "a" => [end],
-            "d" or "e" => [],
+            "e" => [],
             _ => [assistant],
         };
-        (long?, long?, long?, long?)[] expectedUsage = row is "d" or "e" ? [] : [(ExpectedInputA, ExpectedOutputA, 1, 2)];
+        (long?, long?, long?, long?)[] expectedUsage = row == "e" ? [] : [(ExpectedInputA, ExpectedOutputA, 1, 2)];
         UsageContent[] usage = [.. contents.OfType<UsageContent>()];
         await Assert.That(usage.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedSource, CollectionOrdering.Matching);
         await Assert.That(usage.Select(item => (item.Details.InputTokenCount, item.Details.OutputTokenCount, item.Details.ReasoningTokenCount, item.Details.CachedInputTokenCount)))

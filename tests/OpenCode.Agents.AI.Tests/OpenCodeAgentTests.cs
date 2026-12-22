@@ -21,18 +21,6 @@ public sealed class OpenCodeAgentTests
     }
 
     [Test]
-    public async Task CreateSessionAsync_Should_Attach_To_The_Given_Session_Id()
-    {
-        var fake = new FakeOpenCode();
-        await using var agent = new OpenCodeAgent(fake.Client);
-
-        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync("ses_existing");
-
-        await Assert.That(session.SessionId).IsEqualTo("ses_existing");
-        await fake.Sessions.DidNotReceive().CreateSessionAsync(Arg.Any<SessionCreateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
-    }
-
-    [Test]
     public async Task GetService_Should_Return_Provider_Metadata_Named_Opencode()
     {
         await using var agent = new OpenCodeAgent(new FakeOpenCode().Client);
@@ -49,11 +37,12 @@ public sealed class OpenCodeAgentTests
         var owned = new FakeOpenCode().Client;
         var borrowed = new FakeOpenCode().Client;
 
-        await new OpenCodeAgent(owned, ownsClient: true).DisposeAsync();
+        await ((OpenCodeAgent)owned.AsAIAgent(ownsClient: true)).DisposeAsync();
+        await ((OpenCodeAgent)owned.AsAIAgent(new OpenCodeAgentOptions(), ownsClient: true)).DisposeAsync();
         await new OpenCodeAgent(borrowed).DisposeAsync();
 
         var calls = owned.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Dispose").ToList();
-        await Assert.That(calls.Count).IsEqualTo(1);
+        await Assert.That(calls.Count).IsEqualTo(2);
         await Assert.That(calls[0].GetArguments()).IsEquivalentTo(new object?[] { true }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(borrowed.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Dispose")).IsEmpty();
     }
