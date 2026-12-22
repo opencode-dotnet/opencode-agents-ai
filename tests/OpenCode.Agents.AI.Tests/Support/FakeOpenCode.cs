@@ -138,6 +138,7 @@ internal sealed class FakeOpenCode
                     writer.TryWrite(item);
                 }
 
+                // The run reads the stored messages only after this answer.
                 StoredTurn(PromptId(request), sessionId, sent);
                 return Admission(request, admittedAt, sessionId);
             });
@@ -168,13 +169,20 @@ internal sealed class FakeOpenCode
         },
     };
 
-    /// <summary>Stores the prompt's ended turn with the text of its events, because a server stores a text before it sends its end.</summary>
-    public void StoredTurn(string promptId, string sessionId = SessionId, IReadOnlyList<IEvent>? sent = null) => _stored[sessionId] =
-    [
-        TurnEvents.StoredIdle("idle_stored", SessionMessageIdleOutcome.Succeeded),
-        .. TurnEvents.StoredAssistants(sent ?? [], sessionId).Reverse(),
-        TurnEvents.StoredUser(promptId),
-    ];
+    /// <summary>
+    /// Stores the prompt's turn as ended, with the text and the reasoning that its events carry: a server never stores a turn's end
+    /// without them. The end is always a success; a test that needs another one lists its own messages.
+    /// </summary>
+    public void StoredTurn(string promptId, string sessionId = SessionId, List<IEvent>? sent = null)
+    {
+        var delivery = sent?.FindIndex(item => item is SessionInboxDelivered delivered && delivered.Data.InboxId == promptId) ?? -1;
+        _stored[sessionId] =
+        [
+            TurnEvents.StoredIdle("idle_stored", SessionMessageIdleOutcome.Succeeded),
+            .. TurnEvents.StoredAssistants((sent ?? []).Skip(delivery + 1), sessionId).Reverse(),
+            TurnEvents.StoredUser(promptId),
+        ];
+    }
 
     private SessionMessageListResponse StoredMessages(string sessionId) => new()
     {

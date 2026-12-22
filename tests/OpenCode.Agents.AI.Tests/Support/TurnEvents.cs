@@ -135,19 +135,22 @@ internal static class TurnEvents
         };
 
     /// <summary>The messages in which a server has stored the text and the reasoning of these events, oldest first.</summary>
-    public static IEnumerable<SessionMessageAssistant> StoredAssistants(IReadOnlyList<IEvent> sent, string sessionId) => sent
-        .Select((string? Id, bool Reasoning, long Ordinal, string Delta) (item) => item switch
+    public static IEnumerable<SessionMessageAssistant> StoredAssistants(IEnumerable<IEvent> sent, string sessionId) => sent
+        .Select((string? Id, bool Reasoning, long Ordinal, string? Delta, string? Full) (item) => item switch
         {
-            SessionTextDelta { Data: var data } when data.SessionId == sessionId => (data.AssistantMessageId, false, data.Ordinal, data.Delta),
-            SessionReasoningDelta { Data: var data } when data.SessionId == sessionId => (data.AssistantMessageId, true, data.Ordinal, data.Delta),
+            SessionTextDelta { Data: var data } when data.SessionId == sessionId => (data.AssistantMessageId, false, data.Ordinal, data.Delta, null),
+            SessionTextEnded { Data: var data } when data.SessionId == sessionId => (data.AssistantMessageId, false, data.Ordinal, null, data.Text),
+            SessionReasoningDelta { Data: var data } when data.SessionId == sessionId => (data.AssistantMessageId, true, data.Ordinal, data.Delta, null),
+            SessionReasoningEnded { Data: var data } when data.SessionId == sessionId => (data.AssistantMessageId, true, data.Ordinal, null, data.Text),
             _ => default,
         })
-        .Where(delta => delta.Id is not null)
-        .GroupBy(delta => delta.Id, StringComparer.Ordinal)
-        .Select(message => StoredAssistant(message.Key!, [.. message.GroupBy(delta => (delta.Reasoning, delta.Ordinal), delta => delta.Delta)
-            .Select(ISessionMessageAssistantContent (part) => part.Key.Reasoning
-                ? new SessionMessageAssistantReasoning { Text = string.Concat(part) }
-                : new SessionMessageAssistantText { Text = string.Concat(part) })]));
+        .Where(item => item.Id is not null)
+        .GroupBy(item => item.Id, StringComparer.Ordinal)
+        .Select(message => StoredAssistant(message.Key!, [.. message.GroupBy(item => (item.Reasoning, item.Ordinal)).Select(ISessionMessageAssistantContent (part) =>
+        {
+            var text = part.LastOrDefault(item => item.Full is not null).Full ?? string.Concat(part.Select(item => item.Delta));
+            return part.Key.Reasoning ? new SessionMessageAssistantReasoning { Text = text } : new SessionMessageAssistantText { Text = text };
+        })]));
 
     public static SessionMessageIdle StoredIdle(string id, SessionMessageIdleOutcome outcome, SessionStructuredError? error = null) => new()
     {

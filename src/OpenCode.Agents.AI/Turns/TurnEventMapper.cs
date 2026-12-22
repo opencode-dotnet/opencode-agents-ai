@@ -92,9 +92,9 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
                 return Delta((false, data.AssistantMessageId, data.Ordinal), data.Delta);
             case SessionReasoningDelta { Data: var data }:
                 return Delta((true, data.AssistantMessageId, data.Ordinal), data.Delta);
-            case SessionTextEnded { Data: var data } when _recovering:
+            case SessionTextEnded { Data: var data }:
                 return Full((false, data.AssistantMessageId, data.Ordinal), data.Text);
-            case SessionReasoningEnded { Data: var data } when _recovering:
+            case SessionReasoningEnded { Data: var data }:
                 return Full((true, data.AssistantMessageId, data.Ordinal), data.Text);
             case SessionToolInputStarted { Data: var data }:
                 _toolNames[(data.AssistantMessageId, data.Id)] = Display(data.Name);

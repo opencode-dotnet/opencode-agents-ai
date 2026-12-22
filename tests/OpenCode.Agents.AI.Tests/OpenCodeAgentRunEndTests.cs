@@ -90,22 +90,83 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RunAsync_Should_Return_The_Answer_When_Only_An_Earlier_Turn_Failed(bool streamIsBehind)
+    [Arguments("before the first read")]
+    [Arguments("during the first read")]
+    [Arguments("never")]
+    public async Task RunAsync_Should_Return_The_Answer_When_Only_An_Earlier_Turn_Failed(string turnArrives)
     {
         var late = Channel.CreateUnbounded<IEvent>();
         _fake.Emit(TurnEvents.Failed("earlier turn"));
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()],
-            admittedAt: 1, events: streamIsBehind ? late.Writer : null);
-        // The run reads the stored messages before the stream has brought it any event of its own turn.
-        _fake.Session.When(session => session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
-            .Do(_ => { while (late.Reader.TryRead(out var item)) { _fake.Emit(item); } });
+            admittedAt: 1, events: turnArrives == "before the first read" ? null : late.Writer);
+        if (turnArrives == "during the first read") { ReleaseDuringTheFirstRead(late.Reader); }
         await using var agent = Agent();
 
         var response = await agent.RunAsync("hello");
 
         await Assert.That(response.Text).IsEqualTo("answer");
+    }
+
+    [Test]
+    public async Task RunAsync_Should_Count_A_Turn_Once_When_The_Stored_Messages_Have_It_Before_The_Stream()
+    {
+        var late = Channel.CreateUnbounded<IEvent>();
+        _fake.Emit(TurnEvents.Failed("earlier turn"));
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded(), TurnEvents.PermissionAsked("last")], admittedAt: 1, events: late.Writer);
+        ReleaseDuringTheFirstRead(late.Reader);
+        // The second check goes on once the run has taken the late events.
+        var waits = 0;
+#pragma warning disable OPENCODE001 // The SDK marks its wait for a session as experimental.
+        var idle = new ExperimentalSessionWaitResponse { Status = 204 };
+        var passed = new TaskCompletionSource<ExperimentalSessionWaitResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++waits > 1 ? passed.Task : Task.FromResult(idle));
+#pragma warning restore OPENCODE001
+        var reads = 0;
+        _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            ISessionMessageInfo[] first = [TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredUser(PromptId())];
+            // A whole turn ran while the second read was on its way, and the job that it started brings the answer.
+            ISessionMessageInfo[] second = [TurnEvents.StoredIdle("idle_second", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredNotice("notice"), .. first];
+            return Page(++reads switch
+            {
+                1 => first,
+                2 => second,
+                _ => [TurnEvents.StoredIdle("idle_third", SessionMessageIdleOutcome.Succeeded),
+                    TurnEvents.StoredAssistant("third", [new SessionMessageAssistantText { Text = "answer" }]), TurnEvents.StoredNotice("notice_third"), .. second],
+            });
+        });
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
+        {
+            OnPermissionRequest = (_, _) =>
+            {
+                passed.TrySetResult(idle);
+                return new(new SessionPermissionReplyRequest { Decision = PermissionReply.Once });
+            },
+        })
+        {
+            InboxGrace = TimeSpan.FromHours(1),
+        };
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("answer");
+    }
+
+    [Test]
+    public async Task RunStreamingAsync_Should_Return_Text_That_Only_Its_End_Carries_When_The_Turn_Fails()
+    {
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.TextStarted(), TurnEvents.TextEnded("half an answer"), TurnEvents.Failed("no credit")]);
+        await using var agent = Agent();
+        var text = new List<string>();
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var update in agent.RunStreamingAsync("hello")) { text.Add(update.Text); }
+        });
+
+        await Assert.That(failure?.Message).IsEqualTo("Session error: no credit");
+        await Assert.That(string.Concat(text)).IsEqualTo("half an answer");
     }
 
     [Test]
@@ -271,6 +332,11 @@ public sealed class OpenCodeAgentRunEndTests
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await agent.RunAsync("hello"));
         await Assert.That(failure?.Message).IsEqualTo(expected);
     }
+
+    /// <summary>The server is ahead of its stream: a turn's events reach the run only once it has asked for the stored messages.</summary>
+    private void ReleaseDuringTheFirstRead(ChannelReader<IEvent> late) =>
+        _fake.Session.When(session => session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(_ => { while (late.TryRead(out var item)) { _fake.Emit(item); } });
 
     private void QueuedInbox() =>
         _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

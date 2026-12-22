@@ -43,7 +43,7 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
         }
         // The prompt is still queued.
         var end = messages.OfType<SessionMessageIdle>().FirstOrDefault(idle => idle.Time.Created >= prompt.AdmittedAt);
-        return new(false, false, 0, 0, false, [], end is null ? null : TurnOutcome.FailureBeforeDelivery(end));
+        return new(false, false, 0, 0, [], false, [], end is null ? null : TurnOutcome.FailureBeforeDelivery(end));
     }
 
     private TurnRefreshResult Reconcile(List<ISessionMessageInfo> messages)
@@ -53,12 +53,17 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
         var open = false;
         var openedAt = 0d;
         var ended = 0;
+        var taken = new List<string>();
         var originalFailed = false;
         Exception? failure = null;
         var selected = new List<ISessionMessageInfo>();
         foreach (var message in messages)
         {
-            if (!open && OpenedAt(message) is { } created) { (open, openedAt) = (true, created); }
+            if (Opener(message) is { } opener)
+            {
+                taken.Add(opener.Id);
+                if (!open) { (open, openedAt) = (true, opener.Created); }
+            }
             if (!open) { continue; }
             selected.Add(message);
             if (message.Type != "idle") { continue; }
@@ -66,13 +71,13 @@ internal sealed class TurnRefresh(OpenCodeClient client, RunPrompt prompt,
             failure ??= TurnOutcome.Failure(message);
             originalFailed |= ended++ == 0 && failure is not null;
         }
-        return new(true, open, openedAt, ended, originalFailed, mapper.Reconcile(selected), failure);
+        return new(true, open, openedAt, ended, taken, originalFailed, mapper.Reconcile(selected), failure);
     }
 
-    private double? OpenedAt(ISessionMessageInfo message) => message switch
+    private (string Id, double Created)? Opener(ISessionMessageInfo message) => message switch
     {
-        SessionMessageUser user when user.Id == prompt.Id => user.Time.Created,
-        SessionMessageSynthetic notice when BackgroundNotice.Is(notice) => notice.Time.Created,
+        SessionMessageUser user when user.Id == prompt.Id => (user.Id, user.Time.Created),
+        SessionMessageSynthetic notice when BackgroundNotice.Is(notice) => (notice.Id, notice.Time.Created),
         _ => null,
     };
 }
