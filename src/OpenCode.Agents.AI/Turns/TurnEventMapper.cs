@@ -19,6 +19,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
     private readonly HashSet<(string MessageId, string CallId)> _calls = [];
     private readonly HashSet<(string MessageId, string CallId)> _results = [];
     private readonly HashSet<string> _usage = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _finished = new(StringComparer.Ordinal);
     private bool _recovering;
 
     public void BeginRecovery()
@@ -30,25 +31,23 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
     public AgentResponseUpdate Map(IEvent current)
     {
         var origin = EventOrigin.Of(current);
-        var content = Content(current);
-        var update = Update(content ?? new AIContent(), current, origin.MessageId, origin.Created);
-        // MAF keeps the last reason it sees, so an event that comes again must not bring its reason again.
-        if (content is UsageContent)
+        var update = Update(Content(current) ?? new AIContent(), current, origin.MessageId, origin.Created);
+        update.FinishReason = current switch
         {
-            update.FinishReason = Reason(current switch
-            {
-                SessionStepEnded ended => ended.Data.Finish.Value,
-                SessionStepFailed failed => failed.Data.Finish,
-                _ => null,
-            });
-        }
+            SessionStepEnded { Data: var data } => Reason(data.AssistantMessageId, data.Finish.Value),
+            // The event names only a filtered answer. OpenCode stores "error" for every other failed step.
+            SessionStepFailed { Data: var data } => Reason(data.AssistantMessageId, data.Finish ?? SessionStepEndedDataFinish.Values.Error),
+            _ => null,
+        };
         return update;
     }
 
     public IReadOnlyList<AgentResponseUpdate> Reconcile(IReadOnlyList<ISessionMessageInfo> messages)
     {
         var updates = new List<AgentResponseUpdate>();
-        foreach (var assistant in messages.OfType<SessionMessageAssistant>())
+        var assistants = messages.OfType<SessionMessageAssistant>().ToArray();
+        var last = assistants.LastOrDefault(assistant => assistant.Finish is not null);
+        foreach (var assistant in assistants)
         {
             long textOrdinal = 0;
             long reasoningOrdinal = 0;
@@ -67,9 +66,13 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
                         break;
                 }
             }
-            if (assistant.Finish is { } finish && assistant.Tokens is { } tokens)
+            if (assistant.Finish is { } finish)
             {
-                Add(Usage(assistant.Id, tokens, assistant.Cost), assistant, Reason(finish.Value));
+                var usage = assistant.Tokens is { } tokens ? Usage(assistant.Id, tokens, assistant.Cost) : null;
+                var reason = Reason(assistant.Id, finish.Value);
+                // The response may already have the reason of a later step.
+                if (!ReferenceEquals(assistant, last)) { reason = null; }
+                Add(usage ?? (reason is null ? null : new AIContent()), assistant, reason);
             }
 
             void Add(AIContent? content, object raw, ChatFinishReason? reason = null)
@@ -220,14 +223,20 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
         };
     }
 
-    /// <summary>Why a model step ended: two of OpenCode's words are spelled differently in the framework.</summary>
-    private static ChatFinishReason? Reason(string? finish) => finish switch
+    /// <summary>
+    /// Why a model step ended, once for each step: MAF keeps the last reason that it sees, so a step that comes again must not
+    /// bring its reason again. Two of OpenCode's words are spelled differently in the framework.
+    /// </summary>
+    private ChatFinishReason? Reason(string messageId, string finish)
     {
-        null or "" => null,
-        SessionStepEndedDataFinish.Values.ToolCalls => ChatFinishReason.ToolCalls,
-        SessionStepEndedDataFinish.Values.ContentFilter => ChatFinishReason.ContentFilter,
-        _ => new ChatFinishReason(finish),
-    };
+        if (!_finished.Add(messageId) || string.IsNullOrWhiteSpace(finish)) { return null; }
+        return finish switch
+        {
+            SessionStepEndedDataFinish.Values.ToolCalls => ChatFinishReason.ToolCalls,
+            SessionStepEndedDataFinish.Values.ContentFilter => ChatFinishReason.ContentFilter,
+            _ => new ChatFinishReason(finish),
+        };
+    }
 
     private static long Count(double tokens) => (long)Math.Round(tokens, MidpointRounding.AwayFromZero);
 

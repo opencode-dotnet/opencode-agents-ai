@@ -549,14 +549,17 @@ public sealed class OpenCodeAgentRunTests
     }
 
     [Test]
-    public async Task RunAsync_Should_Refuse_A_Continuation_Token()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Refuse_A_Continuation_Token(bool streaming)
     {
         await using var agent = new OpenCodeAgent(_fake.Client);
 #pragma warning disable MEAI001 // MAF marks its continuation tokens as experimental.
         var options = new AgentRunOptions { ContinuationToken = ResponseContinuationToken.FromBytes(new byte[] { 1 }) };
 #pragma warning restore MEAI001
 
-        var error = await Assert.ThrowsAsync<NotSupportedException>(async () => await agent.RunAsync(options: options));
+        var error = await Assert.ThrowsAsync<NotSupportedException>(async () =>
+            _ = streaming ? await agent.RunStreamingAsync(options: options).ToAgentResponseAsync() : await agent.RunAsync(options: options));
 
         await Assert.That(error?.Message).Contains("never gives a continuation token");
         await Assert.That(_fake.Sessions.ReceivedCalls()).IsEmpty();

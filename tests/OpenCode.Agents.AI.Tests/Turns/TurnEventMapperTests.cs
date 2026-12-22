@@ -345,7 +345,8 @@ public sealed class TurnEventMapperTests
     [Arguments("content-filter", "content_filter")]
     [Arguments("error", "error")]
     [Arguments("unknown", "unknown")] // Without it, the response would keep the reason of an earlier step.
-    public async Task Map_Should_Give_The_Steps_Finish_Reason_In_The_Frameworks_Words(string reported, string expected)
+    [Arguments(" ", null)]
+    public async Task Map_Should_Give_The_Steps_Finish_Reason_In_The_Frameworks_Words(string reported, string? expected)
     {
         var ended = (SessionStepEnded)TurnEvents.StepEnded(1, 1, 0, 0, 0);
 
@@ -355,14 +356,34 @@ public sealed class TurnEventMapperTests
     }
 
     [Test]
-    public async Task Map_Should_Give_The_Finish_Reason_Of_A_Failed_Step()
+    [Arguments("content-filter", true, "content_filter")]
+    [Arguments(null, true, "error")]
+    [Arguments(null, false, "error")]
+    public async Task Map_Should_Give_The_Finish_Reason_Of_A_Failed_Step(string? reported, bool answered, string expected)
     {
         var failed = TurnEvents.StepFailed(new TokenUsageInfo { Input = 1, Output = 1, Reasoning = 0, Cache = new TokenUsageInfoCache { Read = 0, Write = 0 } },
-            0, "msg_assistant", new SessionStructuredError { Type = "content-filter", Message = "Refused." });
+            0, "msg_assistant", new SessionStructuredError { Type = "aborted", Message = "Stopped." });
 
-        var update = _mapper.Map(failed with { Data = failed.Data with { Finish = "content-filter" } });
+        var update = _mapper.Map(failed with { Data = failed.Data with { Finish = reported, Tokens = answered ? failed.Data.Tokens : null } });
 
-        await Assert.That(update.FinishReason).IsEqualTo(ChatFinishReason.ContentFilter);
+        await Assert.That(update.FinishReason?.Value).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(false, "error")]
+    [Arguments(true, null)] // The response already has the reason of the last step, and the lost one before it must not replace that.
+    public async Task Reconcile_Should_Give_The_Finish_Reason_Of_The_Last_Step_Only(bool lastSeen, string? expected)
+    {
+        var lost = TurnEvents.StoredAssistant("msg_lost", [], new TokenUsageInfo { Input = 1, Output = 1, Reasoning = 0, Cache = new TokenUsageInfoCache { Read = 0, Write = 0 } }, SessionMessageAssistantFinish.ToolCalls);
+        var interrupted = lost with { Id = "msg_assistant", Tokens = null, Finish = SessionMessageAssistantFinish.Error };
+        if (lastSeen) { _mapper.Map(TurnEvents.StepEnded(1, 1, 0, 0, 0)); }
+
+        var updates = _mapper.Reconcile([lost, interrupted]);
+
+        await Assert.That(updates[0].Contents.Single()).IsTypeOf<UsageContent>();
+        await Assert.That(updates[0].FinishReason).IsNull();
+        await Assert.That(updates.Skip(1).SingleOrDefault()?.FinishReason?.Value).IsEqualTo(expected);
+        await Assert.That(_mapper.Reconcile([lost, interrupted])).IsEmpty();
     }
 
     [Test]
@@ -374,7 +395,7 @@ public sealed class TurnEventMapperTests
         var a2 = a1 with { Id = "a2" };
         _mapper.BeginRecovery();
 
-        var updates = _mapper.Reconcile([a1, a2, a1 with { Id = "unfinished", Finish = null }, a1 with { Id = "no-tokens", Tokens = null }]);
+        var updates = _mapper.Reconcile([a1, a1 with { Id = "unfinished", Finish = null }, a1 with { Id = "no-tokens", Tokens = null }, a2]);
         var content = (UsageContent)updates.Single().Contents.Single();
 
         (string Field, long? Count)[] counts =
