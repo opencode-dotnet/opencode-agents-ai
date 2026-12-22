@@ -66,6 +66,10 @@ cannot miss it.
 - Only jobs that started after the server admitted the prompt count, in the session and its
   subagents. Only the sessions of those jobs count when the run looks for queued messages and running
   sessions: an older subagent can itself be waiting for this run.
+- A subagent reports each time it becomes idle, and it can work again after its report, for example when
+  its own background shell ends. No job names it then. The run therefore learns the sessions of its
+  subagents from the job events of the whole turn, also of jobs that end before the first check. The CLI
+  learns them only from the job list and loses the answer that follows such a late report.
 - A persistent shell does not hold the run and is not stopped. It is meant for the session's next
   turns. The CLI does not wait for it either, but stops it because its own process ends.
 - A queued message starts its turn within moments. One that was queued without waking the session
@@ -125,6 +129,8 @@ Limits:
   meantime. It also holds back a prompt that another client has queued, until something wakes the session.
 - OpenCode stops everything that a cancelled subagent has running, its older jobs and persistent shells
   included.
+- A subagent that works again after its report has no job, so it is not stopped. It finishes that round,
+  and its report starts another turn in the session. The CLI does not find it either.
 - A job that starts while the interrupt still takes effect can be missed. The CLI follows the session
   until it is quiet; here the caller gets control back.
 
@@ -330,8 +336,11 @@ Each run sets it, because another agent can have used the session in between. An
 The SDK reconnects by itself, and a second `server.connected` tells the run that events may be missing.
 The CLI ends there; the run goes on, because the gap would lose the answer.
 
-- The run answers the requests and forms that are pending at the session's location, then reads the
-  stored messages back to its prompt and follows them by the same rules as live events.
+- The run answers the requests and forms that are pending at the session's location. It then reads the
+  session's inbox and after that the stored messages back to its prompt, and follows them by the same
+  rules as live events. A message moves from the inbox to the stored messages in one step, so this order
+  cannot miss it. A notice that waits in the inbox opens the response when it is delivered, also when the
+  event that announced it was lost.
 - A part that was open during the gap comes as a whole when it ends; a part that starts afterwards
   streams normally. Nothing comes twice. When the stored text does not continue what was already
   returned, for example after a retried step, the rest is left out, as in the CLI.
@@ -383,7 +392,7 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | A question is cancelled with feedback, any other form fails the run | CLI 115–141 | Same, without forms that belong to no session |
 | A rejection also settles the other requests of the same step | `core/src/permission.ts` 405–427 | OpenCode does it; a reply that comes later is ignored |
 | Work belongs to the run when it started after the admission | CLI 185–201 | Same |
-| Jobs, then queued messages, then running sessions; only sessions of the run's jobs | CLI 182–210 | Same, plus the two seconds for a queued message |
+| Jobs, then queued messages, then running sessions; only sessions of the run's jobs | CLI 182–210 | Same, plus the two seconds for a queued message, and a subagent is also known from its job's events |
 | Persistent shells do not hold the run | CLI 194–197 | Same, and they are not stopped |
 | Subagents always run in the background and announce their end | `core/src/tool/plugin/subagent.ts` 26–62 | The run follows them |
 | The end of a session is noted before the check reads anything | CLI 165–172, 258, 269 | Same; an end in a session that is not known yet repeats a check that is about to run |
