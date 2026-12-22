@@ -196,15 +196,37 @@ Limits:
 
 ## Forms and questions
 
-Nobody is there to fill in a form, so the run does what the CLI does, for the same sessions as above:
+`OnFormRequest` answers the forms of the same sessions as above. It gets OpenCode's form and returns the SDK's
+answer. Copilot has two callbacks for this, for a question and for a form; OpenCode has one form for both.
+
+- Each form goes to the callback once, one after another, and not when another client was faster.
+- `null` means that nobody answers. The run cancels the form and goes on: the model reads that nobody answered
+  its question, and a tool or an MCP server deals with a cancelled form itself.
+- OpenCode checks the answer. When it refuses it, the run cancels the form and fails with OpenCode's text. The
+  callback is not asked again, because that could go on forever.
+- OpenCode does not fill in the default of a field, and a field whose condition is false must not be answered.
+- When the callback throws or is cancelled, the run cancels the form and throws the callback's exception.
+
+Without a callback the run does what the CLI does:
 
 - A question of the agent is cancelled with a message, and the model goes on without an answer.
 - Any other form is cancelled and fails the run, also when another client answered it first. The run then
   [stops early](#when-a-run-stops-early); the CLI first waits until the session is idle.
 
-Limit: a form that belongs to no session, such as an MCP server's own request for input, can come from
-any client's work. The run leaves it alone and waits until it is answered or the caller cancels. The CLI
-cancels it only on a server that it started itself.
+**A form of an MCP server** belongs to no session. OpenCode names the server and the directory, but not the call
+that caused it (`core/src/mcp/index.ts`). The run therefore asks the server when such a form comes: the callback
+gets it only while a session of this run, in the form's directory, calls a tool of that MCP server or runs a
+script (Code Mode), which can call every server.
+
+Limits:
+
+- Two runs that call the same MCP server in the same directory at the same moment both get the form. The first
+  answer counts.
+- Without a callback, or when the form is not this run's, the run leaves the form alone and waits until somebody
+  answers it or the caller cancels. The CLI cancels it only on a server that it started itself.
+- The run reads no events while the callback runs. It does not notice that another client has answered
+  meanwhile, and the callback's late answer is ignored.
+- OpenCode's subagents may not ask questions unless a permission rule allows `question`.
 
 ## The session's configuration
 

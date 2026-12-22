@@ -216,10 +216,32 @@ returns no reply, the agent rejects the request and the run throws your exceptio
 
 ### Questions and forms
 
-When the agent asks the user a question, the run cancels it with an explanation and the model goes
-on without an answer. Any other request for input, such as a sign-in form, is cancelled and fails
-the run. An MCP server's own form can belong to no session; the run leaves it to other clients and
-waits for it.
+Set `OnFormRequest` to answer when the agent asks a question, or when an MCP server or a tool needs input:
+
+```csharp
+var options = new OpenCodeAgentOptions
+{
+    OnFormRequest = (form, token) =>
+    {
+        var answer = new Dictionary<string, FormValue>();
+        foreach (var question in form.Fields.OfType<FormStringField>())
+        {
+            Console.Write($"{question.Description ?? question.Title}: ");
+            answer[question.Key] = FormValue.FromText(Console.ReadLine() ?? "");
+        }
+
+        return ValueTask.FromResult<SessionFormReplyRequest?>(new SessionFormReplyRequest { Answer = answer });
+    },
+};
+```
+
+A form can also have numbers, yes-or-no fields, several choices and links that the user has to open. Return
+`null` when nobody answers: the run cancels the form and goes on. OpenCode checks the answer, and the run fails
+when it refuses it. Fill in a field's `Default` yourself.
+
+Without the callback, a question is cancelled with an explanation and the model goes on without an answer. Any
+other request for input is cancelled and fails the run. Only an MCP server's own form is then left to other
+clients, and the run waits for it.
 
 ### Show an image that a tool returned
 
