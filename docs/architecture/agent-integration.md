@@ -114,8 +114,8 @@ session would go on working unattended.
 1. It takes the prompt back from the queue. If the session never took the prompt, that is all: the
    running turn belongs to someone else.
 2. It interrupts the session's turn.
-3. It cancels the subagents, scripts and shells that the run started, except persistent shells, and
-   asks OpenCode not to announce it: a notice would start a new turn.
+3. It cancels the subagents, scripts, shells, image jobs and video jobs that the run started, except
+   persistent shells, and asks OpenCode not to announce it: a notice would start a new turn.
 4. OpenCode announces a subagent that was working all the same, and a subagent that works again after its
    report has no job that could be cancelled. So the run also interrupts every subagent that is still
    active, and then the session that its report has woken, until none of them is. It interrupts again as
@@ -133,9 +133,8 @@ server takes only afterwards.
 
 Limits:
 
-- The run does not cancel an image or video job, and neither does the CLI. OpenCode's API can, so this is a
-  gap here ([#25](https://github.com/opencode-dotnet/opencode-agents-ai/issues/25)): the job goes on, and
-  its notice wakes the session.
+- The model's provider can still charge for an image or a video that it has started. `opencode run` leaves
+  these jobs running; in OpenCode's terminal UI the user can cancel them, through the same API.
 - An interrupt goes to the session, so it can also hit a turn that another client started there in the
   meantime. It also holds back a prompt that another client has queued, until something wakes the session.
   While the run stops its subagents, it interrupts whatever starts in its session, also another client's

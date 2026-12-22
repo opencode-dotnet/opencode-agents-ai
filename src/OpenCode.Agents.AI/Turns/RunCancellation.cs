@@ -33,7 +33,7 @@ internal sealed class RunCancellation(OpenCodeClient client, RunPrompt prompt, T
         var listed = await AttemptAsync(() => client.Experimental.ListJobsAsync(
             new ExperimentalJobListRequest { SessionId = prompt.SessionId, Descendants = true }, cancellationToken: token)).ConfigureAwait(false);
         var jobs = listed?.Jobs.Where(job => job.Time?.Started >= since).ToArray() ?? [];
-        var started = jobs.Where(job => job.Status == JobStatus.Running && job is JobSubagent or JobCodeMode or JobShell { Persistent: not true });
+        var started = jobs.Where(job => job.Status == JobStatus.Running && job is JobSubagent or JobCodeMode or JobImage or JobVideo or JobShell { Persistent: not true });
         // Quiet: a notice of the cancellation would start a new turn. OpenCode announces a subagent that was working all the same.
         await Task.WhenAll(started.Select(job => AttemptAsync(() => client.Experimental.CancelJobAsync(
             job.Id!, new ExperimentalJobCancelRequest { Quiet = true }, cancellationToken: token)))).ConfigureAwait(false); // These kinds always have an id.
