@@ -83,6 +83,8 @@ internal sealed class FakeOpenCode
             .Returns(new SessionResponse { Status = 200, Session = SessionInfo(sessionId, parentId, directory) });
         client.ReplyToPermissionAsync(Arg.Any<string>(), Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionPermissionReplyResponse { Status = 204 });
+        client.GetPermissionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(call => new SessionPermissionResponse { Status = 200, Permission = TurnEvents.PendingPermission(call.Arg<string>(), sessionId) });
         client.ListRequestsAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionPermissionListResponse { Status = 200, Requests = [] });
         client.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

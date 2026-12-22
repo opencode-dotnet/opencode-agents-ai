@@ -134,13 +134,13 @@ message, so the model continues without the action
 
 - One server carries the requests of all its clients. The run answers only those of its own session
   and of that session's subagents, whichever prompt caused them. When it cannot look up whose session
-  it is, it does not answer, and looks again at that session's next request or after a reconnect, as
-  the CLI does.
+  it is, it does not answer, and looks again at that session's next request or after a reconnect. The
+  CLI looks once.
 - Each request goes to the callback once and one after the other, also after a reconnect. The CLI
   answers the requests that it finds pending in parallel.
 - The callback's reply goes to OpenCode unchanged. A rejection without a message stops the turn; a
   message lets the model continue. OpenCode applies a rejection also to the other open requests of
-  the same step.
+  the same step, and the callback does not get those any more.
 - When the callback throws, is cancelled or returns nothing, the run rejects the request and throws
   the callback's exception. A cancelled run does not wait for the callback.
 - The run reads no events while the callback runs, so it notices only afterwards that the server is gone.
@@ -231,6 +231,8 @@ Limits:
 - OpenCode gives a function ten minutes.
 - A session in an OpenCode workspace does not get the functions, because the SDK's connection names only the
   directory. The run then fails after ten seconds.
+- When the model moves the session to another directory, which OpenCode offers for worktrees, the functions
+  are gone until the next run.
 - Two runs in one session at the same time share the instructions, the callbacks and, from the newest
   connection, the functions. Agents that differ in these need their own sessions, or one run after the
   other.

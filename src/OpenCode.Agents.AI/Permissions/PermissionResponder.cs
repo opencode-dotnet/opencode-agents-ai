@@ -54,6 +54,7 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Reject, Message = NoHandlerMessage };
         if (onPermissionRequest is not null)
         {
+            if (!await IsPendingAsync(request, cancellationToken).ConfigureAwait(false)) { return; }
             try
             {
                 // A callback that waits for a person, even one that blocks its thread, need not notice that the run was cancelled. Its late answer counts no more.
@@ -80,6 +81,15 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
         }
 
         await ReplyAsync(request, reply, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>A rejection also settles the other requests of its step, and nobody should be asked about those again.</summary>
+    private async ValueTask<bool> IsPendingAsync(PermissionRequest request, CancellationToken cancellationToken)
+    {
+        var response = await sessions.GetSessionClient(request.SessionId)
+            .GetPermissionAsync(request.Id, OpenCodeRequestOptions.NoThrow, cancellationToken).ConfigureAwait(false);
+        response.EnsureSettled($"lookup of permission request '{request.Id}'");
+        return !response.IsError;
     }
 
     private async ValueTask ReplyAsync(PermissionRequest request, SessionPermissionReplyRequest reply, CancellationToken cancellationToken)

@@ -110,8 +110,10 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
     [Test]
     [Arguments(null, false)]
-    [Arguments("*", false)]
-    [Arguments(Prefix + "_get_weather", true)]
+    [Arguments("*=allow", false)]
+    [Arguments("*_get_weather=ask", false)]
+    [Arguments("*_get_weather=ask?", true)]
+    [Arguments("*_get_weather=allow", true)]
     public async Task Function_Should_Not_Run_Without_Approval_In_A_Subagent_From_An_Earlier_Run(string? rule, bool expected)
     {
         var child = _fake.AddSession("ses_child", FakeOpenCode.SessionId);
@@ -120,7 +122,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
             Status = 200,
             Session = FakeOpenCode.SessionInfo("ses_child", FakeOpenCode.SessionId) with
             {
-                Permissions = rule is null ? null : [new PermissionRule { Action = rule, Resource = "*", Effect = PermissionEffect.Allow }],
+                Permissions = Rules(rule),
             },
         });
 
@@ -301,14 +303,16 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     };
 
     /// <summary>Rules as <c>action=effect</c>, for every resource, or with a <c>?</c> after them for that resource.</summary>
+    private static PermissionRule[]? Rules(string? rules) => rules?.Split(' ').Select(rule => rule.Split('=')).Select(parts =>
+        new PermissionRule { Action = parts[0], Resource = parts[1] is [.., '?'] ? "?" : "*", Effect = new PermissionEffect(parts[1].TrimEnd('?')) }).ToArray();
+
     private void ExistingRules(string? existing) =>
         _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(new SessionResponse
         {
             Status = 200,
             Session = FakeOpenCode.SessionInfo(FakeOpenCode.SessionId, parentId: null) with
             {
-                Permissions = existing?.Split(' ').Select(rule => rule.Split('=')).Select(parts =>
-                    new PermissionRule { Action = parts[0], Resource = parts[1] is [.., '?'] ? "?" : "*", Effect = new PermissionEffect(parts[1].TrimEnd('?')) }).ToArray(),
+                Permissions = Rules(existing),
             },
         });
 

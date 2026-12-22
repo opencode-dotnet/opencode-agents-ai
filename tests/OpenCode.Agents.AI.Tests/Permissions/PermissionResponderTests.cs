@@ -53,6 +53,20 @@ public sealed class PermissionResponderTests
     }
 
     [Test]
+    public async Task RespondAsync_Should_Not_Ask_About_A_Request_That_Is_Settled()
+    {
+        _fake.Session.GetPermissionAsync("per_1", OpenCodeRequestOptions.NoThrow, Arg.Any<CancellationToken>())
+            .Returns(new SessionPermissionResponse { IsError = true, Status = 404, Permission = null!, Error = new PermissionNotFoundError { RequestId = "per_1", Message = "gone" } });
+        var asked = false;
+        var responder = _fake.Responder((_, _) => { asked = true; return new(Reply("absent")); });
+
+        await responder.RespondAsync(Request(), CancellationToken.None);
+
+        await Assert.That(asked).IsFalse();
+        await Assert.That(Replies(_fake.Session)).IsEmpty();
+    }
+
+    [Test]
     public async Task RespondAsync_Should_Reject_Then_Rethrow_When_The_Callback_Throws()
     {
         var request = Request(sessionId: "ses_child");

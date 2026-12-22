@@ -58,8 +58,9 @@ internal sealed class AgentTools
     /// <summary>Whether the model calls the functions through a script, because the application wants it so.</summary>
     public static bool UsesCodeMode(IReadOnlyList<PermissionRule> rules) => DecidingRule(rules, CodeModeAction)?.Effect != PermissionEffect.Deny;
 
-    /// <summary>Whether a session's rules make OpenCode ask before it runs the function, or say on purpose that it need not.</summary>
-    public static bool IsDecided(string sessionId, string name, IReadOnlyList<PermissionRule> rules) => DecidingRule(rules, OfferedName(sessionId, name)) is not null;
+    /// <summary>Whether a session's rules make OpenCode always ask before it runs the function, or say on purpose that it need not.</summary>
+    public static bool IsDecided(string sessionId, string name, IReadOnlyList<PermissionRule> rules) =>
+        DecidingRule(rules, OfferedName(sessionId, name)) is { } own && (own.Effect != PermissionEffect.Ask || own.Resource == AlwaysAsks);
 
     public static string OfferedName(string sessionId, string name) => $"{ConnectionName(sessionId)}_{name}";
 
