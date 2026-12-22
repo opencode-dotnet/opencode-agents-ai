@@ -206,6 +206,9 @@ var options = new OpenCodeAgentOptions
 await using var agent = new OpenCodeAgent(client, options, ownsClient: true);
 ```
 
+The sample [Permission prompt](https://github.com/opencode-dotnet/opencode-agents-ai/tree/master/playground/OpenCode.Agents.AI.Playground.PermissionPrompt)
+asks in the console before a shell command runs.
+
 The callback gets the requests of the session and of its subagents, one after the other and each
 request once. Your reply goes to OpenCode unchanged. A rejection without a message stops the turn;
 with a message the model continues without the action. If your callback throws, is cancelled or

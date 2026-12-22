@@ -27,7 +27,7 @@ same for OpenCode. This file owns the state of each feature; the roadmap only li
 | 17 | An `ILoggerFactory` parameter | Proven | `RunAsync_Should_Complete_The_Sessions_Rules`, `RunAsync_Should_Warn_And_Go_On_When_An_Mcp_Server_Is_Not_Usable` |
 | 18 | `AgentRunOptions` are ignored, `ResponseFormat` included | Proven | `RunAsync_Should_Queue_The_Messages_Text_Whatever_The_Run_Options_Say`. A `ContinuationToken` is refused, where Microsoft's provider ignores it: `RunAsync_Should_Refuse_A_Continuation_Token` |
 | 19 | The package brings the vendor's command-line program into the build output | Planned | |
-| 20 | Two short samples: a permission prompt, and an own model endpoint and key | Planned | |
+| 20 | Two short samples: a permission prompt, and an own model endpoint and key | Partly: the sample for the endpoint is missing, together with row 15 | `playground/OpenCode.Agents.AI.Playground.PermissionPrompt`; real server 2026-12-22: approved and declined |
 | 21 | A `JsonSerializerOptions` parameter | Dropped 2026-12-22: it would do nothing here | Microsoft's provider uses it only to read a tool call's arguments into a dictionary. The OpenCode SDK already has them as a dictionary, and a function's result follows the function's own options |
 
 How OpenCode meets a row is in `agent-integration.md`: when a turn ends, what happens without a
