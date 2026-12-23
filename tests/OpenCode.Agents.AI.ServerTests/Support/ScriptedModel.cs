@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Specialized;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -28,8 +29,14 @@ internal sealed class ScriptedModel : IAsyncDisposable
 
     public Uri Address { get; }
 
+    /// <summary>An endpoint that only looks at the requests, whatever their protocol is.</summary>
+    public bool Refuses { get; init; }
+
     /// <summary>All that the model got to read.</summary>
     public ConcurrentQueue<string> Requests { get; } = new();
+
+    /// <summary>The headers of each request, in the same order.</summary>
+    public ConcurrentQueue<NameValueCollection> Headers { get; } = new();
 
     public async ValueTask DisposeAsync()
     {
@@ -76,6 +83,14 @@ internal sealed class ScriptedModel : IAsyncDisposable
         using var reader = new StreamReader(context.Request.InputStream);
         var request = await reader.ReadToEndAsync();
         Requests.Enqueue(request);
+        Headers.Enqueue(context.Request.Headers);
+        if (Refuses)
+        {
+            context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+            context.Response.Close();
+            return;
+        }
+
         var sent = JsonNode.Parse(request)!; // OpenCode sends an object with the messages.
         var calls = NextCalls(sent["messages"]!.AsArray(), [.. (sent["tools"]?.AsArray() ?? []).Select(tool => (string?)tool?["function"]?["name"] ?? "")]);
         if (calls is [{ } call, ..] && (string?)call["function"]?["name"] == Script.Failure.Tool)

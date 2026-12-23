@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace OpenCode.Agents.AI.Bridge;
 
@@ -18,4 +19,9 @@ internal sealed record HookAnswer
     public string? Effect { get; init; }
 
     public string? Message { get; init; }
+
+    [JsonPropertyName("baseURL")]
+    public string? BaseUrl { get; init; }
+
+    public IReadOnlyDictionary<string, string>? Headers { get; init; }
 }

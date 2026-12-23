@@ -379,9 +379,14 @@ public sealed class OpenCodeAgentRunEndTests
     {
         var bridge = new FakeBridge();
         _fake.Client.Rpc.Returns(bridge.Rpc);
-        _fake.OnPrompt(prompt => prompt.Skills is [{ } proof] && proof.Id == $"opencode-agents-ai-bridge-1-{bridge.Registered?.GetProperty("registration").GetString()}"
-            ? throw new OpenCodeApiException("no skill", 400, new InvalidRequestError { Message = "Skill not found", Field = "skills" }, null)
-            : [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()]);
+        _fake.OnPrompt(prompt =>
+        {
+            // The bridge does not have to answer any more: the caller gets the refusal all the same.
+            bridge.Without.Add("test-directory");
+            return prompt.Skills is [{ } proof] && proof.Id == $"opencode-agents-ai-bridge-1-{bridge.Registered?.GetProperty("registration").GetString()}"
+                ? throw new OpenCodeApiException("no skill", 400, new InvalidRequestError { Message = "Skill not found", Field = "skills" }, null)
+                : [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()];
+        });
         await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Hooks = hooks ? new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default } : null });
 
         if (hooks) { await AssertRunFailsAsync(agent, HookConnection.ElsewhereText); }

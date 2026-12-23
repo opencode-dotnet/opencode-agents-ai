@@ -8,6 +8,7 @@
     <File Path="nuget.config" />
   </Folder>
   <Folder Name="/playground/">
+    <Project Path="playground/OpenCode.Agents.AI.Playground.OwnEndpoint/OpenCode.Agents.AI.Playground.OwnEndpoint.csproj" />
     <Project Path="playground/OpenCode.Agents.AI.Playground.PermissionPrompt/OpenCode.Agents.AI.Playground.PermissionPrompt.csproj" />
   </Folder>
   <Folder Name="/src/">

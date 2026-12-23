@@ -4,12 +4,13 @@ namespace OpenCode.Agents.AI;
 /// <remarks>
 /// <para>They run for the session of a run and for its subagents, while the run lasts. They need this package's bridge in the server.</para>
 /// <para>
-/// When the application is gone, the session's tools are refused until it runs there again. So give the agent sessions of its own, not one
-/// that people also use by hand. Without the application, a fork of the session has no hooks.
+/// When the application is gone, the session stays refused for exactly the things that its hooks were asked about, until it runs there again:
+/// tools, or requests to a model. So give the agent sessions of its own, not one that people also use by hand. A fork of the session has no
+/// hooks. When a turn fails, the run also stops its background jobs.
 /// </para>
 /// <para>
 /// They are not asked in other sessions, which the model can create or prompt, in automations, for what a command prints in the background,
-/// and after the session was moved to a directory without the bridge. A plugin or a configuration in the project can switch them off.
+/// and after the session was moved to a directory without the bridge; the run then fails, but a request can go out before that. A plugin or a configuration in the project can switch them off.
 /// So what the agent must never do belongs into <see cref="OpenCodeAgentOptions.Permissions"/>: OpenCode enforces these rules itself. Neither
 /// is a sandbox.
 /// </para>
@@ -44,4 +45,11 @@ public sealed class OpenCodeHooks
     /// <summary>Gets or sets the hook that decides a permission. OpenCode does not ask it when a rule of its configuration denies the action.</summary>
     /// <remarks>An exception denies the action: the model reads the message of an <see cref="OpenCodeToolException"/>, or a general text.</remarks>
     public Func<PermissionEvaluateHook, CancellationToken, ValueTask>? OnPermissionEvaluate { get; set; }
+
+    /// <summary>Gets or sets the hook before each request to a model. It can change the address and the headers, for example for a token that changes.</summary>
+    /// <remarks>
+    /// It runs for every model that the session and its subagents use. Look at <see cref="SessionModelRequestHook.Model"/> first: otherwise
+    /// a token also goes to another provider. An exception stops the request, and the run fails.
+    /// </remarks>
+    public Func<SessionModelRequestHook, CancellationToken, ValueTask>? OnSessionModelRequest { get; set; }
 }

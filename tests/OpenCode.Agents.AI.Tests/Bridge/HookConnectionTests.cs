@@ -246,7 +246,7 @@ public sealed class HookConnectionTests : IDisposable
     private static OpenCodeHooks Before(Func<ToolExecuteBeforeHook, CancellationToken, ValueTask> hook) => new() { OnToolExecuteBefore = hook };
 
     private Task<HookConnection> OpenAsync(OpenCodeHooks hooks, TimeSpan? limit = null, CancellationToken token = default) =>
-        HookConnection.OpenAsync(new BridgeSetup(_fake.Client, install: false, limit ?? TimeSpan.FromMinutes(1)), FakeOpenCode.SessionId, new HookCallbacks(hooks, name => name, name => name), Fail, _logger, token);
+        HookConnection.OpenAsync(new BridgeSetup(_fake.Client, install: false, limit ?? TimeSpan.FromMinutes(1)), FakeOpenCode.SessionId, new HookCallbacks(hooks, new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => name, name => name), Fail, _logger, token);
 
     private void Fail(Exception error)
     {

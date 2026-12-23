@@ -11,6 +11,13 @@ public sealed class OpenCodeAgentOptions
     /// <summary>Gets or sets the model that every run uses, also in a continued session. Unset, the session keeps its model.</summary>
     public ModelRef? Model { get; set; }
 
+    /// <summary>Gets or sets the application's own model endpoints by their provider ID, for this agent only. They need this package's bridge in the server.</summary>
+    /// <remarks>
+    /// Another session that names such a provider does not reach the endpoint. The run fails before the prompt when the server has a provider
+    /// of that ID already, or when another run uses the same ID with other models or another package.
+    /// </remarks>
+    public IReadOnlyDictionary<string, OpenCodeProvider>? Providers { get; set; }
+
     /// <summary>Gets or sets the OpenCode agent profile that every run uses, also in a continued session. Unset, the session keeps its profile.</summary>
     public string? Agent { get; set; }
 

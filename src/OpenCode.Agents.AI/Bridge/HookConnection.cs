@@ -12,7 +12,8 @@ internal sealed class HookConnection : IAsyncDisposable
 {
     public const string FailedText = "The application's check of this call failed, so the call was refused.";
     public const string WithheldText = "The tool ran, but its result is withheld because the application did not answer.";
-    private const string EndedText = "The run of the application has ended, so the call was refused.";
+    private const string EndedText = "The run of the application has ended, so this was refused.";
+    private const string NotSentText = "The application's hook for this model request failed, so the request was not sent.";
     public const string ElsewhereText =
         "OpenCode works on this session where this package's bridge is not loaded, for example in a workspace, so the hooks would not be asked. It did not take the prompt.";
     public const string MovedText =
@@ -89,6 +90,22 @@ internal sealed class HookConnection : IAsyncDisposable
         if (IsOpen && !await _bridge.AnswersAsync(directory, cancellationToken).ConfigureAwait(false)) { throw new InvalidOperationException(MovedText); }
     }
 
+    /// <summary>Why OpenCode refused the prompt because of <see cref="Proof"/>.</summary>
+    public async Task<string> ExplainRefusalAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var bridge = await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Hello, new BridgeEmpty(), _location, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (bridge?.Forbidden.FirstOrDefault(_hooks.Providers.ContainsKey) is { } forbidden) { return $"The policy of the OpenCode server does not allow the provider '{forbidden}'. Nothing was sent."; }
+            return bridge?.Taken.FirstOrDefault(_hooks.Providers.ContainsKey) is { } taken ? HookCallbacks.TakenText(taken) : ElsewhereText;
+        }
+        catch (OpenCodeException)
+        {
+            // The caller gets the refusal, not this. Where the bridge does not answer, the general reason is the right one.
+            return ElsewhereText;
+        }
+    }
+
     /// <summary>The run could not stop its work on the server. Its tools are refused after the run, too.</summary>
     public void RefuseFromNowOn() => _refuse = true;
 
@@ -132,8 +149,9 @@ internal sealed class HookConnection : IAsyncDisposable
         _registration = Guid.NewGuid().ToString("N");
         try
         {
-            await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Register, new BridgeRegister(_registration, sessionId, _hooks.Names), _location,
+            var registered = await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Register, new BridgeRegister(_registration, sessionId, _hooks.Names, _hooks.Providers.Count == 0 ? null : _hooks.Providers), _location,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (registered?.Different is { } id) { throw new InvalidOperationException($"Another run on this server uses the provider '{id}' with other models or another package. Give one of them another ID."); }
         }
         catch
         {
@@ -208,7 +226,7 @@ internal sealed class HookConnection : IAsyncDisposable
         catch (Exception error)
         {
             _logger.HookFailed(error, hook.Name);
-            return new HookAnswer { Refuse = hook.Name == BridgeProtocol.ToolExecuteAfter ? WithheldText : FailedText };
+            return new HookAnswer { Refuse = hook.Name switch { BridgeProtocol.ToolExecuteAfter => WithheldText, BridgeProtocol.SessionModelRequest => NotSentText, _ => FailedText } };
         }
     }
 

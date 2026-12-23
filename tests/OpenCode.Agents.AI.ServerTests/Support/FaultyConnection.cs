@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using OpenCode.Sdk;
 
 namespace OpenCode.Agents.AI.ServerTests.Support;
 
@@ -17,6 +18,9 @@ internal sealed class FaultyConnection : DelegatingHandler
     public string? GoneAfter { get; set; }
 
     public int Lost { get; private set; }
+
+    public static OpenCodeClient Connect(HttpMessageHandler handler, OpenCodeServer server) =>
+        new(new OpenCodeClientOptions { Endpoint = server.Endpoint, Password = server.Password, HttpHandler = handler });
 
     /// <summary>Whether the application is gone. Only a run that failed before that reaches the guard.</summary>
     public Task<bool> WaitUntilGoneAsync() => _left.WaitAsync(OpenCodeFixture.HangGuard, CancellationToken.None);

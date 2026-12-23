@@ -2,19 +2,28 @@ using System.Text.Json;
 
 namespace OpenCode.Agents.AI.Bridge;
 
-/// <summary>Runs the application's hooks for what the bridge asks.</summary>
+/// <summary>Runs the application's hooks for what the bridge asks, and gives its own model endpoints their address and key.</summary>
 /// <param name="hooks">The application's hooks.</param>
+/// <param name="providers">The application's own model endpoints.</param>
 /// <param name="displayName">Gives the application's own name of a function for the one that OpenCode uses.</param>
 /// <param name="offeredName">Gives the name that OpenCode uses for the application's own name of a function.</param>
-internal sealed class HookCallbacks(OpenCodeHooks hooks, Func<string, string> displayName, Func<string, string> offeredName)
+internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName)
 {
-    /// <summary>The bridge asks only for the hooks that the application has set.</summary>
+    /// <summary>The bridge asks only for the hooks that the application has set, and for an endpoint's address and key.</summary>
     public IReadOnlyList<string> Names { get; } =
     [
         .. hooks.OnToolExecuteBefore is null ? Array.Empty<string>() : [BridgeProtocol.ToolExecuteBefore],
         .. hooks.OnToolExecuteAfter is null ? Array.Empty<string>() : [BridgeProtocol.ToolExecuteAfter],
         .. hooks.OnPermissionEvaluate is null ? Array.Empty<string>() : [BridgeProtocol.PermissionEvaluate],
+        .. hooks.OnSessionModelRequest is null && providers.Count == 0 ? Array.Empty<string>() : [BridgeProtocol.SessionModelRequest],
     ];
+
+    /// <summary>What the bridge may know of the application's own endpoints.</summary>
+    /// <exception cref="InvalidOperationException">One of them cannot be used.</exception>
+    public IReadOnlyDictionary<string, BridgeProvider> Providers { get; } = providers.ToDictionary(provider => provider.Key, provider => BridgeProvider.From(provider.Key, provider.Value), StringComparer.Ordinal);
+
+    public static string TakenText(string id) =>
+        $"The OpenCode server has a provider with the ID '{id}' in this directory already, so the application's own one cannot be used there. Nothing was sent. Give it another ID.";
 
     /// <summary>Returns what the hook changed. Its exception is the caller's to handle.</summary>
     public Task<HookAnswer> AskAsync(BridgeHook hook, CancellationToken token) => hook.Name switch
@@ -23,6 +32,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, Func<string, string> di
         BridgeProtocol.ToolExecuteBefore => AskBeforeAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeToolCall)!, token),
         BridgeProtocol.ToolExecuteAfter => AskAfterAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeToolCall)!, token),
         BridgeProtocol.PermissionEvaluate => AskPermissionAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePermission)!, token),
+        BridgeProtocol.SessionModelRequest => AskModelRequestAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeModelRequest)!, token),
         _ => throw new InvalidOperationException($"The bridge asks for the hook '{hook.Name}', which this package does not know."),
     };
 
@@ -92,5 +102,29 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, Func<string, string> di
         };
         await RunAsync(hooks.OnPermissionEvaluate, permission, token).ConfigureAwait(false);
         return new HookAnswer { Effect = permission.Effect.Value, Message = permission.Message };
+    }
+
+    private async Task<HookAnswer> AskModelRequestAsync(BridgeModelRequest sent, CancellationToken token)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var header in sent.Headers) { headers[header.Key] = header.Value; }
+        var request = new SessionModelRequestHook
+        {
+            SessionId = sent.SessionId,
+            Agent = sent.Agent,
+            Model = sent.Model,
+            Kind = sent.Kind,
+            BaseUrl = sent.BaseUrl is { } address ? new Uri(address, UriKind.RelativeOrAbsolute) : null,
+            Headers = headers,
+        };
+        if (providers.TryGetValue(sent.Model.ProviderId, out var provider))
+        {
+            // The session has moved to a directory that has a provider of this ID with a key of its own. That key must not go to the application's endpoint.
+            if (!sent.Own) { throw new OpenCodeToolException(TakenText(sent.Model.ProviderId)); }
+            BridgeProvider.Complete(request, provider);
+        }
+
+        if (hooks.OnSessionModelRequest is not null) { await RunAsync(hooks.OnSessionModelRequest, request, token).ConfigureAwait(false); }
+        return new HookAnswer { BaseUrl = request.BaseUrl?.OriginalString, Headers = headers };
     }
 }

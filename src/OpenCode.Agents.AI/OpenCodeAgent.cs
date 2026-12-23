@@ -170,7 +170,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var configured = await SessionRules.ApplyAsync(_client, sessionId, _options.Permissions, _tools, _logger, cancellationToken).ConfigureAwait(false);
         var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, configured, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
-        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), name => _tools.DisplayName(sessionId, name), name => _tools.ModelName(sessionId, name)), pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
+        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => _tools.DisplayName(sessionId, name), name => _tools.ModelName(sessionId, name)), pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
         await using var hooksLifetime = hooks.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";
@@ -238,7 +238,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         catch (OpenCodeApiException error) when (error.Error is InvalidRequestError { Field: "skills" })
         {
             // The only skill that a prompt names is the one of the bridge.
-            throw new InvalidOperationException(HookConnection.ElsewhereText, error);
+            throw new InvalidOperationException(await hooks.ExplainRefusalAsync(cancellationToken).ConfigureAwait(false), error);
         }
         catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException or OpenCodeApiException { Status: >= 500 })
         {
