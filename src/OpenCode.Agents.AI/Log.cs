@@ -34,6 +34,6 @@ internal static partial class Log
     [LoggerMessage(10, LogLevel.Warning, "OpenCode asked whether it may search the web, and nobody answers that here, so the session '{Session}' goes on without the search. To allow searches, set \"websearch\": {{ \"provider\": \"random\" }} in OpenCode's configuration, or answer in OnFormRequest.")]
     public static partial void WebSearchNotAllowed(this ILogger logger, string session);
 
-    [LoggerMessage(13, LogLevel.Warning, "'{Action}' of OpenCode was refused, because the application's function '{Function}' has the same name and a callback could take one for the other. Give the function another name.")]
-    public static partial void NameTaken(this ILogger logger, string action, string function);
+    [LoggerMessage(13, LogLevel.Warning, "'{Action}' of OpenCode {Outcome}, because the application's function '{Function}' has the same name and a callback could take one for the other. Give the function another name.")]
+    public static partial void NameTaken(this ILogger logger, string action, string outcome, string function);
 }

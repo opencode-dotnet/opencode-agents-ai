@@ -279,6 +279,24 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await Assert.That(logger.Entries.Single().Message).StartsWith("'edit' of OpenCode was refused");
     }
 
+    /// <summary>Nobody stops the tool before it runs, so the model must not read that it was refused: it would do the work again.</summary>
+    [Test]
+    public async Task A_Tool_Of_The_Same_Name_Should_Say_That_It_Has_Run()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        using var logger = new RecordingLogger();
+        var hooks = new OpenCodeHooks { OnToolExecuteAfter = (_, _) => default };
+        // Case makes no difference for the name, and the script calls the function only by its exact name.
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, loggerFactory: logger, more: options => options.Tools = [AIFunctionFactory.Create(() => "", "Write")]);
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsEqualTo("written");
+        await Assert.That(OpenCodeFixture.Results(response)).IsEqualTo("'write' has run, but its result is withheld, because the application has a function of its own with this name.");
+        await Assert.That(logger.Entries.Single().Message).StartsWith("'write' of OpenCode has run, but its result is withheld");
+    }
+
     [Test]
     public async Task A_Call_Should_Go_To_The_Applications_Function_By_Its_Own_Name()
     {

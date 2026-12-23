@@ -364,7 +364,8 @@ application's own:
 The permission callback and the hooks get the function's own name, because they decide by it. OpenCode, an MCP server or
 a plugin can have a tool or an action with the same name: everything that writes a file is an `edit`. A callback that
 allows its function would then allow that one, too. OpenCode's name for the function has the connection's name in it, so
-the run can tell them apart. It refuses the other one before anybody is asked, also in a hook, and logs a warning. A list
+the run can tell them apart. It refuses the other one before anybody is asked, also in a hook, and logs a warning. Where
+only `OnToolExecuteAfter` is set, the other one has run already, so its result is withheld and the model reads that. A list
 of forbidden names for functions would not do: nobody knows the names of the MCP servers and plugins beforehand. Without
 a callback or a hook the other one works as usual.
 

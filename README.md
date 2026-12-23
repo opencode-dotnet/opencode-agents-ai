@@ -169,7 +169,8 @@ To choose a model, a directory or a permission callback as well, set `Tools` and
   ask again for that function in the same session.
 - **Give a function a name of its own.** Your callback and your hooks see it under the name that you gave it, so they can
   decide by it. When OpenCode, an MCP server or a plugin has a tool or a permission of the same name, for example `edit`,
-  the agent refuses that one where it would ask your callback or a hook, and your logger gets a warning.
+  the agent refuses that one where it would ask your callback or a hook, and your logger gets a warning. With only
+  `OnToolExecuteAfter`, that tool runs, and the model gets no result.
 - **What the model gets:** text, JSON and images. When a function throws, the model gets a general error
   message and your logger gets the exception. Pass an `ILoggerFactory` to the `OpenCodeAgent`
   constructor to see it.

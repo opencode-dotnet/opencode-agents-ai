@@ -8,7 +8,8 @@ namespace OpenCode.Agents.AI.Bridge;
 /// <param name="displayName">Gives the application's own name of a function for the one that OpenCode uses. Refuses something else that has a function's name.</param>
 /// <param name="offeredName">Gives the name that OpenCode uses for the application's own name of a function.</param>
 /// <param name="isAnswer">Whether this is the package's own function that takes the run's answer. The application's hooks are not asked about it.</param>
-internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null)
+/// <param name="displayNameAfter">The same as <paramref name="displayName"/> for a tool that has run.</param>
+internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null, Func<string, string>? displayNameAfter = null)
 {
     /// <summary>The bridge asks only for the hooks that the application has set, and for an endpoint's address and key.</summary>
     public IReadOnlyList<string> Names { get; } =
@@ -59,7 +60,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         var result = sent.Result is { } given ? new ToolExecuteAfterResult { Content = [.. given.Content.Select(part => part.ToSdk())], Output = given.Output, Metadata = given.Metadata } : null;
         var call = new ToolExecuteAfterHook
         {
-            Tool = displayName(sent.Tool),
+            Tool = (displayNameAfter ?? displayName)(sent.Tool),
             Input = sent.Input,
             Result = result,
             Error = sent.Error,
