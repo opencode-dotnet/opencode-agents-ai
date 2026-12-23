@@ -490,7 +490,10 @@ and a subagent, a session that the model creates and a fork have them too.
 `Providers` is a dictionary by provider ID, as `providers` in OpenCode's configuration, and `Model` selects from it. The
 bridge adds each provider in OpenCode's memory, with an address at which nothing answers and without a key. Before each
 model request of the session and its subagents it asks the run, which gives the address, the key and the headers. So
-OpenCode's API, its events and its files never have them. Then `OnSessionModelRequest` runs, if it is set.
+OpenCode's API, its events and its files never have the key and the headers, and the address only in an error: when the
+endpoint refuses a request without a text, OpenCode names the address without its query. That error is in the session,
+in the events and in the log. When the endpoint refuses with a text, OpenCode keeps that text, also when the
+endpoint repeats the key in it. Then `OnSessionModelRequest` runs, if it is set.
 
 - **The key goes only to its own provider.** Before each request the bridge compares the provider and its models with
   what it has added. Another provider of the same ID, in a directory to which the session was moved, is a different
@@ -678,6 +681,13 @@ nothing either: a restarted service accepts requests before it resumes the turn.
 service it answered 20 to 31 times that the session was idle, and resumed the turn 116 to 231
 milliseconds after its first answer. The run therefore waits for the end of an open turn, and with a
 plain server it lasts until the caller cancels it.
+
+Limit: a job in the background whose server crashed. After its restart a plain `opencode serve` lists the
+subagent or the shell as `running` for ever and sends no event for it, so the run does not end until the
+caller cancels it; then it ends at once. This needs an OpenCode that runs on its own and is started again: a server
+that the application started itself does not come back, and the run fails. The CLI does not wait there,
+because its event stream does not connect again and it fails at once
+([issue 44](https://github.com/opencode-dotnet/opencode-agents-ai/issues/44)).
 
 ## Run activity
 

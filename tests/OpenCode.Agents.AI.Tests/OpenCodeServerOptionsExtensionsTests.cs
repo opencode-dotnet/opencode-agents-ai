@@ -29,10 +29,12 @@ public sealed class OpenCodeServerOptionsExtensionsTests
     }
 
     [Test]
-    public async Task AddAgentBridge_Should_Refuse_A_Variable_That_Is_No_Object()
+    [Arguments("[]", "OPENCODE_CONFIG_CONTENT is not a JSON object.")]
+    [Arguments("""{"plugins":"./my-plugin"}""", "'plugins' in OPENCODE_CONFIG_CONTENT is not a JSON array.")]
+    public async Task AddAgentBridge_Should_Refuse_A_Configuration_That_It_Cannot_Extend(string content, string expected)
     {
-        var options = new OpenCodeServerOptions { Environment = new Dictionary<string, string>(StringComparer.Ordinal) { ["OPENCODE_CONFIG_CONTENT"] = "[]" } };
+        var options = new OpenCodeServerOptions { Environment = new Dictionary<string, string>(StringComparer.Ordinal) { ["OPENCODE_CONFIG_CONTENT"] = content } };
 
-        await Assert.That(options.AddAgentBridge).Throws<InvalidOperationException>().WithMessage("OPENCODE_CONFIG_CONTENT is not a JSON object.", StringComparison.Ordinal);
+        await Assert.That(options.AddAgentBridge).Throws<InvalidOperationException>().WithMessage(expected, StringComparison.Ordinal);
     }
 }
