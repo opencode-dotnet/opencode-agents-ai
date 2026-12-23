@@ -1,6 +1,6 @@
 # Platform and Packaging Architecture
 
-Date: 2026-12-13
+Date: 2026-12-23
 
 Canonical current rules for product identity, projects, the build toolchain, dependencies,
 versioning, NuGet packaging, and licensing. The agent boundary lives in `agent-integration.md`.
@@ -75,6 +75,11 @@ Modern C# on downlevel targets is deliberate and supported inside this repositor
 source-only Polyfill package. Exact package versions belong to `Directory.Packages.props`, not this
 document. A polyfilled member whose downlevel behaviour is a hazard is banned in
 `BannedSymbols.txt`, which names its replacement when one exists.
+
+When an API is missing on `net472` or `netstandard2.0`, the order is: code that all targets share,
+then Polyfill, then an `#if`, then code of our own. A missing API starts the search and does not end
+it. A gap that stays open is recorded in this section with what a user sees, what was tried and what
+closing it would take. None is known today.
 
 ## Dependencies
 
