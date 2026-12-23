@@ -20,6 +20,7 @@
     {
         public OpenCodeAgentOptions() { }
         public string? Agent { get; set; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, OpenCode.Sdk.Models.ConfigAgent>? Agents { get; set; }
         public string? Directory { get; set; }
         public OpenCode.Agents.AI.OpenCodeHooks? Hooks { get; set; }
         public bool InstallBridge { get; set; }
@@ -30,6 +31,7 @@
         public System.Func<OpenCode.Sdk.Models.PermissionRequest, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<OpenCode.Sdk.Models.SessionPermissionReplyRequest>>? OnPermissionRequest { get; set; }
         public System.Collections.Generic.IReadOnlyList<OpenCode.Sdk.Models.PermissionRule>? Permissions { get; set; }
         public System.Collections.Generic.IReadOnlyDictionary<string, OpenCode.Agents.AI.OpenCodeProvider>? Providers { get; set; }
+        public System.Collections.Generic.IReadOnlyList<string>? Skills { get; set; }
         public string? Title { get; set; }
         public System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction>? Tools { get; set; }
     }

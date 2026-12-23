@@ -25,9 +25,9 @@ public sealed class BridgeProviderTests
             Limit = new ConfigModelLimit { Context = 1000, Output = 100 },
         };
 
-        var sent = JsonSerializer.Serialize(new BridgeRegister("r", "s", [], new Dictionary<string, BridgeProvider>(StringComparer.Ordinal) { ["own"] = BridgeProvider.From("own", Provider(model)) }), BridgeJson.Default.BridgeRegister);
+        var sent = JsonSerializer.Serialize(new BridgeRegister("r", "s", [], BridgeAdditionsTests.None with { Providers = new Dictionary<string, BridgeProvider>(StringComparer.Ordinal) { ["own"] = BridgeProvider.From("own", Provider(model)) } }), BridgeJson.Default.BridgeRegister);
 
-        await Assert.That(sent).IsEqualTo("""{"registration":"r","session":"s","hooks":[],"providers":{"own":{"package":"@opencode/ai/providers/openai-compatible","models":{"m":{"modelID":"real","name":"Coder","family":"f","compatibility":{"maxTokensField":"max_tokens","streamUsage":false},"settings":{"x":1},"body":{"x":1},"variants":[{"id":"high","settings":{"x":1},"body":{"x":1}}],"capabilities":{"tools":true,"input":["text"],"temperature":false},"cost":[{"input":1.5,"output":2,"cache":{"read":0.5}}],"limit":{"context":1000,"output":100}}}}}}""");
+        await Assert.That(sent).IsEqualTo("""{"registration":"r","session":"s","hooks":[],"additions":{"providers":{"own":{"package":"@opencode/ai/providers/openai-compatible","models":{"m":{"modelID":"real","name":"Coder","family":"f","compatibility":{"maxTokensField":"max_tokens","streamUsage":false},"settings":{"x":1},"body":{"x":1},"variants":[{"id":"high","settings":{"x":1},"body":{"x":1}}],"capabilities":{"tools":true,"input":["text"],"temperature":false},"cost":[{"input":1.5,"output":2,"cache":{"read":0.5}}],"limit":{"context":1000,"output":100}}}}},"agents":{},"skills":{}}}""");
     }
 
     public static IEnumerable<Func<(ConfigModel Model, string Field)>> Unsupported()
@@ -90,6 +90,10 @@ public sealed class BridgeProviderTests
     [Arguments(typeof(ConfigModelCostTier), "Size Type")]
     [Arguments(typeof(ConfigModelCostCache), "Read Write")]
     [Arguments(typeof(ConfigModelLimit), "Context Input Output")]
+    [Arguments(typeof(ConfigAgent), "Color Description Disabled Hidden Mode Model Permissions Request Steps System")]
+    [Arguments(typeof(ConfigAgentRequest), "Body Headers")]
+    [Arguments(typeof(ConfigModelSelectionExplicit), "Model ProviderId Variant")]
+    [Arguments(typeof(PermissionRule), "Action Effect Resource")]
     public async Task The_Sdk_Should_Have_No_Field_That_The_Package_Does_Not_Know(Type type, string known)
     {
         ArgumentNullException.ThrowIfNull(type);

@@ -14,5 +14,6 @@ namespace OpenCode.Agents.AI.Bridge;
 [JsonSerializable(typeof(BridgePermission))]
 [JsonSerializable(typeof(BridgeModelRequest))]
 [JsonSerializable(typeof(BridgeHello))]
+[JsonSerializable(typeof(BridgeAsk))]
 [JsonSerializable(typeof(BridgeRegistered))]
 internal sealed partial class BridgeJson : JsonSerializerContext;

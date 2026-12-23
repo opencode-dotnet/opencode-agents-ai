@@ -117,7 +117,7 @@ public sealed class HookCallbacksTests
         var request = $$$"""{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"{{{provider}}}"},"kind":"primary","baseURL":"https://other.example.com","headers":{},"own":false}""";
 
         if (sent) { await Assert.That(await AskAsync(callbacks, "session.model.request", request)).IsEqualTo(expected); }
-        else { await Assert.That(async () => await AskAsync(callbacks, "session.model.request", request)).Throws<OpenCodeToolException>().WithMessage(HookCallbacks.TakenText("own"), StringComparison.Ordinal); }
+        else { await Assert.That(async () => await AskAsync(callbacks, "session.model.request", request)).Throws<OpenCodeToolException>().WithMessage(BridgeProblem.TakenText("provider", "own"), StringComparison.Ordinal); }
     }
 
     private static Dictionary<string, OpenCodeProvider> Own(string package) => new(StringComparer.Ordinal)

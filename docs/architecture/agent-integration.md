@@ -289,12 +289,12 @@ provider, approved on 2026-12-22, and it has consequences:
 - The tools run without asking, like most of OpenCode's own tools, unless a permission rule such as `ask` on
   `docs_*` says otherwise.
 
-Skills and custom agents have no option here. OpenCode's HTTP API has no request that adds one; an OpenCode
-plugin could, and this package has none. OpenCode reads them from `.opencode/skills`, `.claude/skills`,
-`.agents/skills` and `.opencode/agents` in the session's directory and its parents, and from `skills` and
-`agents` in the project's and the user's configuration, and notices a change without a restart. An application
-that starts the server itself can also give them in the server's configuration. An MCP server can serve skills
-too, also one from `McpServers`; that is from OpenCode's source and was not tried here.
+OpenCode reads skills and custom agents from `.opencode/skills`, `.claude/skills`, `.agents/skills` and
+`.opencode/agents` in the session's directory and its parents, and from `skills` and `agents` in the project's
+and the user's configuration, and notices a change without a restart. An application that starts the server
+itself can also give them in the server's configuration. The options `Skills` and `Agents` add some for the
+agent's sessions only: [The application's skills and agents](#the-applications-skills-and-agents). An MCP server
+can serve skills too, also one from `McpServers`; that is from OpenCode's source and was not tried here.
 
 ### What OpenCode can do beside a run
 
@@ -395,7 +395,8 @@ Each run sets it, because another agent can have used the session in between. An
 ## Hooks
 
 `OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after`, `permission.evaluate` and
-`session.model.request`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this package. There are two ways to load it:
+`session.model.request`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this
+package. There are two ways to load it:
 
 - **`AddAgentBridge()`** for a server that the application starts. It adds the plugin's folder beside the application to
   the `plugins` in the server's `OPENCODE_CONFIG_CONTENT`.
@@ -490,8 +491,8 @@ OpenCode's API, its events and its files never have them. Then `OnSessionModelRe
 - **The key goes only to its own provider.** Before each request the bridge compares the provider and its models with what it
   has added. Another provider of the same ID, in a directory to which the session was moved, is a different one. And an
   entry of that ID that comes into the configuration later does not replace the application's provider, OpenCode changes it,
-  for example by a key. In both cases the request is refused: that key would go to the application's address. One case stays open: such an entry
-  that OpenCode has read and that is taken back before the comparison, within one request.
+  for example by a key. In both cases the request is refused: that key would go to the application's address. One case
+  stays open: such an entry that OpenCode has read and that is taken back before the comparison, within one request.
 - **No key of the server goes to the application's address.** The bridge's provider says `apiKey: false`, because some of
   OpenCode's packages take a key from the environment otherwise. It has an integration ID of its own, because OpenCode
   attaches a login that has the provider's ID. And only a closed list of packages is allowed, the ones for OpenAI,
@@ -502,12 +503,14 @@ OpenCode's API, its events and its files never have them. Then `OnSessionModelRe
   `provider.use` that forbids the ID removes the application's provider. The run then fails, and nothing is sent.
 - **A taken ID.** Before it adds a provider, with the prompt or with the next step in another directory, the bridge asks OpenCode
   whether the ID exists. It adds only the providers of the run whose session works there, so no other directory gets them.
-  When the ID exists, the run fails and the other provider stays as it is. An ID for which the server knows a login counts as taken too: OpenCode's own plugins find their provider
-  by its name, and the one for `azure` adds the server's token to its requests.
+  When the ID exists, the run fails and the other provider stays as it is. An ID for which the server knows a login
+  counts as taken too: OpenCode's own plugins find their provider by its name, and the one for `azure` adds the server's
+  token to its requests.
 - **Another run with the same ID** may use another address and another key, because each session gets its own. With
   another package or other models it fails while the first run lasts, because OpenCode has one list for the directory.
-- **After the run** the provider is gone, and OpenCode tells a session that names it that the model is not available. In
-  another directory to which the session was moved, and after a crash of the application, it stays without address and key.
+- **After the run,** and about ten seconds after a crash of the application, the provider is gone, and OpenCode tells a
+  session that names it that the model is not available. In another directory to which the session was moved, it stays
+  without address and key.
 - **The key's header** is the one of the package: `Authorization: Bearer` for `openai-compatible` and `openai`, `x-api-key` for
   `anthropic-compatible`, `anthropic` and `azure/messages`, `x-goog-api-key` for `google`, and `api-key` for the rest of `azure`.
   A server test compares it with what OpenCode sends for a provider of its configuration. `Headers` come after it.
@@ -517,6 +520,60 @@ OpenCode's API, its events and its files never have them. Then `OnSessionModelRe
   `Variants` name the efforts of a reasoning model, and `ModelRef.Variant` selects one.
 - **After a move** to a directory without the bridge, a request can go out before the run notices. With an own endpoint
   it reaches nobody. With a provider of the server's configuration it goes out without what the hook adds.
+
+## The application's skills and agents
+
+`Skills` is a list of folders on the application's machine, as `skills` in OpenCode's configuration, and `Agents` a
+dictionary by agent ID, as `agents` there. OpenCode's HTTP API has no request that adds one, so the bridge adds them in
+OpenCode's memory: in the directory where the run's session works, for as long as the run lasts.
+
+OpenCode has one list of skills and one of agents for a directory. So the bridge keeps them away from other sessions:
+
+- **Rules.** Every agent of the directory gets a rule that denies the application's skills and subagents, and the run's
+  session gets one that allows them. A subagent has the rules of its session too. OpenCode leaves a denied skill out of
+  the list that the model reads, and refuses a call by name. As all rules of the package, the session's stay in it.
+  There are two exceptions while the run lasts. A session with a rule of its own to allow everything, or all skills, can use
+  them, because its rule comes after the agent's. So can a fork of the run's session, because OpenCode copies the rules.
+- **The list of subagents.** OpenCode writes the subagents into the description of its tool `subagent`, and looks only at
+  the agent's rules for that. So the bridge adds the lines for the run's session itself, in OpenCode's own form: no
+  `Primary` and no `Hidden` one, and OpenCode's sentence when there is no `Description`.
+- **New sessions.** Without `default_agent` and without `build`, OpenCode starts a session with the first agent of its list
+  that a person can select. The application's agents stand at the end of the list, so that this stays the same one. Only where no
+  other agent can be selected, and OpenCode has none to start with, it takes the application's.
+- **What stays visible.** OpenCode's API and its lists show the skills and agents to everybody in the directory, with
+  `System` and the skill's text, and a person can choose one by hand. OpenCode has no place for something that only one
+  session can see. They are gone when the run has ended, and about ten seconds after a crash of the application. In another
+  directory to which the session was moved, they stay until the next run that uses the bridge there, or until the server
+  restarts, with the rules and at the same place in the list.
+
+What an application can expect of them:
+
+- **The user's rules.** Rules for all agents in OpenCode's configuration hold for the application's agents, and the agent's
+  own `Permissions` come after them. The rule that allows a skill is one of the session, which comes last, so a rule of
+  the user against all skills does not stop the application's. OpenCode's policy for `skill.use` does.
+- **An ID is a pattern in OpenCode's rules.** So `*` and `?` in one are refused, because its rules would hold for others too.
+  On Windows, OpenCode's rules ignore upper and lower case. So two IDs that differ only in that count as the same one,
+  on every system.
+- **A taken ID.** When the directory has a skill or an agent of that ID, the run fails before the prompt and names it. The
+  same holds for one that the policy forbids. The bridge asks again before each step, and compares what OpenCode has with
+  what it has added. So when somebody adds a skill or an agent of that ID during the run, theirs counts from then on, and
+  the run fails. Two runs in one directory can use the same ID at the same time only
+  with the same content.
+- **A skill's file.** The package finds the files as OpenCode does and sends their text. The bridge reads the front matter
+  with the YAML reader of OpenCode's runtime, also with a colon in a value without quotes. When the server finds the
+  same file at the same path, the model can read the files beside it. Otherwise it gets the skill's text only. OpenCode
+  skips a file that it cannot read. Here the run fails and says why.
+- **An agent's fields.** `Disabled` and `Request.Headers` are refused: OpenCode's API would show a header. A `Mode`, an
+  effect or a number of `Steps` that OpenCode does not know is refused too: OpenCode could not show its list of agents to
+  anybody then. So is a rule for a path that begins with `~` or `$HOME`, except for `shell`: OpenCode replaces these only
+  in its configuration, and a rule that never matches would allow what it should deny. `Request.Body` is passed on, but
+  OpenCode 2.6.6 itself does not use the one of an agent.
+- **The session's agent.** `Agent` can name one of them. OpenCode keeps the name in the session, so between two runs, and
+  after the last one, another client gets "Agent not found" there until it selects another agent. A run whose session is
+  moved to another directory ends with that error too: OpenCode looks for the agent there before it asks a plugin. An
+  application that wants to prevent this denies `opencode_session_move` with a rule.
+- **When OpenCode loads its plugins again** during a run, the session's agent and the providers are there at once. The skills
+  and the subagents are back with the run's next step, when the bridge can put its rules behind the configuration again.
 
 ## Files in a tool result
 

@@ -23,6 +23,10 @@ const NOWHERE = "http://127.0.0.1:9/opencode-agents-ai-bridge"
 const plain = (value: unknown) =>
   JSON.stringify(value, (_, item) => (isData(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1))) : item))
 type Data = Record<string, any>
+/** What an application adds for its session. */
+const KINDS = ["provider", "agent", "skill"] as const
+type Kind = (typeof KINDS)[number]
+const each = <T>(make: () => T): Record<Kind, T> => ({ provider: make(), agent: make(), skill: make() })
 /** What hooks are asked about. After a crash the session stays refused for exactly that. */
 type Part = "tool" | "model"
 const partOf = (hook: string): Part => (hook === REQUEST ? "model" : "tool")
@@ -31,8 +35,8 @@ type Owner = {
   readonly id: string
   readonly session: string
   readonly hooks: ReadonlySet<string>
-  /** The names of the application's providers. */
-  readonly providers: ReadonlySet<string>
+  /** What the application adds, by its name; a provider is without address, key and headers. OpenCode has it only while the run lasts. */
+  readonly adds: Readonly<Record<Kind, ReadonlyMap<string, Data>>>
   /** Open until the answer has arrived, so a hook whose delivery got lost is offered again. In the order of their start. */
   readonly open: Map<string, Hook>
   readonly waiting: Set<() => void>
@@ -53,14 +57,19 @@ type Memory = {
   readonly owners: Map<string, Owner>
   /** The parent of each session, or null. It never changes. */
   readonly parents: Map<string, string | null>
-  /** The providers of all applications, without address, key and headers. OpenCode has them only while a run uses them. */
-  readonly providers: Map<string, Data>
+  /**
+   * What is added in each directory. It outlives a copy, so the next one has it when OpenCode loads the plugins again during a run. `place`
+   * is the one of the newest copy: OpenCode does not stop what an older one is doing.
+   */
+  readonly directories: Map<string, { readonly added: Added; place: (owner?: Owner) => Promise<void> }>
   next: number
 }
+/** What the bridge has added in a directory, and for which runs. */
+type Added = Readonly<Record<Kind, Map<string, { readonly content: Data; readonly owners: ReadonlySet<Owner> }>>>
 
 const key = Symbol.for(ID)
-const memory: Memory = ((globalThis as Data)[key as never] ??= { owners: new Map(), parents: new Map(), providers: new Map(), next: 0 })
-const { owners, parents, providers } = memory
+const memory: Memory = ((globalThis as Data)[key as never] ??= { owners: new Map(), parents: new Map(), directories: new Map(), next: 0 })
+const { owners, parents } = memory
 
 /** What a script gets as the message of a failed call: OpenCode gives it the cause, and only the model the tool's own message. */
 const cause = (error: any): string => (error?.error === undefined ? "" : cause(error.error)) || String(error?.message ?? error)
@@ -90,25 +99,73 @@ const merge = (base: Data | undefined, over: Data | undefined): Data | undefined
   base && over ? { ...base, ...Object.fromEntries(Object.entries(over).map(([key, value]) => [key, isData(base[key]) && isData(value) ? merge(base[key], value) : value])) } : (over ?? base)
 /** The part of a model with which a key or another address could come in. */
 const essence = ({ id, package: from, headers, body, settings, variants }: Data) => ({ id, package: from, headers, body, settings, variants })
-const infoOf = (id: string) => {
-  const { name, package: from, settings, body } = providers.get(id)! // Only a known provider is added.
+const infoOf = (id: string, { name, package: from, settings, body }: Data) => ({
+  id,
+  name: name ?? id,
+  activation: "enabled",
   // Without an integration of its own, OpenCode would attach a login that has the provider's name. And without `apiKey: false`, some packages
   // take a key from the server's environment. Both would go to the application's address.
-  return { id, name: name ?? id, activation: "enabled", integrationID: ID, package: from, body, settings: { ...settings, baseURL: NOWHERE, apiKey: false } }
-}
-const modelsOf = (id: string) => Object.entries(providers.get(id)!.models as Data).map(([model, config]) => modelOf(id, model, config)) // As above.
+  integrationID: ID,
+  package: from,
+  body,
+  settings: { ...settings, baseURL: NOWHERE, apiKey: false },
+})
+const modelsOf = (id: string, { models }: Data) => Object.entries(models as Data).map(([model, config]) => modelOf(id, model, config))
 const byID = (a: Data, b: Data) => (a.id < b.id ? -1 : 1)
 /** Whether these are the provider and the models that the bridge adds under this name, as OpenCode shows them. */
-const isSame = (id: string, listed: readonly Data[] | undefined, all: readonly Data[] | undefined): boolean => {
+const isSame = (id: string, provider: Data, listed: readonly Data[] | undefined, all: readonly Data[] | undefined): boolean => {
   if (!listed || !all) return false
-  const expected = infoOf(id)
+  const expected = infoOf(id, provider)
   // OpenCode shows a model with what it takes from its provider.
-  const own = modelsOf(id)
+  const own = modelsOf(id, provider)
     .sort(byID)
     .map((model) => ({ ...essence(model), package: expected.package, settings: merge(expected.settings, model.settings), body: merge(expected.body, model.body) }))
   const models = all.filter((model) => model.providerID === id).sort(byID)
-  return plain(listed.find((provider) => provider.id === id)) === plain(expected) && plain(models.map(essence)) === plain(own)
+  return plain(listed.find((item) => item.id === id)) === plain(expected) && plain(models.map(essence)) === plain(own)
 }
+
+/**
+ * The front matter and the body of a skill's file, as OpenCode reads them. Other coding agents allow a colon or a "[tag]" in a value without
+ * quotes, so OpenCode takes such a line as a text, too. It skips a file that it cannot read; an application gets to know why.
+ */
+const skillOf = async (id: string, { path, text }: Data): Promise<Data> => {
+  const [, front, content] = /^---\r?\n([\s\S]*?)\r?\n---[^\S\n]*\n?([\s\S]*)$/.exec(text) ?? ["", "", text]
+  const yaml = (globalThis as Data).Bun?.YAML
+  const isValid = (line: string) => {
+    try {
+      return yaml.parse(line) !== undefined
+    } catch {
+      return false
+    }
+  }
+  if (!yaml) throw new Error("this build of OpenCode has no reader for the front matter of a skill")
+  let fields: Data
+  try {
+    fields = yaml.parse(front) ?? {}
+  } catch {
+    fields = yaml.parse(front.replace(/^(\w+)\s*:[^\S\n]+(?!["'])(.+)$/gm, (line: string, name: string, value: string) => (isValid(line) || /^[[{][^\]}]*$/.test(value) ? line : `${name}: ${JSON.stringify(value.trim())}`))) ?? {}
+  }
+  if (!isData(fields)) throw new Error("its front matter has no fields")
+  for (const name of ["name", "description"]) if (fields[name] !== undefined && typeof fields[name] !== "string") throw new Error(`its '${name}' is no text`)
+  const isTrue = (value: unknown) => (["true", "yes", "on", "1"].includes(String(value).trim().toLowerCase()) ? true : ["false", "no", "off", "0"].includes(String(value).trim().toLowerCase()) ? false : undefined)
+  const autoinvoke = isTrue(fields.metadata?.["opencode/autoinvoke"]) ?? (isTrue(fields["disable-model-invocation"]) ? false : undefined)
+  // The files beside the skill are there only when the server has the application's disk.
+  const { readFile } = await import("node:fs/promises")
+  const here = await readFile(path, "utf8").then((found: string) => found.replace(/^\uFEFF/, "") === text, () => false)
+  const skill = { id, name: fields.name ?? id, description: fields.description, autoinvoke, path: here ? path : `skill://${id}/SKILL.md`, content }
+  // OpenCode takes no field without a value.
+  return JSON.parse(JSON.stringify(skill))
+}
+/** An ID is a pattern in OpenCode's rules, and on Windows a pattern ignores upper and lower case. The same IDs are free on every system. */
+const isSameID = (a: string, b: string) => a.replaceAll("\\", "/").toLowerCase() === b.replaceAll("\\", "/").toLowerCase()
+/** Why a run cannot go on. */
+const LATER: Record<string, string> = {
+  taken: "because somebody added one with the same ID",
+  forbidden: "because the policy of the server forbids it",
+  different: "because another run uses the ID with another content",
+}
+const reasonOf = (error: any) => String(error?.message ?? error)
+const HEADING = "Available subagents:"
 
 const data = { type: "object", additionalProperties: true } as const
 const method = { input: data, output: data } as const
@@ -141,7 +198,11 @@ export default {
 
     const watch = (owner: Owner) => {
       clearTimeout(owner.timer)
-      owner.timer = setTimeout(() => lose(owner), GONE_MS)
+      owner.timer = setTimeout(() => {
+        lose(owner)
+        // Nobody waits for it, and the next run in this directory does it, too.
+        here.place().catch(() => {})
+      }, GONE_MS)
     }
 
     /** The application's answer, or nothing when no application has this hook for the session. */
@@ -159,9 +220,12 @@ export default {
       })
     }
 
-    /** The providers that this copy has added in its directory, as they were then. */
-    const added = new Map<string, Data>()
-    let stale = false
+    const directory = JSON.stringify([host.location.directory, host.location.workspaceID])
+    const here = memory.directories.get(directory) ?? { added: each(() => new Map()) as Added, place: async () => {} }
+    memory.directories.set(directory, here)
+    const { added } = here
+    const stale = new Set<Kind>()
+    let last = false
     let placing: Promise<void> = Promise.resolve()
     /** Counts how often OpenCode has built its providers and models. What was compared once stays true until it builds them again. */
     let builds = 0
@@ -169,89 +233,166 @@ export default {
     // Registered before OpenCode adds its configuration, so its policy, which comes last, holds for these providers too.
     await host.provider.transform((editor) => {
       builds++
-      for (const id of added.keys()) if (!editor.get(id)) editor.add({ info: infoOf(id) as never, models: modelsOf(id) as never })
+      for (const [id, { content }] of added.provider) if (!editor.get(id)) editor.add({ info: infoOf(id, content) as never, models: modelsOf(id, content) as never })
     })
     await host.model.transform(() => {
       builds++
     })
+    await host.skill.transform((editor) => {
+      if (last) for (const [id, { content }] of added.skill) if (!editor.get(id)) editor.add(content as never)
+    })
+    // The user's own rules for all agents, which the configuration adds, hold for the application's agents too.
+    await host.agent.transform((editor) => {
+      for (const [id, { content }] of added.agent)
+        if (!editor.get(id))
+          editor.update(id, (agent) => {
+            const { body, permissions, ...fields } = content
+            Object.assign(agent, fields)
+            Object.assign(agent.request.body, body)
+            // The run's session goes on when the plugins were loaded again. Until the rules are back, nobody else sees the agent, and no model can start it.
+            if (!last) Object.assign(agent, { hidden: true, mode: "primary" })
+          })
+    })
+    /** This one comes after the configuration, so it is registered with the first agent or skill, and not when the plugin is loaded. */
+    const placeLast = async () => {
+      if (last) return
+      last = true
+      await host.agent.transform((editor) => {
+        for (const [id, { content }] of added.agent) {
+          const agent = structuredClone(editor.get(id))
+          if (!agent) continue
+          // At the end of the list, an agent does not become the one with which other people's new sessions start.
+          editor.remove(id)
+          editor.update(id, (item) => {
+            Object.assign(item, agent)
+            item.permissions.push(...(content.permissions ?? []))
+          })
+        }
+        // Only a session with a rule of its own can use them: the one of the run.
+        const deny = (action: string, names: Iterable<string>) => [...names].map((resource) => ({ action, resource, effect: "deny" }) as const)
+        const rules = [...deny("skill", added.skill.keys()), ...deny("subagent", added.agent.keys())]
+        for (const { id } of editor.list()) editor.update(id, (agent) => void agent.permissions.push(...(rules as never[])))
+      }).catch((error) => {
+        last = false
+        throw error
+      })
+      stale.add("skill")
+    }
 
-    /** An error that says anything else than "not found" does not make the name free. */
-    const exists = (id: string) => host.provider.get({ providerID: id }).then(() => true, (error) => !String(error?.message ?? error).includes("not found"))
+    const listed = async (kind: "agent" | "skill", id: string) => ((await host[kind].list()).data as readonly Data[]).filter((item) => isSameID(item.id, id))
+    /** An error that says anything else than "not found" does not make the ID free. */
+    const exists = async (kind: Kind, id: string) =>
+      kind === "provider" ? host.provider.get({ providerID: id }).then(() => true, (error) => !reasonOf(error).includes("not found")) : (await listed(kind, id)).length > 0
     /**
      * Whether OpenCode has exactly the provider that the bridge has added. An entry of the same name that comes into the configuration
      * later changes it, for example by a key, and that key would go to the application's address.
      */
     const isOwn = async (id: string): Promise<boolean> => {
-      while (added.has(id)) {
+      for (let entry = added.provider.get(id); entry; entry = added.provider.get(id)) {
         const build = builds
-        const known = compared.get(id)
-        if (known?.build === build) return known.own
+        const before = compared.get(id)
+        if (before?.build === build) return before.own
         // OpenCode cannot show every changed provider to a plugin. One that nobody can read is not the bridge's either.
         const [listed, all] = await Promise.all([host.provider.list(), host.model.list()]).catch(() => [])
         if (build !== builds) continue
-        compared.set(id, { build, own: isSame(id, listed?.data, all?.data) })
+        compared.set(id, { build, own: isSame(id, entry.content, listed?.data, all?.data) })
       }
       return false
     }
 
+    /** Whether OpenCode has what the bridge has added, and not an entry of the same ID that came into the configuration later. */
+    const isThere = async (kind: Kind, id: string): Promise<boolean> => {
+      if (kind === "provider") return isOwn(id)
+      const { body = {}, permissions, ...content } = added[kind].get(id)?.content ?? {}
+      const [{ permissions: _, ...found } = {} as Data, other] = await listed(kind, id)
+      return !other && plain(found) === plain(kind === "skill" ? content : { id, name: id, mode: "primary", hidden: false, ...content, request: { settings: {}, headers: {}, body } })
+    }
+    /** Why a run cannot use here what it adds, or nothing. */
+    const problemOf = async (owner: Owner, kind: Kind, id: string) => {
+      const entry = added[kind].get(id)
+      if (!entry) return "taken"
+      if (!entry.owners.has(owner)) return "different"
+      return (await isThere(kind, id)) ? undefined : (await exists(kind, id)) ? "taken" : "forbidden"
+    }
+    const problemsOf = async (owner: Owner | undefined) => {
+      const problems: { readonly kind: Kind; readonly id: string; readonly reason: string }[] = []
+      for (const kind of KINDS)
+        for (const id of owner?.adds[kind].keys() ?? []) {
+          const reason = await problemOf(owner!, kind, id) // Without an owner there is no ID.
+          if (reason) problems.push({ kind, id, reason })
+        }
+      return problems
+    }
+
     /**
-     * Adds the providers of a run in this directory, and takes away those of runs that have ended. It is called in hooks that OpenCode
-     * calls only when the configuration is loaded, so it sees the configured providers before it adds one of the same name.
+     * Adds what a run needs in this directory, and takes away what belongs to runs that have ended. It is called in hooks that OpenCode calls
+     * only when the configuration is loaded, so it sees what is configured before it adds something of the same name.
      */
-    const place = (owner?: Owner) =>
+    const place = (owner?: Owner): Promise<void> =>
       (placing = placing
         .catch(() => {})
         .then(async () => {
-          const used = new Set([...owners.values()].flatMap((owner) => (owner.gone ? [] : [...owner.providers])))
-          const names = new Set([...added.keys(), ...(owner?.providers ?? [])])
-          if (names.size === 0 && !stale) return
-          // OpenCode's own plugins add the server's login to the requests of a provider by its name, also when the provider is not there yet.
-          const logins = new Set((await host.integration.list()).data.map((integration) => integration.id as string))
-          for (const id of names) {
-            // One that is gone after it was added is forbidden by the server's policy. It stays, so that the policy decides again.
-            const updated = added.has(id) && added.get(id) !== providers.get(id)
-            const free = used.has(id) && !logins.has(id) && (updated || !(await exists(id)) || (await isOwn(id)))
-            if (free === added.has(id) && !updated) continue
-            if (free) added.set(id, providers.get(id)!) // It is one of the keys.
-            else added.delete(id)
-            stale = true
+          if (owner && owner.adds.agent.size + owner.adds.skill.size > 0) await placeLast()
+          const changes: (() => void)[] = []
+          for (const kind of KINDS) {
+            const names = new Set([...added[kind].keys(), ...(owner?.adds[kind].keys() ?? [])])
+            if (names.size === 0) continue
+            // OpenCode's own plugins add the server's login to the requests of a provider by its name, also when the provider is not there yet.
+            const logins = new Set(kind === "provider" ? (await host.integration.list()).data.map((integration) => integration.id as string) : [])
+            for (const id of names) {
+              const entry = added[kind].get(id)
+              const others = [...(entry?.owners ?? [])].filter((other) => !other.gone && other !== owner)
+              const content = owner?.adds[kind].get(id)
+              const updated = entry && content && plain(entry.content) !== plain(content)
+              // The directory has one list, so the first run keeps the name.
+              if (updated && others.length > 0) continue
+              const users = content && owner ? [...others, owner] : others
+              // One that is gone after it was added is forbidden by the server's policy. It stays, so that the policy decides again.
+              const free = users.length > 0 && !logins.has(id) && (updated || !(await exists(kind, id)) || (entry !== undefined && (await isThere(kind, id))))
+              if (free) changes.push(() => added[kind].set(id, { content: content ?? entry!.content, owners: new Set(users) })) // Without content there is an entry.
+              else changes.push(() => added[kind].delete(id))
+              if (free === (entry !== undefined) && !updated) continue
+              stale.add(kind)
+              // The rules for the skills are in the agents.
+              if (kind === "skill") stale.add("agent")
+            }
           }
-          if (stale) await host.provider.reload()
-          stale = false
+          if (here.place !== place) return
+          // At once, so that nobody sees a skill or an agent without the rule that denies it.
+          for (const change of changes) change()
+          await Promise.all([...stale].map((kind) => host[kind].reload().then(() => stale.delete(kind))))
         }))
+    here.place = place
 
-    const find = (id: string) => [...owners.values()].find((owner) => owner.id === id && !owner.gone)
+    const running = (id: string) => [...owners.values()].find((owner) => owner.id === id && !owner.gone)
 
     await host.rpc.register(
       { id: ID, methods: { hello: method, register: method, next: method, answer: method, unregister: method }, events: {} } as const,
       {
-        hello: async () => {
-          const taken: string[] = []
-          const forbidden: string[] = []
-          for (const id of providers.keys())
-            if (!(await isOwn(id))) (added.has(id) && !(await exists(id)) ? forbidden : taken).push(id)
-          return { taken, forbidden }
+        hello: async (input: Data) => {
+          return { problems: await problemsOf(running(input.registration)) }
         },
         register: async (input: Data) => {
-          const added: Data = input.providers ?? {}
-          for (const [id, provider] of Object.entries(added)) {
-            const same = JSON.stringify(providers.get(id)) === JSON.stringify(provider)
-            if (!same && [...owners.values()].some((owner) => !owner.gone && owner.session !== input.session && owner.providers.has(id))) return { different: id }
-          }
-          for (const [id, provider] of Object.entries(added)) {
-            if (JSON.stringify(providers.get(id)) === JSON.stringify(provider)) continue
-            providers.set(id, provider)
+          const { providers = {}, agents = {}, skills = {} } = input.additions ?? {}
+          const skill = new Map<string, Data>()
+          for (const [id, file] of Object.entries(skills as Data)) {
+            try {
+              skill.set(id, await skillOf(id, file))
+            } catch (error) {
+              return { problem: { kind: "skill", id, reason: reasonOf(error) } }
+            }
           }
           const former = owners.get(input.session)
           if (former && !former.gone) lose(former)
           const inherited = former?.left ?? new Set<Part>()
-          const owner: Owner = { id: input.registration, session: input.session, hooks: new Set(input.hooks), providers: new Set(Object.keys(added)), open: new Map(), waiting: new Set(), inherited, left: inherited, gone: false }
+          const adds = { provider: new Map<string, Data>(Object.entries(providers)), agent: new Map<string, Data>(Object.entries(agents)), skill }
+          const owner: Owner = { id: input.registration, session: input.session, hooks: new Set(input.hooks), adds, open: new Map(), waiting: new Set(), inherited, left: inherited, gone: false }
           owners.set(input.session, owner)
           watch(owner)
           return {}
         },
         next: async (input: Data, context) => {
-          const owner = find(input.registration)
+          const owner = running(input.registration)
           if (!owner) return { lost: true }
           const fresh = () => [...owner.open.values()].find((hook) => !input.have.includes(hook.id))
           clearTimeout(owner.timer)
@@ -272,7 +413,7 @@ export default {
           return hook ? { hook: { id: hook.id, name: hook.name, content: hook.content } } : {}
         },
         answer: async (input: Data) => {
-          const owner = find(input.registration)
+          const owner = running(input.registration)
           const hook = owner?.open.get(input.hook)
           owner?.open.delete(input.hook)
           hook?.settle(input.answer)
@@ -336,7 +477,8 @@ export default {
 
     await host.session.hook("model.request", async (event) => {
       const { sessionID, agent, model, kind, baseURL, headers } = event
-      const own = baseURL === NOWHERE && (await isOwn(model.providerID))
+      const owner = await ownerOf(sessionID)
+      const own = baseURL === NOWHERE && added.provider.get(model.providerID)?.owners.has(owner!) === true && (await isOwn(model.providerID)) // No owner is in no list.
       const answer = await ask(REQUEST, sessionID, { sessionID, agent, model, kind, headers, own, baseURL: own ? undefined : baseURL })
       if (!answer) return
       if (answer.refuse !== undefined) throw new Error(answer.refuse)
@@ -347,18 +489,34 @@ export default {
     await host.session.hook("prompt", async (event) => {
       // A run with hooks asks for this skill, which does not exist. So OpenCode refuses its prompt where no bridge takes it out.
       // It is the one of the session's registration: a prompt that comes late, after its run has ended, must not run without the hooks.
-      // It also stays when the application's provider cannot be used here.
+      // It also stays when something that the application adds cannot be used here.
       const owner = owners.get(event.sessionID)
       if (!owner || owner.gone) return
       await place(owner)
-      for (const id of owner.providers) if (!(await isOwn(id))) return
+      if ((await problemsOf(owner)).length > 0) return
       event.prompt.skills = event.prompt.skills?.filter((skill) => skill.id !== `${ID}-${owner.id}`)
     })
     // The session can have moved here, and OpenCode looks up the model after this hook. The sessions of others do not depend on this.
     await host.session.hook("experimental.step", async (event) => {
       const owner = await ownerOf(event.sessionID)
-      if (owner && !owner.gone) await place(owner)
+      if (!owner || owner.gone) return
+      await place(owner)
+      const [problem] = await problemsOf(owner)
+      if (problem) throw new Error(`The application's ${problem.kind} '${problem.id}' cannot be used in this directory any more, ${LATER[problem.reason]}.`)
     })
+
+    // OpenCode lists the subagents that the agent may start, and looks only at the agent's rules. The run's session has a rule of its own.
+    const listSubagents = async (event: { readonly sessionID: string; readonly tools?: Data }) => {
+      const tool = event.tools?.subagent
+      const owner = tool && (await ownerOf(event.sessionID))
+      if (!owner || owner.gone) return
+      const lines = [...owner.adds.agent]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .filter(([id, agent]) => added.agent.get(id)?.owners.has(owner) && !agent.hidden && (agent.mode ?? "primary") !== "primary")
+        .map(([id, agent]) => `- ${id}: ${agent.description ?? "This subagent should only be called when explicitly requested."}`)
+      if (lines.length > 0) tool.description = [tool.description, ...(tool.description.includes(HEADING) ? [] : ["", HEADING]), ...lines].join("\n")
+    }
+    for (const name of ["context", "compaction", "generate"] as const) await host.session.hook(name, listSubagents as never)
 
     // The registrations stay when OpenCode loads the bridge again. The application's next call goes to the new copy, or its time runs out.
   },

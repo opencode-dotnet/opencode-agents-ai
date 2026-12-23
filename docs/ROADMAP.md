@@ -1,6 +1,6 @@
 # Roadmap
 
-Date: 2026-12-22
+Date: 2026-12-23
 
 Operational state: what exists today, what is queued next, what is still open, and what is known to
 be incomplete. This file is a summary and shrinks as work lands. `../AGENTS.md` routes to the
@@ -12,7 +12,8 @@ as GitHub Issues in this repository; there is no project board. No date is promi
 **The provider is available from source. No package is published yet.**
 
 `OpenCodeAgent` supports regular and streaming runs, session reuse, permission callbacks, hooks before
-and after a tool, for a permission and before each request to a model, the application's own model endpoint, reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
+and after a tool, for a permission and before each request to a model, the application's own model endpoint,
+skills and agents, reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
 
 The [quality gates](engineering/quality-gates.md) cover the public API of every shipped asset,
 analyzers, formatting, Slopwatch, duplicated code and package validation. The repository has
@@ -24,9 +25,8 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 **The first preview package, `0.1.0-preview.1`.** It comes out when all of these are on `master`; its
 publication is authorized separately.
 
-1. Skills and agents from C#.
-2. `ResponseFormat` and `RunAsync<T>`.
-3. The release workflow:
+1. `ResponseFormat` and `RunAsync<T>`.
+2. The release workflow:
    - the package README's links point to the packed commit;
    - a consumer whose target framework gets the netstandard2.0 asset on an unsupported runtime is warned;
    - tests cover both of these;

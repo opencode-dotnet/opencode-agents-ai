@@ -107,10 +107,10 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
             {
                 asked.Enqueue(call.Id);
                 if (asked.Count > 1) { throw new OpenCodeToolException("Not here."); }
-                const string answer = "return { taken, forbidden }";
+                const string answer = "return { problems:";
                 var source = (await OpenCodeFixture.ReadAsync(directory, Installed))!; // The run has installed it.
                 await Assert.That(source).Contains(answer);
-                await OpenCodeFixture.WriteAsync(directory, Installed, OpenCodeFixture.Replace(source, answer, "return { taken, forbidden, changed: true }"));
+                await OpenCodeFixture.WriteAsync(directory, Installed, OpenCodeFixture.Replace(source, answer, "return { changed: true, problems:"));
                 bool changed;
                 do { changed = await SaysChangedAsync(client, directory, token); }
                 while (!changed);

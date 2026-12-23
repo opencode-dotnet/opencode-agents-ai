@@ -19,7 +19,7 @@ internal static class BridgeProtocol
 
     private static readonly RpcDefinition Definition = new(PluginId);
 
-    public static readonly RpcMethod<BridgeEmpty, BridgeHello> Hello = Definition.Method("hello", BridgeJson.Default.BridgeEmpty, BridgeJson.Default.BridgeHello);
+    public static readonly RpcMethod<BridgeAsk, BridgeHello> Hello = Definition.Method("hello", BridgeJson.Default.BridgeAsk, BridgeJson.Default.BridgeHello);
     public static readonly RpcMethod<BridgeRegister, BridgeRegistered> Register = Definition.Method("register", BridgeJson.Default.BridgeRegister, BridgeJson.Default.BridgeRegistered);
     public static readonly RpcMethod<BridgeNext, BridgeDelivery> Next = Definition.Method("next", BridgeJson.Default.BridgeNext, BridgeJson.Default.BridgeDelivery);
     public static readonly RpcMethod<BridgeAnswer, BridgeEmpty> Answer = Definition.Method("answer", BridgeJson.Default.BridgeAnswer, BridgeJson.Default.BridgeEmpty);

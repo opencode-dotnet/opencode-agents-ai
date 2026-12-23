@@ -122,6 +122,17 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
         throw new TimeoutException($"The server does not show '{text}'.");
     }
 
+    /// <summary>Waits until the server does not show a text any more.</summary>
+    internal async Task WaitUntilGoneAsync(string directory, string endpoint, string text)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < HangGuard;)
+        {
+            if (!(await Http.GetStringAsync(Api(directory, endpoint))).Contains(text, StringComparison.Ordinal)) { return; }
+        }
+
+        throw new TimeoutException($"The server still shows '{text}'.");
+    }
+
     private static Uri Api(string directory, string endpoint) => new($"/api/{endpoint}?location%5Bdirectory%5D={Uri.EscapeDataString(directory)}", UriKind.Relative);
 
     /// <summary>Collects the server's events as they arrive, until it is cancelled.</summary>

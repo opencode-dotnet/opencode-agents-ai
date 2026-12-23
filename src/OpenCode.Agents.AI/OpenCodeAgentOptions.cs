@@ -18,6 +18,22 @@ public sealed class OpenCodeAgentOptions
     /// </remarks>
     public IReadOnlyDictionary<string, OpenCodeProvider>? Providers { get; set; }
 
+    /// <summary>Gets or sets agents of the application by their ID, for this agent's sessions only. They need this package's bridge in the server.</summary>
+    /// <remarks>
+    /// <see cref="Agent"/> selects one for the session, and the model can start one whose <c>Mode</c> is <c>Subagent</c> or <c>All</c>. The
+    /// permission rules of the server's configuration hold for them too. While the run lasts, OpenCode's API shows them with all they have to
+    /// everybody who uses the directory, so their <c>System</c> is no place for a secret.
+    /// </remarks>
+    public IReadOnlyDictionary<string, ConfigAgent>? Agents { get; set; }
+
+    /// <summary>Gets or sets folders with skills on the application's machine, for this agent's sessions only. They need this package's bridge in the server.</summary>
+    /// <remarks>
+    /// A skill is a folder with a <c>SKILL.md</c>, also in a folder below, or another <c>.md</c> file at the top. The files beside a
+    /// <c>SKILL.md</c> are there for the model only when the server runs on the same machine. A relative path starts at the application's
+    /// working directory, which is often not the application's own folder.
+    /// </remarks>
+    public IReadOnlyList<string>? Skills { get; set; }
+
     /// <summary>Gets or sets the OpenCode agent profile that every run uses, also in a continued session. Unset, the session keeps its profile.</summary>
     public string? Agent { get; set; }
 
