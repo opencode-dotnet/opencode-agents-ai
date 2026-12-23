@@ -60,6 +60,7 @@ public sealed class OpenCodeAgentRunTests
     {
         using var cancellation = new CancellationTokenSource();
         using var released = new ManualResetEventSlim();
+        var unblocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var trace = ArrangeCancellationTrace();
         _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.PermissionAsked("cancel")]);
         if (stuck == "prompt")
@@ -83,6 +84,7 @@ public sealed class OpenCodeAgentRunTests
                     Block(released);
                 }
                 await cancellation.CancelOnWorkerAsync();
+                unblocked.TrySetResult(true);
                 return stuck == "callback" ? await HoldUntilCancelledAsync<SessionPermissionReplyRequest>(CancellationToken.None) : throw new OperationCanceledException(token);
             },
         })
@@ -91,6 +93,8 @@ public sealed class OpenCodeAgentRunTests
         var error = await CaptureFailureAsync(async () => await agent.RunAsync("hello", cancellationToken: cancellation.Token));
 
         released.Set();
+        // The run did not wait for it, but it still uses what this test disposes.
+        if (stuck == "blocking callback") { await unblocked.Task; }
         await Assert.That((error as OperationCanceledException)?.CancellationToken).IsEqualTo(cancellation.Token);
         await Assert.That(trace).Contains("cancel-inbox:" + PromptRequest().Id.Value);
 
@@ -1100,7 +1104,7 @@ public sealed class OpenCodeAgentRunTests
                 return new SessionInboxListResponse { Status = 200, Inbox = [TurnEvents.QueuedWake("wake", FakeOpenCode.SessionId)] };
             });
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => new(reply) });
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => new(reply) }) { InboxGrace = TimeSpan.FromHours(1) };
         var updates = new List<AgentResponseUpdate>();
         try
         {

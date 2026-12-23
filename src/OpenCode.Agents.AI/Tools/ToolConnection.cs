@@ -16,28 +16,28 @@ internal sealed class ToolConnection : IAsyncDisposable
 {
     /// <summary>How long OpenCode may take to offer the functions, and to delete a helper session.</summary>
     private const int LimitSeconds = 10;
-    private static readonly TimeSpan PreviousRunLimit = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(50);
 
     private readonly OpenCodeClient _client;
     private readonly AgentTools _tools;
     private readonly string _sessionId;
+    private readonly TimeSpan _previousRunLimit;
     private readonly ILogger _logger;
     private readonly CancellationTokenSource _lifetime;
     private IAsyncDisposable? _connection;
     private string[] _names = [];
 
-    private ToolConnection(OpenCodeClient client, AgentTools tools, string sessionId, ILogger logger, CancellationToken cancellationToken)
+    private ToolConnection(OpenCodeClient client, AgentTools tools, string sessionId, TimeSpan previousRunLimit, ILogger logger, CancellationToken cancellationToken)
     {
-        (_client, _tools, _sessionId, _logger) = (client, tools, sessionId, logger);
+        (_client, _tools, _sessionId, _previousRunLimit, _logger) = (client, tools, sessionId, previousRunLimit, logger);
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     }
 
     /// <summary>Connects the functions and returns when the session's next model step has them. The session comes with the run's rules.</summary>
     public static async Task<ToolConnection> OpenAsync(OpenCodeClient client, AgentTools tools, string sessionId, SessionInfo? session,
-        Func<ClientMcpOptions, IAsyncDisposable> connect, ILogger logger, CancellationToken cancellationToken)
+        Func<ClientMcpOptions, IAsyncDisposable> connect, TimeSpan previousRunLimit, ILogger logger, CancellationToken cancellationToken)
     {
-        var connection = new ToolConnection(client, tools, sessionId, logger, cancellationToken);
+        var connection = new ToolConnection(client, tools, sessionId, previousRunLimit, logger, cancellationToken);
         try
         {
             if (session is not null && tools.Functions.Count != 0) { await connection.ConnectAsync(session, connect, cancellationToken).ConfigureAwait(false); }
@@ -113,7 +113,7 @@ internal sealed class ToolConnection : IAsyncDisposable
         Func<ClientMcpOptions, IAsyncDisposable> connect, CancellationToken token)
     {
         // The server can still list the functions of the session's previous run, whose connection has just closed.
-        for (var clock = Stopwatch.StartNew(); clock.Elapsed < PreviousRunLimit && await OffersAsync(probe, token).ConfigureAwait(false);)
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < _previousRunLimit && await OffersAsync(probe, token).ConfigureAwait(false);)
         {
             await Task.Delay(Interval, token).ConfigureAwait(false);
         }

@@ -289,6 +289,7 @@ public sealed class OpenCodeAgentToolTests : IDisposable
 
     private OpenCodeAgent Agent(params AIFunction[] tools) => new(_fake.Client, tools: tools, loggerFactory: _logger)
     {
+        PreviousRunLimit = TimeSpan.FromHours(1),
         ConnectTools = options =>
         {
             _trace.Add("connect");
