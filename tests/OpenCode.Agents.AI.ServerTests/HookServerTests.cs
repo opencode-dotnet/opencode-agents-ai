@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.ServerTests.Support;
+using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.ServerTests;
@@ -238,6 +239,44 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await agent.RunAsync(Script.Of([new Step("my_function", new { })]));
 
         await Assert.That(asked).IsEquivalentTo(["my function", "my function"]);
+    }
+
+    /// <summary>Everything that writes a file has the action <c>edit</c>. The application allows only its own function of this name, or so it thinks.</summary>
+    [Test]
+    [Arguments("the callback")]
+    [Arguments("the hook")]
+    public async Task Allowing_A_Function_Should_Not_Allow_A_Tool_Of_The_Same_Name(string by)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        using var logger = new RecordingLogger();
+        var asked = new ConcurrentQueue<string>();
+        var hooks = by == "the callback" ? null : new OpenCodeHooks
+        {
+            OnPermissionEvaluate = (permission, _) =>
+            {
+                asked.Enqueue(permission.Action);
+                permission.Effect = Effect(permission.Action == "edit" ? "allow" : "deny");
+                return default;
+            },
+        };
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, loggerFactory: logger, more: options =>
+        {
+            options.Permissions = [.. options.Permissions!, new PermissionRule { Action = "edit", Resource = "*", Effect = PermissionEffect.Ask }]; // The fixture sets them.
+            options.Tools = [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => "from my function", "edit"))];
+            options.OnPermissionRequest = (request, _) =>
+            {
+                asked.Enqueue(request.Action);
+                return new(new SessionPermissionReplyRequest { Decision = request.Action == "edit" ? PermissionReply.Once : PermissionReply.Reject });
+            };
+        });
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("file.txt")], [new Step("edit", new { })]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("the application has a function of its own with this name").And.Contains("from my function");
+        await Assert.That(asked).IsEquivalentTo(["edit"]);
+        await Assert.That(logger.Entries.Single().Message).StartsWith("'edit' of OpenCode was refused");
     }
 
     [Test]

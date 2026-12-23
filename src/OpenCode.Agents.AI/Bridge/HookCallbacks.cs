@@ -5,7 +5,7 @@ namespace OpenCode.Agents.AI.Bridge;
 /// <summary>Runs the application's hooks for what the bridge asks, and gives its own model endpoints their address and key.</summary>
 /// <param name="hooks">The application's hooks.</param>
 /// <param name="providers">The application's own model endpoints.</param>
-/// <param name="displayName">Gives the application's own name of a function for the one that OpenCode uses.</param>
+/// <param name="displayName">Gives the application's own name of a function for the one that OpenCode uses. Refuses something else that has a function's name.</param>
 /// <param name="offeredName">Gives the name that OpenCode uses for the application's own name of a function.</param>
 /// <param name="isAnswer">Whether this is the package's own function that takes the run's answer. The application's hooks are not asked about it.</param>
 internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null)

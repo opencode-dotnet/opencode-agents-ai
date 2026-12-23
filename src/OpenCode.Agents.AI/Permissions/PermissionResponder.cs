@@ -6,7 +6,7 @@ namespace OpenCode.Agents.AI.Permissions;
 
 internal sealed class PermissionResponder(SessionsClient sessions, string sessionId, SessionOwnership ownership,
     Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest,
-    CallerCallback callback, Func<string, bool>? isAnswer = null)
+    CallerCallback callback, Func<string, bool>? isAnswer = null, Func<string, string>? nameToDecideBy = null)
 {
     public const string NoHandlerMessage = "No permission handler is configured, so the request was rejected. Continue without this action.";
 
@@ -55,9 +55,21 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
         else if (onPermissionRequest is not null)
         {
             if (!await IsPendingAsync(request, cancellationToken).ConfigureAwait(false)) { return; }
-            reply = await callback.AskAsync(async (asked, token) => await onPermissionRequest(asked, token).ConfigureAwait(false)
+            PermissionRequest asked;
+            try
+            {
+                var name = nameToDecideBy?.Invoke(request.Action) ?? request.Action;
+                asked = name == request.Action ? request : request with { Action = name };
+            }
+            catch (OpenCodeToolException refusal)
+            {
+                await ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject, Message = refusal.Message }, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            reply = await callback.AskAsync(async (shown, token) => await onPermissionRequest(shown, token).ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The permission callback returned no reply."),
-                request, request.SessionId, token => ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, token), cancellationToken).ConfigureAwait(false);
+                asked, request.SessionId, token => ReplyAsync(request, new SessionPermissionReplyRequest { Decision = PermissionReply.Reject }, token), cancellationToken).ConfigureAwait(false);
         }
 
         await ReplyAsync(request, reply, cancellationToken).ConfigureAwait(false);
