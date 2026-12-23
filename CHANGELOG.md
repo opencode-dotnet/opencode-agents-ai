@@ -5,6 +5,12 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
+- A run ends when its work died with the server. After a crash and a restart of a plain `opencode serve`, an interrupted
+  turn fails with an `InvalidOperationException`, and a subagent or a shell in the background gives a warning in the log
+  beside the answer. Before, the run waited until it was cancelled.
+
+## [0.1.0-preview.1]
+
 - Added `OpenCodeAgent` for Microsoft Agent Framework workflows, with regular and streaming
   runs, session reuse and resume by ID, a permission callback and tags on the caller's activity.
   A run waits for the background work that its prompt starts and returns the answers that follow it.

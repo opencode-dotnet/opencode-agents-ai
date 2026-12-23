@@ -34,6 +34,9 @@ internal static partial class Log
     [LoggerMessage(10, LogLevel.Warning, "OpenCode asked whether it may search the web, and nobody answers that here, so the session '{Session}' goes on without the search. To allow searches, set \"websearch\": {{ \"provider\": \"random\" }} in OpenCode's configuration, or answer in OnFormRequest.")]
     public static partial void WebSearchNotAllowed(this ILogger logger, string session);
 
+    [LoggerMessage(11, LogLevel.Warning, "The OpenCode server was started again and does not go on with the {Kind} '{Job}' that the run had started in the background. The run does not wait for it.")]
+    public static partial void JobDied(this ILogger logger, string kind, string job);
+
     [LoggerMessage(13, LogLevel.Warning, "'{Action}' of OpenCode {Outcome}, because the application's function '{Function}' has the same name and a callback could take one for the other. Give the function another name.")]
     public static partial void NameTaken(this ILogger logger, string action, string outcome, string function);
 }

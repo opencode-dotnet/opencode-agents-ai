@@ -693,19 +693,24 @@ Limit: subagents whose job events were lost. A subagent whose job started and en
 known, and neither is a subagent that such a subagent started. The run does not wait when one of them works
 again after its report.
 
-Limit: a turn that a server restart interrupted. A managed OpenCode service resumes it, while a plain
-`opencode serve` never does, and the run cannot see which one it talks to. An idle session proves
-nothing either: a restarted service accepts requests before it resumes the turn. In five kills of a
-service it answered 20 to 31 times that the session was idle, and resumed the turn 116 to 231
-milliseconds after its first answer. The run therefore waits for the end of an open turn, and with a
-plain server it lasts until the caller cancels it.
+**Work that died with the server.** A managed OpenCode service resumes its work after a restart. A plain
+`opencode serve` never does, but lists the jobs as `running` and sends no event for them. The run cannot see
+which one it talks to, and an idle session proves nothing at first: a service resumed a turn 116 to 231
+milliseconds after its first answer, and subagents after up to 2.8 seconds. So after every reconnect the run
+looks for signs of life, once a second and 15 times:
 
-Limit: a job in the background whose server crashed. After its restart a plain `opencode serve` lists the
-subagent or the shell as `running` for ever and sends no event for it, so the run does not end until the
-caller cancels it; then it ends at once. This needs an OpenCode that runs on its own and is started again: a server
-that the application started itself does not come back, and the run fails. The CLI does not wait there,
-because its event stream does not connect again and it fails at once
-([issue 44](https://github.com/opencode-dotnet/opencode-agents-ai/issues/44)).
+- The session's turn and a subagent live when their session is active, a shell when OpenCode lists it in the
+  directory of its session. One sign is enough.
+- A turn without a sign fails the run, also when the prompt still waits in the queue. The caller can continue
+  the session with a new run.
+- A job without a sign gives a warning in the log, and the run ends without it. One that OpenCode does not list
+  any more has ended regularly.
+- When one of these requests fails, the search begins again. A server that starts refuses requests at first.
+
+The CLI has no such case: its event stream does not connect again, so it fails at once.
+
+Limit: a script, an image and a video show no sign of life. The run waits for one that died until the caller cancels.
+And a service that needs more than 15 seconds to go on counts as dead.
 
 Limit: a server that goes away during one of the run's own requests. That request fails, and the run ends with its
 `OpenCodeTransportException`. Waiting for the reconnect instead is not safe: when only the request failed, the

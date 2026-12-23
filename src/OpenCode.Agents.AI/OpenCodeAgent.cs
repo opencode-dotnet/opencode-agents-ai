@@ -39,6 +39,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     /// <summary>How long a queued message may wait for its turn to start; OpenCode's own client waits as long.</summary>
     internal TimeSpan InboxGrace { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long the run's work may show no sign of life after the connection was lost.</summary>
+    internal TimeSpan LifeLimit { get; init; } = TimeSpan.FromSeconds(15);
+
     /// <summary>How long a server that is gone or stuck may hold a run that has to stop.</summary>
     internal TimeSpan StopLimit { get; init; } = TimeSpan.FromSeconds(10);
 
@@ -219,7 +222,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback, name => functions.IsAnswer(sessionId, name), name => functions.NameToDecideBy(sessionId, name, _logger));
         var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership), _options.OnFormRequest, callback, _logger);
         var mapper = new TurnEventMapper(Id, promptId, name => functions.DisplayName(sessionId, name));
-        var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
+        var jobs = new BackgroundJobs(_client, prompt, InboxGrace, LifeLimit, _logger, cancellationToken);
         var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, ownership, hooks, tags);
         try
         {

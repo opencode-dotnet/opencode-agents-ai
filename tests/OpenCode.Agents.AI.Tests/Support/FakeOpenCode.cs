@@ -269,6 +269,11 @@ internal sealed class FakeOpenCode
             .Returns(new SessionPermissionListResponse { Status = 200, Requests = requests });
 
 #pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync, its request and response arrange the job snapshot.
+    /// <summary>Asks again for every request.</summary>
+    public void Jobs(Func<IReadOnlyList<IJobInfo>> list) =>
+        Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new ExperimentalJobListResponse { Status = 200, Jobs = list() });
+
     public void Jobs(IReadOnlyList<IJobInfo> jobs, string? sessionId = null) =>
         Experimental.ListJobsAsync(Arg.Is<ExperimentalJobListRequest>(request => sessionId == null
             || (request.SessionId == sessionId && request.Descendants == true)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

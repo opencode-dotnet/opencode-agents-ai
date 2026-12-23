@@ -180,6 +180,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         }
         TakeStored(recovered);
         Finished = recovered.OriginalFailed;
+        jobs.WatchLife(() => _open || !Delivered);
         // An open turn still runs or waits for a restarted server to resume it, so its own end starts the check.
         if (!_open && (Delivered || _failure is not null)) { jobs.RequestCheck(); }
         return Delivered ? [mapper.Map(connected), .. recovered.Updates] : [];

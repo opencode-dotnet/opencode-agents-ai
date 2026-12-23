@@ -12,6 +12,9 @@ internal static class Script
     /// <summary>The model's provider refuses the request, and the turn fails.</summary>
     public static readonly Step Failure = new("no answer", new { });
 
+    /// <summary>The model never answers.</summary>
+    public static readonly Step Silence = new("silence", new { });
+
     public static Step Write(string path, string content = "written") => new("write", new { path, content });
 
     public static Step Read(string path) => new("read", new { path });

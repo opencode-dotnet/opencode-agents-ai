@@ -32,6 +32,9 @@ internal sealed class ScriptedModel : IAsyncDisposable
     /// <summary>An endpoint that only looks at the requests, whatever their protocol is.</summary>
     public bool Refuses { get; init; }
 
+    /// <summary>How many requests wait for an answer that does not come.</summary>
+    public int Silent { get; private set; }
+
     /// <summary>All that the model got to read.</summary>
     public ConcurrentQueue<string> Requests { get; } = new();
 
@@ -93,6 +96,12 @@ internal sealed class ScriptedModel : IAsyncDisposable
 
         var sent = JsonNode.Parse(request)!; // OpenCode sends an object with the messages.
         var calls = NextCalls(sent["messages"]!.AsArray(), [.. (sent["tools"]?.AsArray() ?? []).Select(tool => (string?)tool?["function"]?["name"] ?? "")]);
+        if (calls is [{ } silence, ..] && (string?)silence["function"]?["name"] == Script.Silence.Tool)
+        {
+            Silent++;
+            return;
+        }
+
         if (calls is [{ } call, ..] && (string?)call["function"]?["name"] == Script.Failure.Tool)
         {
             context.Response.StatusCode = (int)HttpStatusCode.BadRequest;

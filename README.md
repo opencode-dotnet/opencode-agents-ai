@@ -515,10 +515,10 @@ If the server goes away, the SDK reconnects and the run goes on with the stored 
 failed attempts in a row (about 5 to 15 seconds after a drop) the run ends with an
 `InvalidOperationException`, and you can continue the session when the server is back. If the network
 fails without closing the connection, the SDK needs up to 45 seconds to notice. A managed OpenCode
-service resumes a turn that its restart interrupted. A plain `opencode serve` does not, and the run
-then waits until you cancel it. The same happens with a subagent or a shell in the background: when an
-OpenCode that runs on its own crashes and is started again, for example in a container, it lists that
-work as running for ever and the run does not end. So give each run a time limit there; cancelling works at once.
+service resumes a turn that its restart interrupted. A plain `opencode serve` does not: about 15 seconds
+after it is back, the run ends with an `InvalidOperationException`. When only a subagent or a shell in the
+background has died with it, you get the answer, and the log has a warning. For a script in the background nothing
+shows that it has died, so give each run a time limit when your server can restart by itself.
 When the server goes away exactly while the run waits for the answer to one of its own requests, for example at the end of
 a turn, the run does not go on: it ends with an `OpenCodeTransportException`, and you can continue the session.
 
