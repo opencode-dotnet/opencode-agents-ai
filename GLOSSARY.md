@@ -24,7 +24,7 @@ This package: it makes OpenCode available to MAF as an `AIAgent`.
 _Avoid_: provider (when referring to a service that runs models; say model provider)
 
 **Reference provider**:
-Microsoft's MAF provider for GitHub Copilot, whose features this package offers for OpenCode.
+Microsoft's MAF provider for Copilot, `Microsoft.Agents.AI.Copilot`, whose features this package offers for OpenCode.
 _Avoid_: template, upstream (upstream is OpenCode)
 
 **Agent**:

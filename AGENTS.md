@@ -7,7 +7,7 @@ queue is this repository's GitHub Issues.
 
 ## Purpose
 
-**Microsoft Agent Framework, adapted to OpenCode: what Microsoft's GitHub Copilot provider does for
+**Microsoft Agent Framework, adapted to OpenCode: what Microsoft's Copilot provider does for
 Copilot, this package does for OpenCode, with the same features and through the same abstractions.**
 `docs/VISION.md` owns this sentence, and `docs/architecture/feature-parity.md` lists what is still
 missing. Every design, plan and brief starts from both.

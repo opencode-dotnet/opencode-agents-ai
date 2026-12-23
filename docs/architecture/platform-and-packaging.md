@@ -96,7 +96,7 @@ document. A polyfilled member whose downlevel behaviour is a hazard is banned in
 - MAF packages are added with their first consumer. The dependency direction and the MAF boundary
   are owned by `agent-integration.md`.
 - `Microsoft.Extensions.Logging.Abstractions` serves the constructors' `ILoggerFactory`, as in
-  Microsoft's GitHub Copilot provider.
+  Microsoft's Copilot provider.
 - Two npm packages serve the checks, each pinned exactly with its own `bun.lock`: the clone detector in
   `tools/jscpd/package.json`, and the OpenCode executable of the server tests in `tools/opencode/package.json`.
 - Restore uses `nuget.config` with a cleared source list and nuget.org only, unless a concrete new

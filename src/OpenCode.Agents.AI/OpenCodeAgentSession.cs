@@ -47,11 +47,11 @@ public sealed class OpenCodeAgentSession : AgentSession
 
     private static JsonTypeInfo<OpenCodeAgentSession> GetSessionTypeInfo(JsonSerializerOptions options)
     {
-        // The typed metadata overload is available only on .NET 11 and later.
-#if NET11_0_OR_GREATER
-        return options.GetTypeInfo<OpenCodeAgentSession>();
-#else
+        // .NET 10 brings a System.Text.Json without the typed overload. The older targets take it from the package.
+#if NET && !NET11_0_OR_GREATER
         return (JsonTypeInfo<OpenCodeAgentSession>)options.GetTypeInfo(typeof(OpenCodeAgentSession));
+#else
+        return options.GetTypeInfo<OpenCodeAgentSession>();
 #endif
     }
 

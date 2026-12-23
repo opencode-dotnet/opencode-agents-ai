@@ -37,9 +37,10 @@ publication is authorized separately.
 1. The five hooks of a session: `OnSessionPrompt`, `OnSessionRetry`, `OnSessionIdle`, `OnSessionStep` and
    `OnSessionContext`.
 2. MCP servers for one session instead of the whole directory.
+3. A check of OpenCode's version when a run starts, so that one that is too old is named.
 
 With it, every row of [feature parity](architecture/feature-parity.md) is proven, the list of the features of
-Microsoft's GitHub Copilot provider. No stable version comes before that.
+Microsoft's Copilot provider. No stable version comes before that.
 
 ## Later
 
