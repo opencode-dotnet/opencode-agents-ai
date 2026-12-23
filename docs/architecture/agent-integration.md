@@ -429,9 +429,9 @@ package. There are two ways to load it:
 
 The version is in the plugin's name, so applications with different versions of the bridge can share a server. An
 installed copy is never changed, so every released change of the plugin gets a new version. Each version keeps its own
-list of sessions. So a session that one version refuses after a crash stays refused also during a run with another
-version, when both are loaded in its directory. A fork of the session or a restart of the server ends that, and the
-bridge's text names both.
+list of sessions. A run with hooks takes over what version 1 of the bridge refuses in its session: the tools work during
+the run, and this version goes on refusing them after it. A session of a run without hooks stays refused. A fork of the
+session or a restart of the server ends that, and the bridge's text names both.
 
 A run registers its session after the rules and before the prompt. The bridge then asks for that session and its
 subagents, and only for the hooks that are set.

@@ -365,7 +365,7 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
         var directory = fixture.NewDirectory();
         await using var endpoint = new ScriptedModel();
         var source = await OpenCodeFixture.ReadAsync(AppContext.BaseDirectory, "opencode-plugin/index.ts") ?? "";
-        await OpenCodeFixture.WriteAsync(directory, ".opencode/plugins/opencode-agents-ai-bridge-1/index.ts", OpenCodeFixture.Replace(source, "host.integration.list(", "(host.integration as any).gone("));
+        await OpenCodeFixture.WriteAsync(directory, ".opencode/plugins/opencode-agents-ai-bridge-2/index.ts", OpenCodeFixture.Replace(source, "host.integration.list(", "(host.integration as any).gone("));
         await using var broken = OpenCodeFixture.Agent(client, directory, hooks: null, more: options => Use(options, "own-broken", Provider(endpoint, "application-key")));
         await using var person = OpenCodeFixture.Agent(client, directory, hooks: null);
         await using var hooked = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnToolExecuteAfter = (_, _) => default });

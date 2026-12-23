@@ -5,7 +5,7 @@ namespace OpenCode.Agents.AI.Bridge;
 /// <summary>The calls of the bridge, the plugin in <c>opencode-plugin/index.ts</c>. Both files change together.</summary>
 internal static class BridgeProtocol
 {
-    public const string Version = "1";
+    public const string Version = "2";
 
     /// <summary>The version is in the name, so applications with different versions of this package can share a server.</summary>
     public const string PluginId = "opencode-agents-ai-bridge-" + Version;

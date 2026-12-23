@@ -5,10 +5,10 @@ import type { Plugin } from "@opencode/plugin"
 
 /**
  * A released change of this file needs a new version, also a fix: a copy that an application has installed in a project stays as it is.
- * The version is in every name, so copies of several versions work beside each other. Whoever raises it checks what a session that the old
- * version refuses after a crash does to a run with the new one: today the old copy goes on refusing.
+ * The version is in every name, so copies of several versions work beside each other. Whoever raises it lets `register` take over what the
+ * version before refuses after a crash. The old copy would go on refusing it, also during a run with the new one.
  */
-const VERSION = "1"
+const VERSION = "2"
 const ID = `opencode-agents-ai-bridge-${VERSION}`
 /** `next` returns empty after this time, so that a connection which died without a word is noticed. */
 const NEXT_MS = 20_000
@@ -69,6 +69,8 @@ type Memory = {
 /** What the bridge has added in a directory, and for which runs. */
 type Added = Readonly<Record<Kind, Map<string, { readonly content: Data; readonly owners: ReadonlySet<Owner> }>>>
 
+/** The memory of version 1, when that is in this server, too. */
+const earlier = (): Memory | undefined => (globalThis as Data)[Symbol.for("opencode-agents-ai-bridge-1") as never]
 const key = Symbol.for(ID)
 const memory: Memory = ((globalThis as Data)[key as never] ??= { owners: new Map(), parents: new Map(), directories: new Map(), next: 0 })
 const { owners, parents } = memory
@@ -384,13 +386,17 @@ export default {
               return { problem: { kind: "skill", id, reason: reasonOf(error) } }
             }
           }
-          const former = owners.get(input.session)
-          if (former && !former.gone) lose(former)
-          const inherited = former?.left ?? new Set<Part>()
+          // Only a run with hooks of its own takes over from version 1. What that one refuses stays refused after the run, from here.
+          const old = input.hooks.length > 0 ? earlier() : undefined
+          const formers = [owners.get(input.session), old?.owners.get(input.session)]
+          for (const former of formers) if (former && !former.gone) lose(former)
+          const inherited = new Set(formers.flatMap((former) => [...(former?.left ?? [])]))
           const adds = { provider: new Map<string, Data>(Object.entries(providers)), agent: new Map<string, Data>(Object.entries(agents)), skill }
           const owner: Owner = { id: input.registration, session: input.session, hooks: new Set(input.hooks), adds, open: new Map(), waiting: new Set(), inherited, left: inherited, gone: false }
           owners.set(input.session, owner)
           watch(owner)
+          // It takes away what its lost run has added here.
+          if (old?.owners.delete(input.session)) await old.directories.get(directory)?.place().catch(() => {})
           return {}
         },
         next: async (input: Data, context) => {
