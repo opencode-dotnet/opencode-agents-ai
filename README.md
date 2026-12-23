@@ -282,7 +282,8 @@ var coder = client.AsAIAgent(new OpenCodeAgentOptions
 
 - **Your key stays in your app.** It goes along with each request of this agent's session and its subagents. OpenCode's
   configuration, API and files never have it, and another session that names the provider does not reach your address.
-  The address itself can be in an error that OpenCode stores, so put no secret into it.
+  The address itself can be in an error that OpenCode stores, so put no secret into it. OpenCode also keeps the text
+  with which your endpoint refuses a request, so an endpoint that repeats the key there puts it into the session.
 - **For a token that changes,** set `Hooks.OnSessionModelRequest`. It runs before each request:
 
   ```csharp

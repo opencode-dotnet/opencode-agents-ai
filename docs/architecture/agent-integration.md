@@ -492,7 +492,8 @@ bridge adds each provider in OpenCode's memory, with an address at which nothing
 model request of the session and its subagents it asks the run, which gives the address, the key and the headers. So
 OpenCode's API, its events and its files never have the key and the headers, and the address only in an error: when the
 endpoint refuses a request without a text, OpenCode names the address without its query. That error is in the session,
-in the events and in the log. When the endpoint refuses with a text, OpenCode keeps that text. Then `OnSessionModelRequest` runs, if it is set.
+in the events and in the log. When the endpoint refuses with a text, OpenCode keeps that text, also when the
+endpoint repeats the key in it. Then `OnSessionModelRequest` runs, if it is set.
 
 - **The key goes only to its own provider.** Before each request the bridge compares the provider and its models with
   what it has added. Another provider of the same ID, in a directory to which the session was moved, is a different

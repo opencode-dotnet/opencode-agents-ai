@@ -457,7 +457,7 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
         await Assert.That(await fixture.FilesWithAsync(key)).IsEmpty();
     }
 
-    /// <summary>OpenCode writes the address into the error, and nothing else of what the application gave.</summary>
+    /// <summary>When the endpoint refuses without a text, OpenCode writes the address into the error, and nothing else of what the application gave.</summary>
     [Test]
     public async Task A_Refused_Request_Should_Not_Show_Or_Store_The_Key()
     {
