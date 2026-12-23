@@ -50,6 +50,9 @@
         public System.Func<OpenCode.Agents.AI.SessionIdleHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionIdle { get; set; }
         public System.Func<OpenCode.Agents.AI.SessionModelRequestHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionModelRequest { get; set; }
         public System.Func<OpenCode.Agents.AI.SessionRetryHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionRetry { get; set; }
+        [System.Diagnostics.CodeAnalysis.Experimental("OPENCODE001", UrlFormat="https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/master/docs/guide/exp" +
+            "erimental.md#opencode001")]
+        public System.Func<OpenCode.Agents.AI.SessionStepHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionStep { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteAfterHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteAfter { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteBeforeHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteBefore { get; set; }
     }
@@ -132,6 +135,20 @@
         public required OpenCode.Sdk.Models.SessionStructuredError Error { get; init; }
         public required OpenCode.Sdk.Models.ModelRef Model { get; init; }
         public required string SessionId { get; init; }
+    }
+    public sealed class SessionStepHook
+    {
+        public SessionStepHook() { }
+        public required bool First { get; init; }
+        public required System.Collections.Generic.IList<OpenCode.Agents.AI.SessionStepMessage> Messages { get; init; }
+        public required string SessionId { get; init; }
+    }
+    public sealed class SessionStepMessage : System.IEquatable<OpenCode.Agents.AI.SessionStepMessage>
+    {
+        public SessionStepMessage(string Text) { }
+        public string? Description { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement>? Metadata { get; init; }
+        public string Text { get; init; }
     }
     public sealed class ToolExecuteAfterError : System.IEquatable<OpenCode.Agents.AI.ToolExecuteAfterError>
     {

@@ -21,6 +21,7 @@ const FAILED = "The tool failed, and its error is withheld because the applicati
 const REQUEST = "session.model.request"
 const RETRY = "session.retry"
 const IDLE = "session.idle"
+const STEP = "session.step"
 /** The address of every provider that the bridge adds. Nothing answers there, so a session without the application reaches nobody. */
 const NOWHERE = "http://127.0.0.1:9/opencode-agents-ai-bridge"
 /** For a comparison: without the order of the fields, and without those that are not set. */
@@ -33,7 +34,7 @@ type Kind = (typeof KINDS)[number]
 const each = <T>(make: () => T): Record<Kind, T> => ({ provider: make(), agent: make(), skill: make() })
 /** What hooks are asked about. After a crash the session stays refused for exactly that. A hook that only says how OpenCode goes on refuses nothing. */
 type Part = "tool" | "model"
-const partOf = (hook: string): Part | undefined => (hook === REQUEST ? "model" : hook === RETRY || hook === IDLE ? undefined : "tool")
+const partOf = (hook: string): Part | undefined => (hook === REQUEST ? "model" : [RETRY, IDLE, STEP].includes(hook) ? undefined : "tool")
 type Hook = { readonly id: string; readonly name: string; readonly content: Data; readonly settle: (answer: Data) => void }
 type Owner = {
   readonly id: string
@@ -524,6 +525,8 @@ export default {
       await place(owner)
       const [problem] = await problemsOf(owner)
       if (problem) throw new Error(`The application's ${problem.kind} '${problem.id}' cannot be used in this directory any more, ${LATER[problem.reason]}.`)
+      const answer = await ask(STEP, event.sessionID, { sessionID: event.sessionID, first: event.first, messages: event.messages })
+      if (answer?.messages) event.messages.splice(0, event.messages.length, ...answer.messages)
     })
 
     // OpenCode lists the subagents that the agent may start, and looks only at the agent's rules. The run's session has a rule of its own.

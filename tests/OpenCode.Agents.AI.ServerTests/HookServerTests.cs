@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.ServerTests.Support;
 using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk.Models;
+using TUnit.Assertions.Enums;
 
 namespace OpenCode.Agents.AI.ServerTests;
 
@@ -418,6 +419,36 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await Assert.That((background.Kind, background.Agent, background.Description)).IsEqualTo(("subagent", "General", "a part"));
         await Assert.That(seen.Any(idle => idle.SessionId == background.ChildSessionId)).IsTrue();
         await Assert.That(logger.Entries.Select(entry => entry.Message)).IsEquivalentTo(["The hook 'session.idle' failed, so OpenCode went on as without it."]);
+    }
+
+    /// <summary>The model reads the message with the step before which it was added, and with every later one.</summary>
+    [Test]
+    public async Task OnSessionStep_Should_Give_The_Model_A_Message()
+    {
+        using var client = fixture.Server.CreateClient();
+        using var logger = new RecordingLogger();
+        var mark = Guid.NewGuid().ToString("N");
+        var firsts = new ConcurrentQueue<bool>();
+        var hooks = new OpenCodeHooks
+        {
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+            OnSessionStep = (step, _) =>
+            {
+                firsts.Enqueue(step.First);
+                if (firsts.Count == 3) { throw new InvalidOperationException("The run does not end with this."); }
+                step.Messages.Add(new(mark));
+                return default;
+            },
+#pragma warning restore OPENCODE001
+        };
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks, more: options => options.Title = "A title would be one more request.", loggerFactory: logger);
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("first.txt")], [Script.Write("second.txt")]));
+
+        await Assert.That(firsts).IsEquivalentTo([true, false, false], CollectionOrdering.Matching);
+        await Assert.That(fixture.ModelRequests.Select(request => request.Split([mark], StringSplitOptions.None).Length - 1).Where(count => count > 0)).IsEquivalentTo([1, 2, 2], CollectionOrdering.Matching);
+        await Assert.That(response.Text).IsEqualTo("done");
+        await Assert.That(logger.Entries.Select(entry => entry.Message)).IsEquivalentTo(["The hook 'session.step' failed, so OpenCode went on as without it."]);
     }
 
     private static string Path(JsonElement input) => input.GetProperty("path").GetString() ?? "";

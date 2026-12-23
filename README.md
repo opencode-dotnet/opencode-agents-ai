@@ -410,8 +410,8 @@ What you can rely on:
 
 - Your hook is asked before a tool runs, after it, for a permission, and before each request to a model: in this
   session, in its subagents and in scripts, while your run lasts.
-- When your hook fails or your app is gone, this is refused, withheld or not sent. Only `OnSessionRetry` and
-  `OnSessionIdle` refuse nothing: OpenCode then goes on by itself.
+- When your hook fails or your app is gone, this is refused, withheld or not sent. Only `OnSessionRetry`,
+  `OnSessionIdle` and `OnSessionStep` refuse nothing: OpenCode then goes on by itself.
 - It is not asked in other sessions, in automations, or for what a command prints in the background.
 - It is not asked after the session was moved to a directory without the bridge. The run then ends with an error, but a
   tool can start and a request can go out before that.
@@ -472,6 +472,32 @@ var hooks = new OpenCodeHooks
 
 **Always set a limit, as here.** OpenCode has none: after each message it asks again, and an agent that cannot do it works,
 and costs money, until you cancel the run.
+
+#### Tell the agent something while it works
+
+`Hooks.OnSessionStep` runs before each step and can give the model a message, also when no tool ran. The message stays in
+the session, so add one only when there is something new:
+
+```csharp
+var clock = System.Diagnostics.Stopwatch.StartNew();
+var told = false;
+#pragma warning disable OPENCODE001 // OpenCode marks this hook as experimental and can change it in every version.
+var hooks = new OpenCodeHooks
+{
+    OnSessionStep = (step, _) =>
+    {
+        // Subagents take steps too, and only the one that takes this step reads the message.
+        if (!told && step.SessionId == session.SessionId && clock.Elapsed > TimeSpan.FromMinutes(10))
+        {
+            told = true;
+            step.Messages.Add(new("Ten minutes are over. Finish what you have."));
+        }
+
+        return default;
+    },
+};
+#pragma warning restore OPENCODE001
+```
 
 ### Questions and forms
 

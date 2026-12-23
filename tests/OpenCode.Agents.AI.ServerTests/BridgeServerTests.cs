@@ -285,7 +285,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         await using var plain = OpenCodeFixture.Agent(client, directory, hooks: null);
         var session = (OpenCodeAgentSession)await plain.CreateSessionAsync();
         await plain.RunAsync("Hello", session);
-        string[] hooks = ["session.retry", "session.idle"];
+        string[] hooks = ["session.retry", "session.idle", "session.step"];
         await CallAsync(client, directory, BridgeId, "register", new { registration = "harmless", session = session.SessionId, hooks });
         await CallAsync(client, directory, BridgeId, "unregister", new { registration = "harmless", keep = true });
 

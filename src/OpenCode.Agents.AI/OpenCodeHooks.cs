@@ -75,4 +75,12 @@ public sealed class OpenCodeHooks
     /// </remarks>
     [Experimental("OPENCODE001", UrlFormat = "https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/master/docs/guide/experimental.md#opencode001")]
     public Func<SessionIdleHook, CancellationToken, ValueTask>? OnSessionIdle { get; set; }
+
+    /// <summary>Gets or sets the hook before each step of the agent. It can give the model a message, for example a fact that has changed since the last step.</summary>
+    /// <remarks>
+    /// The messages stay in the session, and every later request has them too. So add one only when there is something new. After an exception,
+    /// which the agent logs, or without the application, the step goes on without a message. It is experimental, as <see cref="OnSessionIdle"/> is.
+    /// </remarks>
+    [Experimental("OPENCODE001", UrlFormat = "https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/master/docs/guide/experimental.md#opencode001")]
+    public Func<SessionStepHook, CancellationToken, ValueTask>? OnSessionStep { get; set; }
 }

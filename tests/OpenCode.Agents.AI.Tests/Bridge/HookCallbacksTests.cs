@@ -167,6 +167,21 @@ public sealed class HookCallbacksTests
         ], CollectionOrdering.Matching);
     }
 
+    /// <summary>What a plugin of the server has added stays.</summary>
+    [Test]
+    public async Task Step_Should_Add_A_Message()
+    {
+        SessionStepHook? seen = null;
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionStep = (step, _) => { seen = step; step.Messages.Add(new("new") { Description = "shown" }); return default; } });
+#pragma warning restore OPENCODE001
+
+        var answer = await AskAsync(callbacks, "session.step", """{"sessionID":"s","first":true,"messages":[{"text":"old","metadata":{"goal":1}}]}""");
+
+        await Assert.That((seen!.SessionId, seen.First)).IsEqualTo(("s", true)); // The hook has run.
+        await Assert.That(answer).IsEqualTo("""{"messages":[{"text":"old","metadata":{"goal":1}},{"text":"new","description":"shown"}]}""");
+    }
+
     private static Dictionary<string, OpenCodeProvider> Own(string package) => new(StringComparer.Ordinal)
     {
         ["own"] = new OpenCodeProvider

@@ -218,7 +218,7 @@ internal sealed class HookConnection : IAsyncDisposable
         {
             return await _hooks.AskAsync(hook, _callbacks.Token).ConfigureAwait(false);
         }
-        catch (Exception error) when (hook.Name is BridgeProtocol.SessionRetry or BridgeProtocol.SessionIdle && !_callbacks.IsCancellationRequested)
+        catch (Exception error) when (hook.Name is BridgeProtocol.SessionRetry or BridgeProtocol.SessionIdle or BridgeProtocol.SessionStep && !_callbacks.IsCancellationRequested)
         {
             _logger.HookIgnored(error, hook.Name);
             return new HookAnswer();

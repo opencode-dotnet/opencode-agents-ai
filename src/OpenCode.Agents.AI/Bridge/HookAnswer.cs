@@ -26,4 +26,6 @@ internal sealed record HookAnswer
     public IReadOnlyDictionary<string, string>? Headers { get; init; }
 
     public BridgeRetryDecision? Decision { get; init; }
+
+    public IEnumerable<SessionStepMessage>? Messages { get; init; }
 }
