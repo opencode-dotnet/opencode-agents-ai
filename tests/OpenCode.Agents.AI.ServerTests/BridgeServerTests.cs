@@ -365,7 +365,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         await run;
 
         await OpenCodeFixture.WaitUntilIdleAsync(client, directory);
-        await Assert.That(await fixture.StoredAsync(session.SessionId!)).Contains("its result is withheld").And.DoesNotContain(secret); // The run has created the session.
+        await Assert.That(await fixture.StoredAsync(session.SessionId!)).Contains("its error is withheld").And.DoesNotContain(secret); // The run has created the session.
     }
 
     /// <summary>A script that tries again and again.</summary>

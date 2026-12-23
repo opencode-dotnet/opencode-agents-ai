@@ -68,6 +68,9 @@ Console.WriteLine(response.Text);
 var savedSessionId = session.SessionId!;
 ```
 
+When nobody names a model, OpenCode chooses one, and that can be an expensive one. `Model` in `OpenCodeAgentOptions`
+sets it: "[Choose the model and add MCP servers](#choose-the-model-and-add-mcp-servers)".
+
 ### Continue a conversation
 
 Keep a separate session for each conversation. When a loop returns to a role, pass its
@@ -91,10 +94,11 @@ Console.WriteLine(followUp.Text);
 `RunAsync<T>` gives you the answer as an object of your type:
 
 ```csharp
-public sealed record Finding(string File, int Line, string Problem);
-
 var review = await agent.RunAsync<IReadOnlyList<Finding>>("Review the last commit. List the problems.", session);
 foreach (var finding in review.Result) { Console.WriteLine($"{finding.File}:{finding.Line} {finding.Problem}"); }
+
+// At the end of the file.
+public sealed record Finding(string File, int Line, string Problem);
 ```
 
 `review.Text` is the JSON of the answer and nothing else. What the model writes besides is in the messages, as
@@ -163,6 +167,10 @@ To choose a model, a directory or a permission callback as well, set `Tools` and
   permission callback first. A rule in `Permissions` that names or denies the function wins, and the agent
   logs a warning when that rule allows it without asking. If your callback answers `Always`, OpenCode does not
   ask again for that function in the same session.
+- **Give a function a name of its own.** Your callback and your hooks see it under the name that you gave it, so they can
+  decide by it. When OpenCode, an MCP server or a plugin has a tool or a permission of the same name, for example `edit`,
+  the agent refuses that one where it would ask your callback or a hook, and your logger gets a warning. With only
+  `OnToolExecuteAfter`, that tool runs, and the model gets no result.
 - **What the model gets:** text, JSON and images. When a function throws, the model gets a general error
   message and your logger gets the exception. Pass an `ILoggerFactory` to the `OpenCodeAgent`
   constructor to see it.
@@ -221,6 +229,8 @@ OpenCode finds the skills and agents of your project by itself, in `.opencode/sk
 `.opencode/agents/<name>.md`. Your app can also bring its own:
 
 ```csharp
+using OpenCode.Sdk.Models;
+
 await using var server = await OpenCodeServer.StartAsync(new OpenCodeServerOptions().AddAgentBridge());
 using var client = server.CreateClient();
 var lead = client.AsAIAgent(new OpenCodeAgentOptions
@@ -264,6 +274,8 @@ var lead = client.AsAIAgent(new OpenCodeAgentOptions
 The agent can use a model behind your own address and key. OpenCode's configuration does not have to know it:
 
 ```csharp
+using OpenCode.Sdk.Models;
+
 await using var server = await OpenCodeServer.StartAsync(new OpenCodeServerOptions().AddAgentBridge());
 using var client = server.CreateClient();
 var coder = client.AsAIAgent(new OpenCodeAgentOptions
@@ -314,11 +326,12 @@ takes the address, the key and the model from environment variables.
 ### Answer permission requests
 
 Without a callback, the agent rejects permission requests with an explanation. To choose
-the reply in your app, add `using OpenCode.Sdk.Models;` and replace the agent construction
-above. This callback declines every request it receives. To approve an action once, return
+the reply in your app, replace the agent construction above. This callback declines every request it receives. To approve an action once, return
 a reply with `Decision = PermissionReply.Once`.
 
 ```csharp
+using OpenCode.Sdk.Models;
+
 var options = new OpenCodeAgentOptions
 {
     OnPermissionRequest = (request, token) =>
@@ -348,6 +361,8 @@ returns no reply, the agent rejects the request and the run throws your exceptio
 OpenCode decides a permission. This agent may only read, and it never sees a key that is in a file:
 
 ```csharp
+using OpenCode.Sdk.Models;
+
 await using var server = await OpenCodeServer.StartAsync(new OpenCodeServerOptions().AddAgentBridge());
 using var client = server.CreateClient();
 var reader = client.AsAIAgent(new OpenCodeAgentOptions
@@ -395,6 +410,8 @@ When you forbid only single tools, deny these five too. With them, the model can
 session:
 
 ```csharp
+using OpenCode.Sdk.Models;
+
 string[] elsewhere = ["opencode_session_create", "opencode_session_prompt", "opencode_session_move", "automation_create", "automation_update"];
 var rules = elsewhere.Select(tool => new PermissionRule { Action = tool, Resource = "*", Effect = PermissionEffect.Deny }).ToList();
 ```
@@ -416,6 +433,8 @@ How to use hooks:
 Set `OnFormRequest` to answer when the agent asks a question, or when an MCP server or a tool needs input:
 
 ```csharp
+using OpenCode.Sdk.Models;
+
 var options = new OpenCodeAgentOptions
 {
     OnFormRequest = (form, token) =>
@@ -455,6 +474,8 @@ other request for input is cancelled and fails the run, except for the two below
 A tool's `Result` is its text. Its images and files are in the `Files` of the same result:
 
 ```csharp
+using Microsoft.Extensions.AI;
+
 foreach (var result in response.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>())
 {
     if (result.AdditionalProperties?["Files"] is IReadOnlyList<AIContent> files)

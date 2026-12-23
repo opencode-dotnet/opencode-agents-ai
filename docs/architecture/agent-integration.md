@@ -361,6 +361,15 @@ application's own:
   script without asking anybody and then passes over an `ask` for every resource, but not over a narrower
   one, so the script gets a refusal.
 
+The permission callback and the hooks get the function's own name, because they decide by it. OpenCode, an MCP server or
+a plugin can have a tool or an action with the same name: everything that writes a file is an `edit`. A callback that
+allows its function would then allow that one, too. OpenCode's name for the function has the connection's name in it, so
+the run can tell them apart. It refuses the other one before anybody is asked, also in a hook, and logs a warning. Where
+only `OnToolExecuteAfter` is set, the other one is over already, so its result or its error is withheld, and the model reads
+whether it ran or failed. A list
+of forbidden names for functions would not do: nobody knows the names of the MCP servers and plugins beforehand. Without
+a callback or a hook the other one works as usual.
+
 The rules stay in the session. They also apply to its later runs and to its other clients. A subagent
 takes them over when it starts. One from before a rule was added cannot ask, so it is refused a function
 that requires approval.
@@ -461,7 +470,8 @@ subagents, and only for the hooks that are set.
 
 What the hooks see:
 
-- The application's own function has its own name, also as the action of a permission.
+- The application's own function has its own name, also as the action of a permission. Something else in OpenCode that has
+  this name is refused ([Rules in the session](#rules-in-the-session)).
 - A changed `Input` is what the tool runs with and what the permission is checked for. The stored call and the
   run's updates keep the model's input.
 - The model reads `Content` of a result, and a script of Code Mode gets `Output`, so both can hold a secret. OpenCode

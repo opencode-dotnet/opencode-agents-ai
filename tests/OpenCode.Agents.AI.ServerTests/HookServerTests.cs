@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.ServerTests.Support;
+using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.ServerTests;
@@ -238,6 +239,85 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await agent.RunAsync(Script.Of([new Step("my_function", new { })]));
 
         await Assert.That(asked).IsEquivalentTo(["my function", "my function"]);
+    }
+
+    /// <summary>Everything that writes a file has the action <c>edit</c>. The application allows only its own function of this name, or so it thinks.</summary>
+    [Test]
+    [Arguments("the callback")]
+    [Arguments("the hook")]
+    public async Task Allowing_A_Function_Should_Not_Allow_A_Tool_Of_The_Same_Name(string by)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        using var logger = new RecordingLogger();
+        var asked = new ConcurrentQueue<string>();
+        var hooks = by == "the callback" ? null : new OpenCodeHooks
+        {
+            OnPermissionEvaluate = (permission, _) =>
+            {
+                asked.Enqueue(permission.Action);
+                permission.Effect = Effect(permission.Action == "edit" ? "allow" : "deny");
+                return default;
+            },
+        };
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, loggerFactory: logger, more: options =>
+        {
+            options.Permissions = [.. options.Permissions!, new PermissionRule { Action = "edit", Resource = "*", Effect = PermissionEffect.Ask }]; // The fixture sets them.
+            options.Tools = [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => "from my function", "edit"))];
+            options.OnPermissionRequest = (request, _) =>
+            {
+                asked.Enqueue(request.Action);
+                return new(new SessionPermissionReplyRequest { Decision = request.Action == "edit" ? PermissionReply.Once : PermissionReply.Reject });
+            };
+        });
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("file.txt")], [new Step("edit", new { })]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("the application has a function of its own with this name").And.Contains("from my function");
+        await Assert.That(asked).IsEquivalentTo(["edit"]);
+        await Assert.That(logger.Entries.Single().Message).StartsWith("'edit' of OpenCode was refused");
+    }
+
+    /// <summary>Nobody stops the tool before it runs, so the model must not read that it was refused: it would do the work again.</summary>
+    [Test]
+    public async Task A_Tool_Of_The_Same_Name_Should_Say_That_It_Has_Run()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        using var logger = new RecordingLogger();
+        var hooks = new OpenCodeHooks { OnToolExecuteAfter = (_, _) => default };
+        // Case makes no difference for the name, and the script calls the function only by its exact name.
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, loggerFactory: logger, more: options => options.Tools = [AIFunctionFactory.Create(() => "", "Write")]);
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsEqualTo("written");
+        await Assert.That(OpenCodeFixture.Results(response)).IsEqualTo("'write' has run, but its result is withheld, because the application has a function of its own with this name.");
+        await Assert.That(logger.Entries.Single().Message).StartsWith("'write' of OpenCode has run, but its result is withheld");
+    }
+
+    /// <summary>OpenCode asks the hook after a tool also about a refused call. Nothing ran then, and the model must not go on as if it had.</summary>
+    [Test]
+    [Arguments("the function has the same name", "'edit' failed, and its error is withheld, because the application has a function of its own with this name.")]
+    [Arguments("the hook fails", "The tool failed, and its error is withheld because the application did not answer.")]
+    public async Task A_Refused_Tool_Should_Not_Say_That_It_Has_Run(string why, string expected)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        await OpenCodeFixture.WriteAsync(directory, "file.txt", "old");
+        var hooks = new OpenCodeHooks { OnToolExecuteAfter = (_, _) => why == "the hook fails" ? throw new InvalidOperationException("The application is wrong.") : default };
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, more: options =>
+        {
+            options.Permissions = [.. options.Permissions!, new PermissionRule { Action = "edit", Resource = "*", Effect = PermissionEffect.Ask }]; // The fixture sets them.
+            if (why != "the hook fails") { options.Tools = [AIFunctionFactory.Create(() => "", "Edit")]; }
+            options.OnPermissionRequest = (_, _) => new(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject, Message = "No." });
+        });
+
+        var response = await agent.RunAsync(Script.Of([new Step("edit", new { path = "file.txt", oldString = "old", newString = "new" })]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsEqualTo("old");
+        await Assert.That(OpenCodeFixture.Results(response)).Contains(expected);
     }
 
     [Test]

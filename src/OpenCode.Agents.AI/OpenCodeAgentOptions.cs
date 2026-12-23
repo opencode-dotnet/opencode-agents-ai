@@ -78,6 +78,10 @@ public sealed class OpenCodeAgentOptions
     public string? Instructions { get; set; }
 
     /// <summary>Gets or sets the callback that answers an OpenCode permission request.</summary>
+    /// <remarks>
+    /// For a function in <see cref="Tools"/>, <see cref="PermissionRequest.Action"/> is the function's own name. When something else in OpenCode
+    /// has that name, for example its tool <c>edit</c>, the agent refuses its requests without asking, and logs a warning.
+    /// </remarks>
     public Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? OnPermissionRequest { get; set; }
 
     /// <summary>Gets or sets the hooks that OpenCode runs while the agent works. They need this package's bridge in the server.</summary>

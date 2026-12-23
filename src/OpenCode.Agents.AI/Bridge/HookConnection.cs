@@ -12,6 +12,7 @@ internal sealed class HookConnection : IAsyncDisposable
 {
     public const string FailedText = "The application's check of this call failed, so the call was refused.";
     public const string WithheldText = "The tool ran, but its result is withheld because the application did not answer.";
+    public const string WithheldErrorText = "The tool failed, and its error is withheld because the application did not answer.";
     private const string EndedText = "The run of the application has ended, so this was refused.";
     private const string NotSentText = "The application's hook for this model request failed, so the request was not sent.";
     public const string ElsewhereText =
@@ -223,14 +224,17 @@ internal sealed class HookConnection : IAsyncDisposable
         }
         catch (OperationCanceledException) when (_callbacks.IsCancellationRequested)
         {
-            return new HookAnswer { Refuse = hook.Name == BridgeProtocol.ToolExecuteAfter ? WithheldText : EndedText };
+            return new HookAnswer { Refuse = hook.Name == BridgeProtocol.ToolExecuteAfter ? AfterText(hook) : EndedText };
         }
         catch (Exception error)
         {
             _logger.HookFailed(error, hook.Name);
-            return new HookAnswer { Refuse = hook.Name switch { BridgeProtocol.ToolExecuteAfter => WithheldText, BridgeProtocol.SessionModelRequest => NotSentText, _ => FailedText } };
+            return new HookAnswer { Refuse = hook.Name switch { BridgeProtocol.ToolExecuteAfter => AfterText(hook), BridgeProtocol.SessionModelRequest => NotSentText, _ => FailedText } };
         }
     }
+
+    /// <summary>OpenCode asks about a call that failed or was refused, too. The model must not read that such a tool ran.</summary>
+    private static string AfterText(BridgeHook hook) => hook.Content.TryGetProperty("result", out _) ? WithheldText : WithheldErrorText;
 
     /// <summary>
     /// Repeats a call whose answer got lost, or that came while OpenCode loaded the bridge again. The bridge offers an open hook again and

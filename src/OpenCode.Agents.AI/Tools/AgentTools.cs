@@ -61,6 +61,23 @@ internal sealed class AgentTools
             : offeredName;
     }
 
+    /// <summary>
+    /// Returns the name for a callback that decides by it. OpenCode, an MCP server or a plugin can have a tool with the name of a function, for example
+    /// <c>edit</c>. A callback that allows its function must not allow that one with it, and it cannot tell them apart. So that one is refused.
+    /// </summary>
+    /// <param name="sessionId">The run's session.</param>
+    /// <param name="offeredName">What OpenCode calls it.</param>
+    /// <param name="logger">Gets the advice to give the function another name.</param>
+    /// <param name="outcome">What became of the call that has the name.</param>
+    /// <exception cref="OpenCodeToolException">It is not the function, but has its name.</exception>
+    public string NameToDecideBy(string sessionId, string offeredName, ILogger logger, string outcome = "was refused")
+    {
+        var name = DisplayName(sessionId, offeredName);
+        if (name != offeredName || !_functions.TryGetValue(Normalize(offeredName), out var function) || function == Answer) { return name; }
+        logger.NameTaken(offeredName, outcome, function.Name);
+        throw new OpenCodeToolException($"'{offeredName}' {outcome}, because the application has a function of its own with this name.");
+    }
+
     /// <summary>Returns the name that the model uses for a function's own name. Any other name stays as it is.</summary>
     public string ModelName(string sessionId, string name) =>
         _functions.FirstOrDefault(function => function.Value.Name == name).Key is { } key ? OfferedName(sessionId, key) : name;
