@@ -1,0 +1,174 @@
+name: Release
+
+# One run packs, tests and publishes the same file. Without `publish` it stops before the push.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact committed version
+        required: true
+        type: string
+      publish:
+        description: Publish to NuGet.org, then create the GitHub release
+        required: true
+        default: false
+        type: boolean
+      release-notes:
+        description: Approved release notes (required to publish)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.publish }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  DOTNET_NOLOGO: "true"
+  DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: "false"
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  # What can be refused is refused here, before anything is public.
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - &sdk
+        name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Require the committed version, and master and notes to publish
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          NOTES: ${{ inputs.release-notes }}
+          LOGIN: ${{ vars.NUGET_TRUSTED_PUBLISHING_USER }}
+        run: |
+          "Commit $env:GITHUB_SHA, version $env:VERSION, publish: $env:PUBLISH" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          $committed = dotnet msbuild src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj -getProperty:Version
+          if ($committed -cne $env:VERSION) { throw "The committed version is $committed." }
+          if ($env:PUBLISH -ne 'true') { exit 0 }
+          if ($env:GITHUB_REF -cne 'refs/heads/master') { throw 'Publish from master only.' }
+          if (-not $env:NOTES) { throw 'Publishing needs release notes.' }
+          if (-not $env:LOGIN) { throw 'The variable NUGET_TRUSTED_PUBLISHING_USER is not set.' }
+          # This job runs again only when all jobs do, and then the package is made anew.
+          if ([int]$env:GITHUB_RUN_ATTEMPT -gt 1) { throw 'Run only the failed jobs again, or start a new run.' }
+          $tag = git ls-remote --tags origin "refs/tags/v$env:VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'The tags cannot be read.' }
+          if ($tag) { throw "The tag v$env:VERSION exists already." }
+          $answer = Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/opencodedotnet.agents.ai/index.json' -SkipHttpErrorCheck
+          if ($answer.StatusCode -notin 200, 404) { throw "NuGet.org answered $($answer.StatusCode)." }
+          if ($answer.StatusCode -eq 200 -and ("$answer" | ConvertFrom-Json).versions -contains $env:VERSION) { throw "NuGet.org has the version $env:VERSION already." }
+
+  package:
+    name: Package
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package.yml
+
+  nuget:
+    name: Publish to NuGet.org
+    if: inputs.publish
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - *checkout
+      - *sdk
+      - name: Download the package
+        uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: artifacts/package
+      - name: Log in to NuGet.org
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_TRUSTED_PUBLISHING_USER }}
+      # The symbols lie beside the package and go with it.
+      - name: Push the package
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          # Only a second attempt of this run may meet its own package. In the first one it would be somebody else's.
+          $again = [int]$env:GITHUB_RUN_ATTEMPT -gt 1 ? @('--skip-duplicate') : @()
+          dotnet nuget push "artifacts/package/OpenCodeDotNet.Agents.AI.$env:VERSION.nupkg" --source https://api.nuget.org/v3/index.json --api-key $env:KEY @again
+          if ($LASTEXITCODE -ne 0) { throw 'The package was not pushed.' }
+
+  github-release:
+    name: Create the GitHub release
+    if: inputs.publish
+    needs: nuget
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.release-notes }}
+        run: |
+          $options = @('--repo', $env:GITHUB_REPOSITORY, '--target', $env:GITHUB_SHA, '--title', "v$env:VERSION", '--notes', $env:NOTES)
+          if ($env:VERSION.Contains('-')) { $options += '--prerelease' }
+          gh release create "v$env:VERSION" @options
+          if ($LASTEXITCODE -ne 0) { throw 'The GitHub release failed.' }
+
+  published:
+    name: Install from NuGet.org (${{ matrix.runner }})
+    if: inputs.publish
+    needs: nuget
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            framework: net10.0
+          - runner: windows-2025
+            framework: net472
+    steps:
+      - *checkout
+      - *sdk
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: tools/opencode/package.json
+      - name: Run an application with the published package
+        run: |
+          bun install --cwd tools/opencode --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { throw 'OpenCode was not installed.' }
+          $env:OPENCODE_CLI = (Get-ChildItem tools/opencode/node_modules/@opencode/*/bin/* -File | Where-Object BaseName -EQ 'opencode').FullName
+          # The configuration of this repository has NuGet.org only, which lists a new version some minutes after the upload.
+          $source = "-p:RestoreConfigFile=$PWD/nuget.config", "-p:PackedVersion=$env:VERSION"
+          foreach ($attempt in 1..30) {
+            dotnet restore tests/package-consumers/Direct --no-http-cache @source
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep 60
+          }
+          dotnet run --project tests/package-consumers/Direct -f ${{ matrix.framework }} @source
+          if ($LASTEXITCODE -ne 0) { throw 'The published package does not work.' }

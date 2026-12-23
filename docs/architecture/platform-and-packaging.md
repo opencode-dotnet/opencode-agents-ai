@@ -60,7 +60,9 @@ release), `LatestTargetFramework`, `AllTargetFrameworks` for the package, and
 `net472` owns .NET Framework-specific compile and runtime behavior. `netstandard2.0` is the broad
 compatibility bridge and has no runtime of its own; net472 legs proxy its downlevel behavior. It is
 a compatibility asset, not a supported runtime: a consumer on another runtime can install it, but
-support and testing cover the targeted runtimes only.
+support and testing cover the targeted runtimes only. The package's targets file gives such a consumer a
+warning, which `SuppressTfmSupportBuildWarnings` silences; it names the oldest supported versions, so it
+changes together with the matrix.
 
 Every asset of a package exposes the same public API, held to that package's one reviewed baseline:
 a test reads each shipped asset from the build output and compares it. The reviewed differences are
@@ -98,7 +100,7 @@ document. A polyfilled member whose downlevel behaviour is a hazard is banned in
 - `Microsoft.Extensions.Logging.Abstractions` serves the constructors' `ILoggerFactory`, as in
   Microsoft's Copilot provider.
 - Two npm packages serve the checks, each pinned exactly with its own `bun.lock`: the clone detector in
-  `tools/jscpd/package.json`, and the OpenCode executable of the server tests in `tools/opencode/package.json`.
+  `tools/jscpd/package.json`, and the OpenCode executables of the server tests and the package consumers in `tools/opencode/package.json`.
 - Restore uses `nuget.config` with a cleared source list and nuget.org only, unless a concrete new
   source is approved. NuGetAudit fails restore on an advisory (`../engineering/quality-gates.md`),
   and the remedy is a prompt pin bump (`../engineering/workflow.md`).
@@ -120,6 +122,8 @@ identities. This package versions on its own. A preview version authorizes no pu
 - The package carries the bridge, `opencode-plugin/index.ts`, and the targets that copy it beside an application, also
   for one that references the package through another project. OpenCode loads a folder, so the file is never part of
   a single file.
+- NuGet.org shows the README outside the repository, so the pack turns its relative links into links to the packed
+  commit on GitHub.
 - The public surface is held to one reviewed public API baseline (`../engineering/testing-style.md`).
   Package validation and its published-release baseline follow `../engineering/quality-gates.md`.
 

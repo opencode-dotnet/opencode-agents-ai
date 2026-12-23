@@ -1,7 +1,15 @@
-<Project>
+<Project InitialTargets="WarnAboutUnsupportedTargetFramework_OpenCodeDotNet_Agents_AI">
   <!-- OpenCode loads the bridge from a folder, so it lies beside the application, also beside a single file. -->
   <ItemGroup>
     <Content Include="$(MSBuildThisFileDirectory)../opencode-plugin/index.ts" Link="opencode-plugin/index.ts" Visible="false" Pack="false"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
+
+  <!-- These get the netstandard2.0 assembly, which nobody tests on them. A library for .NET Standard gets no warning. -->
+  <Target Name="WarnAboutUnsupportedTargetFramework_OpenCodeDotNet_Agents_AI"
+          Condition="'$(SuppressTfmSupportBuildWarnings)' != 'true'
+                     And (('$(TargetFrameworkIdentifier)' == '.NETCoreApp' And !$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0')))
+                          Or ('$(TargetFrameworkIdentifier)' == '.NETFramework' And !$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net472'))))">
+    <Warning Text="OpenCodeDotNet.Agents.AI does not support $(TargetFramework) and has not been tested with it. Use net10.0 or later, or net472 or later. &lt;SuppressTfmSupportBuildWarnings&gt;true&lt;/SuppressTfmSupportBuildWarnings&gt; in the project hides this warning." />
+  </Target>
 </Project>

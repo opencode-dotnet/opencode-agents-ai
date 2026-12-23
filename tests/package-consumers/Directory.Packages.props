@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Exactly the packed version, which the command names. -->
+    <PackageVersion Include="OpenCodeDotNet.Agents.AI" Version="[$(PackedVersion)]" />
+    <PackageVersion Include="PackageConsumer.Library" Version="[1.0.0-local]" />
+  </ItemGroup>
+</Project>

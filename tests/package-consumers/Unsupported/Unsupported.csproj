@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- It is only built: the package has to say that nobody tests it on this .NET. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenCodeDotNet.Agents.AI" />
+  </ItemGroup>
+</Project>

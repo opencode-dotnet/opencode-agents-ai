@@ -22,15 +22,9 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 
 ## Next
 
-**The first preview package, `0.1.0-preview.1`.** It comes out when all of these are on `master`; its
-publication is authorized separately.
-
-1. The release workflow:
-   - the package README's links point to the packed commit;
-   - a consumer whose target framework gets the netstandard2.0 asset on an unsupported runtime is warned;
-   - tests cover both of these;
-   - a changed bridge plugin without a new version stops the release
-     ([issue 33](https://github.com/opencode-dotnet/opencode-agents-ai/issues/33)).
+**The first preview package, `0.1.0-preview.1`.** The release workflow is there and still needs its settings on NuGet.org
+and in this repository. The steps are in `engineering/workflow.md` ("A release"); the publication is authorized
+separately.
 
 **The second preview package, `0.1.0-preview.2`:**
 

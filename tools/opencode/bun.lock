@@ -4,12 +4,15 @@
   "workspaces": {
     "": {
       "name": "opencode-agents-ai-server-tests",
-      "dependencies": {
+      "optionalDependencies": {
         "@opencode/cli-linux-x64": "2.6.7",
+        "@opencode/cli-windows-x64": "2.6.7",
       },
     },
   },
   "packages": {
     "@opencode/cli-linux-x64": ["@opencode/cli-linux-x64@2.6.7", "", { "os": "linux", "cpu": "x64" }, "sha512-4pfpm0qmYurFPWJe30ev/hw6BTub0mgdLkBgqukTsQxwOh/DIF0erJsB0mSbT6VSMJS8i/ZyHlMOQVAvSfbvRA=="],
+
+    "@opencode/cli-windows-x64": ["@opencode/cli-windows-x64@2.6.7", "", { "os": "win32", "cpu": "x64" }, "sha512-GcyU7j+4Q8SWX3unm+/15bhkp2e82zMCCzvdGmG5zKze8OoqFB4UDuElAtQDwLVEPezRTOd1kTsw5kGzkyQsFg=="],
   }
 }
