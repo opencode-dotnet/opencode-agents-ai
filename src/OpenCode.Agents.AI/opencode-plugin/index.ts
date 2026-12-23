@@ -19,6 +19,7 @@ const WITHHELD = "The tool ran, but its result is withheld because the applicati
 /** OpenCode asks about a refused call, too, so the model must not read that the tool ran. */
 const FAILED = "The tool failed, and its error is withheld because the application did not answer."
 const REQUEST = "session.model.request"
+const PROMPT = "session.prompt"
 const RETRY = "session.retry"
 const IDLE = "session.idle"
 const STEP = "session.step"
@@ -33,8 +34,8 @@ const KINDS = ["provider", "agent", "skill"] as const
 type Kind = (typeof KINDS)[number]
 const each = <T>(make: () => T): Record<Kind, T> => ({ provider: make(), agent: make(), skill: make() })
 /** What hooks are asked about. After a crash the session stays refused for exactly that. A hook that only says how OpenCode goes on refuses nothing. */
-type Part = "tool" | "model"
-const partOf = (hook: string): Part | undefined => (hook === REQUEST ? "model" : [RETRY, IDLE, STEP].includes(hook) ? undefined : "tool")
+type Part = "tool" | "model" | "prompt"
+const partOf = (hook: string): Part | undefined => (hook === REQUEST ? "model" : hook === PROMPT ? "prompt" : [RETRY, IDLE, STEP].includes(hook) ? undefined : "tool")
 type Hook = { readonly id: string; readonly name: string; readonly content: Data; readonly settle: (answer: Data) => void }
 type Owner = {
   readonly id: string
@@ -513,10 +514,20 @@ export default {
       // It is the one of the session's registration: a prompt that comes late, after its run has ended, must not run without the hooks.
       // It also stays when something that the application adds cannot be used here.
       const owner = owners.get(event.sessionID)
-      if (!owner || owner.gone) return
-      await place(owner)
-      if ((await problemsOf(owner)).length > 0) return
-      event.prompt.skills = event.prompt.skills?.filter((skill) => skill.id !== `${ID}-${owner.id}`)
+      if (owner && !owner.gone) {
+        await place(owner)
+        if ((await problemsOf(owner)).length > 0) return
+        event.prompt.skills = event.prompt.skills?.filter((skill) => skill.id !== `${ID}-${owner.id}`)
+      }
+      const { sessionID, messageID, prompt, metadata, delivery } = event
+      const answer = await ask(PROMPT, sessionID, { sessionID, messageID, ...prompt, metadata, delivery })
+      if (!answer) return
+      // An error would reach the caller without its text, and end the turn of a model that prompts a subagent. A missing skill refuses only the prompt.
+      if (answer.refuse !== undefined) event.prompt.skills = [{ id: `${ID}: ${answer.refuse}` }] as never
+      else {
+        const { text, files, agents, skills, metadata, delivery } = answer.prompt
+        Object.assign(event, { prompt: { text, files, agents, skills }, metadata, delivery })
+      }
     })
     // The session can have moved here, and OpenCode looks up the model after this hook. The sessions of others do not depend on this.
     await host.session.hook("experimental.step", async (event) => {

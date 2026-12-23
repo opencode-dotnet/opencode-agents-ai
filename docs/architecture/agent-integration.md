@@ -416,7 +416,7 @@ because another agent can have used the session in between. An agent without ins
 ## Hooks
 
 `OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after`, `permission.evaluate`,
-`session.model.request`, `session.retry`, `session.experimental.idle` and `session.experimental.step`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this
+`session.model.request`, `session.prompt`, `session.retry`, `session.experimental.idle` and `session.experimental.step`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this
 package. There are two ways to load it:
 
 - **`AddAgentBridge()`** for a server that the application starts. It adds the plugin's folder beside the application to
@@ -440,11 +440,11 @@ subagents, and only for the hooks that are set.
   until its `answer` has arrived. `next` names the hooks that have arrived already, so a lost response brings a hook
   again and no callback runs twice.
 - **No answer means no.** A callback that throws, is cancelled, or gives an input without a value or an unknown effect refuses the call,
-  withholds the result, denies the permission or stops the model request, which fails the run. `OnSessionRetry`,
+  withholds the result, denies the permission, refuses the prompt or stops the model request, which fails the run. `OnSessionRetry`,
   `OnSessionIdle` and `OnSessionStep` refuse nothing: without an answer OpenCode goes on by itself, and after a crash the session is free.
 - **When the application is gone.** Without an open `next` for ten seconds the session and its subagents stay refused
-  for exactly the things that the hooks were asked about: every tool for a hook of a tool or a permission, and every
-  model request for `OnSessionModelRequest` or an own endpoint. In the ten seconds a hook that is asked waits. The
+  for exactly the things that the hooks were asked about: every tool for a hook of a tool or a permission, every
+  prompt for `OnSessionPrompt`, and every model request for `OnSessionModelRequest` or an own endpoint. In the ten seconds a hook that is asked waits. The
   refusal lasts until the server restarts, because a script, a command or a subagent of the old run can go on in the
   background, and nothing tells the bridge for sure that none does. A run whose hooks ask about the same things works
   there as usual, and the refusal comes back after it. The same holds after a run that could not stop its work.
@@ -480,6 +480,11 @@ What the hooks see:
   writes the output of a shell command also to a file on the server, which no hook changes.
 - A script gets the cause of a failed call and the model the tool's own message. The hook gets the one that is used.
 - `OnPermissionEvaluate` is not asked when a rule denies the action already.
+- `OnSessionPrompt` gets a prompt before OpenCode stores it. It does not see what the package adds to the run's own one: the
+  skill that proves the bridge, and the request for the answer of `RunAsync<T>`. The bridge refuses a prompt by a skill
+  that does not exist and has the reason as its name. An exception in OpenCode's hook would reach the caller as "Server
+  failed to handle the request", and end the turn of a model that prompts a subagent. OpenCode puts a line of its own
+  before a subagent's first prompt.
 - `OnSessionRetry` is asked for each failed request of a turn or a compaction, not for the title. It is not asked about a
   request that is too large, a certificate that fails, or OpenCode's last attempt.
 - `OnSessionIdle` is asked when a session has nothing more to do, not after a failure or an interruption. A message that

@@ -205,14 +205,15 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var configured = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], functions, _logger, cancellationToken).ConfigureAwait(false);
         var tools = await ToolConnection.OpenAsync(_client, functions, sessionId, configured, ConnectTools, PreviousRunLimit, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
-        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld")), additions, pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
+        var answerRequest = functions.Answer?.Request(sessionId, AgentTools.UsesCodeMode(configured?.Permissions ?? []), again);
+        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld"), answerRequest), additions, pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
         await using var hooksLifetime = hooks.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";
         var prompt = await SendAsync(sessionId, hooks, new SessionPromptRequest
         {
             Id = promptId,
-            Text = string.Join('\n', functions.Answer is { } answer ? texts.Append(answer.Request(sessionId, AgentTools.UsesCodeMode(configured?.Permissions ?? []), again)) : texts),
+            Text = string.Join('\n', answerRequest is null ? texts : texts.Append(answerRequest)),
             Files = files,
             Skills = hooks.Proof,
             Delivery = SessionInboxDelivery.Queue,
@@ -286,8 +287,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         }
         catch (OpenCodeApiException error) when (error.Error is InvalidRequestError { Field: "skills" })
         {
-            // The only skill that a prompt names is the one of the bridge.
-            throw new InvalidOperationException(await hooks.ExplainRefusalAsync(cancellationToken).ConfigureAwait(false), error);
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new InvalidOperationException(await hooks.ExplainRefusalAsync(error.Message, cancellationToken).ConfigureAwait(false), error);
         }
         catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException or OpenCodeApiException { Status: >= 500 })
         {

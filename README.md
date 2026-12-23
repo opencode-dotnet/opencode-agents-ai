@@ -438,8 +438,28 @@ How to use hooks:
 - **Throw to refuse.** The model reads the message of an `OpenCodeToolException`; any other exception goes to your
   logger, and the model gets a general text.
 - **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the session
-  stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, or
-  with `Providers` or `OnSessionModelRequest` every request to a model. Without the app, fork the session.
+  stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, with
+  `OnSessionPrompt` its prompts, or with `Providers` or `OnSessionModelRequest` every request to a model. Without the app,
+  fork the session.
+
+#### Change or refuse a prompt
+
+`Hooks.OnSessionPrompt` runs before OpenCode stores a prompt: yours, one that the model writes for a subagent, or one of
+another client in the session. What it takes out is never stored, and no model reads it:
+
+```csharp
+var hooks = new OpenCodeHooks
+{
+    OnSessionPrompt = (prompt, _) =>
+    {
+        prompt.Text = System.Text.RegularExpressions.Regex.Replace(prompt.Text, "CUST-[0-9]+", "CUST-***");
+        return default;
+    },
+};
+```
+
+Throw an `OpenCodeToolException` to refuse a prompt. Your own run then fails with its message. For a subagent, the model
+gets an error and goes on. A prompt has its files too: look at `Files` when they can have what must not go out.
 
 #### Keep the agent working
 

@@ -9,7 +9,8 @@ namespace OpenCode.Agents.AI.Bridge;
 /// <param name="offeredName">Gives the name that OpenCode uses for the application's own name of a function.</param>
 /// <param name="isAnswer">Whether this is the package's own function that takes the run's answer. The application's hooks are not asked about it.</param>
 /// <param name="displayNameAfter">The same as <paramref name="displayName"/> for a call that is over, and whether it failed.</param>
-internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null, Func<string, bool, string>? displayNameAfter = null)
+/// <param name="answerRequest">What the package adds to the run's prompt when the answer has a form. The application's hook does not see it.</param>
+internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null, Func<string, bool, string>? displayNameAfter = null, string? answerRequest = null)
 {
     /// <summary>The bridge asks only for the hooks that the application has set, and for an endpoint's address and key.</summary>
     public IReadOnlyList<string> Names { get; } =
@@ -18,6 +19,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         .. hooks.OnToolExecuteAfter is null ? Array.Empty<string>() : [BridgeProtocol.ToolExecuteAfter],
         .. hooks.OnPermissionEvaluate is null ? Array.Empty<string>() : [BridgeProtocol.PermissionEvaluate],
         .. hooks.OnSessionModelRequest is null && providers.Count == 0 ? Array.Empty<string>() : [BridgeProtocol.SessionModelRequest],
+        .. hooks.OnSessionPrompt is null ? Array.Empty<string>() : [BridgeProtocol.SessionPrompt],
         .. hooks.OnSessionRetry is null ? Array.Empty<string>() : [BridgeProtocol.SessionRetry],
         .. IdleOf(hooks) is null ? Array.Empty<string>() : [BridgeProtocol.SessionIdle],
         .. StepOf(hooks) is null ? Array.Empty<string>() : [BridgeProtocol.SessionStep],
@@ -31,6 +33,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         BridgeProtocol.ToolExecuteAfter => AskAfterAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeToolCall)!, token),
         BridgeProtocol.PermissionEvaluate => AskPermissionAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePermission)!, token),
         BridgeProtocol.SessionModelRequest => AskModelRequestAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeModelRequest)!, token),
+        BridgeProtocol.SessionPrompt => AskPromptAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePrompt)!, token),
         BridgeProtocol.SessionRetry => AskRetryAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeRetry)!, token),
         BridgeProtocol.SessionIdle => AskIdleAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeIdle)!, token),
         BridgeProtocol.SessionStep => AskStepAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeStep)!, token),
@@ -139,6 +142,27 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         if (hooks.OnSessionModelRequest is not null) { await RunAsync(hooks.OnSessionModelRequest, request, token).ConfigureAwait(false); }
         if (hasAddress && request.BaseUrl is null) { throw new InvalidOperationException($"The hook removed '{nameof(request.BaseUrl)}'. OpenCode would send the request to the old address, with these headers."); }
         return new HookAnswer { BaseUrl = request.BaseUrl?.OriginalString, Headers = headers };
+    }
+
+    private async Task<HookAnswer> AskPromptAsync(BridgePrompt sent, CancellationToken token)
+    {
+        // The reminder for the answer is a prompt of the package's own.
+        if (sent.Text == answerRequest) { return new HookAnswer { Prompt = sent }; }
+        var added = answerRequest is not null && sent.Text.EndsWith("\n" + answerRequest, StringComparison.Ordinal) ? "\n" + answerRequest : "";
+        var prompt = new SessionPromptHook
+        {
+            SessionId = sent.SessionId,
+            MessageId = sent.MessageId,
+            Text = sent.Text[..^added.Length],
+            Files = sent.Files?.Select(file => file.ToSdk()).ToList(),
+            Agents = sent.Agents,
+            Skills = sent.Skills,
+            Metadata = sent.Metadata,
+            Delivery = sent.Delivery,
+        };
+        await RunAsync(hooks.OnSessionPrompt, prompt, token).ConfigureAwait(false);
+        var files = prompt.Files?.Select(BridgePromptFile.From).ToList();
+        return new HookAnswer { Prompt = new BridgePrompt(sent.SessionId, sent.MessageId, prompt.Text + added, files, prompt.Agents, prompt.Skills, prompt.Metadata, prompt.Delivery.Value) };
     }
 
     private async Task<HookAnswer> AskRetryAsync(BridgeRetry sent, CancellationToken token)

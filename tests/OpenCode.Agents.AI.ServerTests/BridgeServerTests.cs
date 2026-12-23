@@ -276,20 +276,31 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "later.txt")).IsNull();
     }
 
+    /// <summary>The hook can be there to take a secret out of each prompt.</summary>
+    [Test]
+    public async Task A_Session_Should_Take_No_Prompt_After_A_Crash_When_A_Hook_Was_Asked_About_It()
+    {
+        var directory = fixture.NewDirectory();
+        var session = await CrashAsync(directory, "session.prompt");
+        using var client = fixture.Server.CreateClient();
+        await using var plain = OpenCodeFixture.Agent(client, directory, hooks: null);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => plain.RunAsync("Hello", session));
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnSessionPrompt = (_, _) => default });
+        var response = await agent.RunAsync("Hello", session);
+
+        await Assert.That(failure?.Message).StartsWith("The application that has hooks in this session does not answer");
+        await Assert.That(response.Text).IsEqualTo("done");
+    }
+
     /// <summary>These hooks refuse nothing while the application is there, so a crash must not lock the session.</summary>
     [Test]
     public async Task A_Session_Should_Stay_Free_After_A_Crash_When_Its_Hooks_Refuse_Nothing()
     {
-        using var client = fixture.Server.CreateClient();
         var directory = fixture.NewDirectory();
-        await using var plain = OpenCodeFixture.Agent(client, directory, hooks: null);
-        var session = (OpenCodeAgentSession)await plain.CreateSessionAsync();
-        await plain.RunAsync("Hello", session);
-        string[] hooks = ["session.retry", "session.idle", "session.step"];
-        await CallAsync(client, directory, BridgeId, "register", new { registration = "harmless", session = session.SessionId, hooks });
-        await CallAsync(client, directory, BridgeId, "unregister", new { registration = "harmless", keep = true });
+        var session = await CrashAsync(directory, "session.retry", "session.idle", "session.step");
 
-        await AssertFreeAsync(fixture.Server, directory, session.SessionId!); // The first run has created it.
+        await AssertFreeAsync(fixture.Server, directory, session.SessionId!); // It has run once.
     }
 
     /// <summary>A failed turn ends the run at once, and OpenCode lets its scripts go on. Nobody would check them any more.</summary>
@@ -376,6 +387,19 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         {
             return false;
         }
+    }
+
+    /// <summary>A session that has run once, and in which an application with these hooks was and is not heard of again.</summary>
+    private async Task<OpenCodeAgentSession> CrashAsync(string directory, params string[] hooks)
+    {
+        using var client = fixture.Server.CreateClient();
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks: null);
+        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+        await agent.RunAsync("Hello", session);
+        var registration = Guid.NewGuid().ToString("N");
+        await CallAsync(client, directory, BridgeId, "register", new { registration, session = session.SessionId, hooks });
+        await CallAsync(client, directory, BridgeId, "unregister", new { registration, keep = true });
+        return session;
     }
 
     private static Task<RpcCallResponse> CallAsync(OpenCodeClient client, string directory, string bridge, string method, object input, CancellationToken token = default) =>

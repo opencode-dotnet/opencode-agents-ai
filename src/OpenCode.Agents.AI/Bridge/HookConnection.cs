@@ -15,6 +15,7 @@ internal sealed class HookConnection : IAsyncDisposable
     public const string WithheldErrorText = "The tool failed, and its error is withheld because the application did not answer.";
     private const string EndedText = "The run of the application has ended, so this was refused.";
     private const string NotSentText = "The application's hook for this model request failed, so the request was not sent.";
+    private const string NotTakenText = "The application's hook for this prompt failed, so the prompt was not taken.";
     public const string ElsewhereText =
         "OpenCode works on this session where this package's bridge is not loaded, for example in a workspace, so the hooks would not be asked. It did not take the prompt.";
     public const string MovedText =
@@ -94,9 +95,12 @@ internal sealed class HookConnection : IAsyncDisposable
         if (IsOpen && !await _bridge.AnswersAsync(directory, cancellationToken).ConfigureAwait(false)) { throw new InvalidOperationException(MovedText); }
     }
 
-    /// <summary>Why OpenCode refused the prompt because of <see cref="Proof"/>.</summary>
-    public async Task<string> ExplainRefusalAsync(CancellationToken cancellationToken)
+    /// <summary>Why OpenCode refused the prompt because of a skill: of <see cref="Proof"/>, of one that stands for the bridge's own refusal, or of one that a hook named.</summary>
+    public async Task<string> ExplainRefusalAsync(string message, CancellationToken cancellationToken)
     {
+        if (!message.Contains(BridgeProtocol.PluginId, StringComparison.Ordinal)) { return message; }
+        var refusal = message.IndexOf(BridgeProtocol.PluginId + ": ", StringComparison.Ordinal);
+        if (refusal >= 0) { return message[(refusal + BridgeProtocol.PluginId.Length + 2)..]; }
         try
         {
             var bridge = await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Hello, new BridgeAsk(_registration), _location, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -234,7 +238,7 @@ internal sealed class HookConnection : IAsyncDisposable
         catch (Exception error)
         {
             _logger.HookFailed(error, hook.Name);
-            return new HookAnswer { Refuse = hook.Name switch { BridgeProtocol.ToolExecuteAfter => AfterText(hook), BridgeProtocol.SessionModelRequest => NotSentText, _ => FailedText } };
+            return new HookAnswer { Refuse = hook.Name switch { BridgeProtocol.ToolExecuteAfter => AfterText(hook), BridgeProtocol.SessionModelRequest => NotSentText, BridgeProtocol.SessionPrompt => NotTakenText, _ => FailedText } };
         }
     }
 

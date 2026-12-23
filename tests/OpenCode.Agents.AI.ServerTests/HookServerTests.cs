@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.ServerTests.Support;
@@ -419,6 +420,92 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await Assert.That((background.Kind, background.Agent, background.Description)).IsEqualTo(("subagent", "General", "a part"));
         await Assert.That(seen.Any(idle => idle.SessionId == background.ChildSessionId)).IsTrue();
         await Assert.That(logger.Entries.Select(entry => entry.Message)).IsEquivalentTo(["The hook 'session.idle' failed, so OpenCode went on as without it."]);
+    }
+
+    /// <summary>The run's prompt loses its secret, and the one that the model writes for a subagent gets another file.</summary>
+    [Test]
+    public async Task OnSessionPrompt_Should_Change_What_OpenCode_Stores_And_The_Model_Reads()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var secret = Guid.NewGuid().ToString("N");
+        var files = new ConcurrentQueue<string>();
+        OpenCodeAgentSession? session = null;
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnSessionPrompt = (prompt, _) =>
+            {
+                foreach (var file in prompt.Files ?? []) { files.Enqueue($"{file.Name} {file.Uri}"); }
+                prompt.Text = prompt.SessionId == session?.SessionId ? OpenCodeFixture.Replace(prompt.Text, secret, "***") : OpenCodeFixture.Replace(prompt.Text, "first.txt", "second.txt");
+                return default;
+            },
+        });
+        session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+        var note = new DataContent(Encoding.UTF8.GetBytes("from the note"), "text/plain") { Name = "note.txt" };
+
+        await agent.RunAsync([new ChatMessage(ChatRole.User, [new TextContent(secret + " " + Script.Of([Script.Subagent([Script.Write("first.txt")])])), note])], session);
+
+        await Assert.That(await fixture.StoredAsync(session.SessionId!)).Contains("***").And.Contains("note.txt").And.DoesNotContain(secret); // The run has created the session.
+        await Assert.That(fixture.ModelRequests.Where(request => request.Contains(secret, StringComparison.Ordinal))).IsEmpty();
+        await Assert.That(fixture.ModelRequests.Where(request => request.Contains("from the note", StringComparison.Ordinal))).IsNotEmpty();
+        await Assert.That(files).IsEquivalentTo([$"note.txt data:text/plain;base64,{Convert.ToBase64String(Encoding.UTF8.GetBytes("from the note"))}"]);
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "first.txt")).IsNull();
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "second.txt")).IsEqualTo("written");
+    }
+
+    [Test]
+    [Arguments("a reason", "No secrets.", 0)]
+    [Arguments("an error", "The application's hook for this prompt failed, so the prompt was not taken.", 1)]
+    [Arguments("a skill that is not there", "Skill not found: missing", 0)]
+    public async Task OnSessionPrompt_Should_Refuse_The_Runs_Prompt(string why, string expected, int logged)
+    {
+        using var client = fixture.Server.CreateClient();
+        using var logger = new RecordingLogger();
+        var mark = Guid.NewGuid().ToString("N");
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks
+        {
+            OnSessionPrompt = (prompt, _) =>
+            {
+                if (why == "a reason") { throw new OpenCodeToolException("No secrets."); }
+                if (why == "an error") { throw new InvalidOperationException("The caller reads this only in the log."); }
+                prompt.Skills = [new PromptInputSkillAttachment { Id = "missing" }];
+                return default;
+            },
+        }, loggerFactory: logger);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync(mark));
+
+        await Assert.That(failure?.Message).Contains(expected);
+        await Assert.That(fixture.ModelRequests.Where(request => request.Contains(mark, StringComparison.Ordinal))).IsEmpty();
+        await Assert.That(logger.Entries).Count().IsEqualTo(logged);
+    }
+
+    /// <summary>The model gets an error for this one tool call and goes on.</summary>
+    [Test]
+    public async Task OnSessionPrompt_Should_Refuse_Only_The_Prompt_Of_A_Subagent()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        OpenCodeAgentSession? session = null;
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnSessionPrompt = (prompt, _) => prompt.SessionId == session?.SessionId ? default : throw new OpenCodeToolException("Not this one.") });
+        session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        var response = await agent.RunAsync(Script.Of([Script.Subagent([Script.Write("first.txt")])], [Script.Write("second.txt")]), session);
+
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("Failed to prompt subagent");
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "first.txt")).IsNull();
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "second.txt")).IsEqualTo("written");
+    }
+
+    [Test]
+    public async Task A_Run_That_Is_Cancelled_While_OnSessionPrompt_Waits_Should_End_As_Cancelled()
+    {
+        using var client = fixture.Server.CreateClient();
+        using var stop = new CancellationTokenSource();
+        using var never = new SemaphoreSlim(0);
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks { OnSessionPrompt = async (_, token) => { await Task.Run(stop.Cancel, CancellationToken.None); await never.WaitAsync(token); } });
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => agent.RunAsync("Hello", cancellationToken: stop.Token));
     }
 
     /// <summary>The model reads the message with the step before which it was added, and with every later one.</summary>

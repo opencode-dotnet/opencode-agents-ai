@@ -7,7 +7,7 @@ namespace OpenCode.Agents.AI;
 /// <para>They run for the session of a run and for its subagents, while the run lasts. They need this package's bridge in the server.</para>
 /// <para>
 /// When the application is gone, the session stays refused for exactly the things that its hooks were asked about, until it runs there again:
-/// tools, or requests to a model. So give the agent sessions of its own, not one that people also use by hand. A fork of the session has no
+/// tools, prompts, or requests to a model. So give the agent sessions of its own, not one that people also use by hand. A fork of the session has no
 /// hooks. When a turn fails, the run also stops its background jobs.
 /// </para>
 /// <para>
@@ -54,6 +54,13 @@ public sealed class OpenCodeHooks
     /// a token also goes to another provider. An exception stops the request, and the run fails.
     /// </remarks>
     public Func<SessionModelRequestHook, CancellationToken, ValueTask>? OnSessionModelRequest { get; set; }
+
+    /// <summary>Gets or sets the hook before a session takes a prompt. It can change the prompt or refuse it, before OpenCode stores it.</summary>
+    /// <remarks>
+    /// It is asked about the run's own prompt, about each one that the model writes for a subagent, and about those of other clients in these
+    /// sessions. An exception refuses the prompt: the run fails with the message of an <see cref="OpenCodeToolException"/>, or with a general text.
+    /// </remarks>
+    public Func<SessionPromptHook, CancellationToken, ValueTask>? OnSessionPrompt { get; set; }
 
     /// <summary>Gets or sets the hook after a request to a model failed. It decides whether OpenCode tries again, and after which time.</summary>
     /// <remarks>
