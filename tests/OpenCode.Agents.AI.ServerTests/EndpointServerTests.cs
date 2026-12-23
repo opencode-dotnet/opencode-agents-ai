@@ -457,6 +457,28 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
         await Assert.That(await fixture.FilesWithAsync(key)).IsEmpty();
     }
 
+    /// <summary>OpenCode writes the address into the error, and nothing else of what the application gave.</summary>
+    [Test]
+    public async Task A_Refused_Request_Should_Not_Show_Or_Store_The_Key()
+    {
+        using var client = fixture.Server.CreateClient();
+        var key = Guid.NewGuid().ToString("N");
+        await using var endpoint = new ScriptedModel { Refuses = true };
+        var events = new ConcurrentQueue<string>();
+        using var stop = new CancellationTokenSource();
+        var listening = Task.Run(async () => await Assert.ThrowsAsync<Exception>(() => fixture.ListenAsync(events, stop.Token)), CancellationToken.None);
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks: null, more: options => Use(options, "own-refused", Provider(endpoint, key)));
+        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        var failure = await Assert.ThrowsAsync<Exception>(() => agent.RunAsync("Hello", session));
+        await Task.Run(stop.Cancel);
+        await listening;
+
+        var shown = string.Join('\n', events.Append(await fixture.StoredAsync(session.SessionId!)).Append(failure?.Message)); // The run has created the session.
+        await Assert.That(shown).Contains(endpoint.Address.Authority).And.DoesNotContain(key);
+        await Assert.That(await fixture.FilesWithAsync(key)).IsEmpty();
+    }
+
     [Test]
     public async Task A_Run_With_Only_An_Endpoint_Should_Not_Free_The_Tools_That_An_Earlier_Crash_Left_Refused()
     {

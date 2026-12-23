@@ -282,6 +282,7 @@ var coder = client.AsAIAgent(new OpenCodeAgentOptions
 
 - **Your key stays in your app.** It goes along with each request of this agent's session and its subagents. OpenCode's
   configuration, API and files never have it, and another session that names the provider does not reach your address.
+  The address itself can be in an error that OpenCode stores, so put no secret into it.
 - **For a token that changes,** set `Hooks.OnSessionModelRequest`. It runs before each request:
 
   ```csharp
@@ -491,7 +492,9 @@ failed attempts in a row (about 5 to 15 seconds after a drop) the run ends with 
 `InvalidOperationException`, and you can continue the session when the server is back. If the network
 fails without closing the connection, the SDK needs up to 45 seconds to notice. A managed OpenCode
 service resumes a turn that its restart interrupted. A plain `opencode serve` does not, and the run
-then waits until you cancel it.
+then waits until you cancel it. The same happens with a subagent or a shell in the background: when an
+OpenCode that runs on its own crashes and is started again, for example in a container, it lists that
+work as running for ever and the run does not end. So give each run a time limit there; cancelling works at once.
 
 While you pause iteration or a permission callback waits, the run buffers events without a limit, so
 keep reading.
