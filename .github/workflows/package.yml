@@ -1,0 +1,152 @@
+name: Package
+
+# Packs the library once and installs that file as an application would. ci.yml calls it for a change, release.yml for a publication.
+on:
+  workflow_call:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  DOTNET_NOLOGO: "true"
+  DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: "false"
+  PROJECT: src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj
+  PLUGIN: src/OpenCode.Agents.AI/opencode-plugin/index.ts
+
+jobs:
+  pack:
+    name: Pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - &sdk
+        name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          # The SDK in global.json brings only its own runtime, and the consumers also run on .NET 10.
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+
+      - name: Test the comparison of the plugin
+        run: |
+          $changed = Join-Path $env:RUNNER_TEMP 'changed.ts'
+          $raised = Join-Path $env:RUNNER_TEMP 'raised.ts'
+          $text = Get-Content $env:PLUGIN -Raw
+          Set-Content $changed "$text// A fix." -NoNewline
+          Set-Content $raised ($text -replace '(?m)^const VERSION = "[^"]+"$', 'const VERSION = "next"') -NoNewline
+          tools/package/compare-plugin.ps1 $env:PLUGIN $env:PLUGIN
+          tools/package/compare-plugin.ps1 $env:PLUGIN $raised
+          $refused = $false
+          try { tools/package/compare-plugin.ps1 $env:PLUGIN $changed } catch { $refused = "$_" -like 'The plugin has changed*still has the version*' }
+          if (-not $refused) { throw 'A changed plugin with the same version was not refused.' }
+
+      - name: Compare the plugin with the last published one
+        run: |
+          $feed = 'https://api.nuget.org/v3-flatcontainer/opencodedotnet.agents.ai'
+          $answer = Invoke-WebRequest "$feed/index.json" -SkipHttpErrorCheck -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ($answer.StatusCode -eq 404) { 'No package is published yet.'; exit 0 }
+          if ($answer.StatusCode -ne 200) { throw "NuGet.org answered $($answer.StatusCode)." }
+          $last = ("$answer" | ConvertFrom-Json).versions[-1]
+          $package = Join-Path $env:RUNNER_TEMP 'published.zip'
+          $folder = Join-Path $env:RUNNER_TEMP 'published'
+          Invoke-WebRequest "$feed/$last/opencodedotnet.agents.ai.$last.nupkg" -OutFile $package -MaximumRetryCount 3 -RetryIntervalSec 5
+          Expand-Archive $package $folder
+          "The last published package is $last."
+          tools/package/compare-plugin.ps1 "$folder/opencode-plugin/index.ts" $env:PLUGIN
+
+      - name: Pack
+        run: |
+          dotnet pack $env:PROJECT -c Release -o artifacts/package -p:EnablePackageValidation=true -p:RunAnalyzers=false
+          if ($LASTEXITCODE -ne 0) { throw 'The package failed.' }
+
+      - name: Check the packed files
+        run: |
+          $commit = git rev-parse HEAD
+          $version = dotnet msbuild $env:PROJECT -getProperty:Version
+          foreach ($kind in 'nupkg', 'snupkg') {
+            Copy-Item "artifacts/package/OpenCodeDotNet.Agents.AI.$version.$kind" "$env:RUNNER_TEMP/$kind.zip"
+            Expand-Archive "$env:RUNNER_TEMP/$kind.zip" "$env:RUNNER_TEMP/$kind"
+            [xml]$about = Get-Content "$env:RUNNER_TEMP/$kind/OpenCodeDotNet.Agents.AI.nuspec" -Raw
+            if ($about.package.metadata.repository.commit -cne $commit) { throw "The $kind does not name the commit $commit." }
+          }
+          foreach ($file in 'opencode-plugin/index.ts', 'build/OpenCodeDotNet.Agents.AI.targets', 'buildTransitive/OpenCodeDotNet.Agents.AI.targets') {
+            if (-not (Test-Path "$env:RUNNER_TEMP/nupkg/$file")) { throw "The package has no $file." }
+          }
+          $links = [regex]::Matches((Get-Content "$env:RUNNER_TEMP/nupkg/README.md" -Raw), '\]\((?!#)([^)\s]+)') | ForEach-Object { $_.Groups[1].Value }
+          $relative = @($links | Where-Object { $_ -notmatch '^https?://' })
+          if ($relative) { throw "These links of the README do not work on NuGet.org: $relative" }
+          $files = @($links | Where-Object { $_.StartsWith("https://github.com/opencode-dotnet/opencode-agents-ai/blob/$commit/") })
+          if (-not $files) { throw 'No link of the README names a file of the packed commit.' }
+          "The package $version is made of $commit. $($files.Count) links of its README name files of that commit."
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: artifacts/package/
+          if-no-files-found: error
+
+  consumers:
+    name: Install the package (${{ matrix.runner }})
+    needs: pack
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            frameworks: net10.0 net11.0
+          - runner: windows-2025
+            frameworks: net472
+    steps:
+      - *checkout
+      - *sdk
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: tools/opencode/package.json
+      # The lock file has the checksum of the published executables; Bun refuses any other file.
+      - name: Install OpenCode
+        run: |
+          bun install --cwd tools/opencode --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { throw 'OpenCode was not installed.' }
+          $cli = @(Get-ChildItem tools/opencode/node_modules/@opencode/*/bin/* -File | Where-Object BaseName -EQ 'opencode')
+          if ($cli.Count -ne 1) { throw "Expected one OpenCode executable, found $($cli.Count)." }
+          "OPENCODE_CLI=$($cli[0].FullName)" >> $env:GITHUB_ENV
+          "PACKED_VERSION=$(dotnet msbuild $env:PROJECT -getProperty:Version)" >> $env:GITHUB_ENV
+      - name: Download the package
+        uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: artifacts/package
+      - name: Run an application with the package
+        run: |
+          foreach ($framework in '${{ matrix.frameworks }}'.Split(' ')) {
+            dotnet run --project tests/package-consumers/Direct -f $framework -p:PackedVersion=$env:PACKED_VERSION
+            if ($LASTEXITCODE -ne 0) { throw "The application failed on $framework." }
+          }
+      - name: Run an application whose library has the package
+        run: |
+          dotnet pack tests/package-consumers/Library -o artifacts/package -p:PackedVersion=$env:PACKED_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'The library failed.' }
+          dotnet run --project tests/package-consumers/ThroughLibrary -p:PackedVersion=$env:PACKED_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'The application failed.' }
+      - name: Require a warning on a .NET that is not supported
+        run: |
+          $output = dotnet build tests/package-consumers/Unsupported -p:PackedVersion=$env:PACKED_VERSION
+          if ($LASTEXITCODE -ne 0) { $output; throw 'The build failed.' }
+          if (-not ($output -match 'warning : OpenCodeDotNet\.Agents\.AI does not support net9\.0')) { $output; throw 'The package did not warn.' }

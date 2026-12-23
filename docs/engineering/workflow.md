@@ -95,6 +95,24 @@ alone, and the pull request passes the full gate:
 A NuGetAudit advisory fails restore; its remedy is a prompt pin bump through this procedure, never a
 suppression or an audit override (`quality-gates.md`).
 
+### A release
+
+`release.yml` publishes the package. It is started by hand on `master` with the version, and it publishes the commit on
+which it runs. The maintainer's word for this publication comes first.
+
+1. The commit that is released has the version in `Directory.Build.props`, a section of the CHANGELOG with its date, and
+   a README that says how to install the package. Its CI on `master` is green.
+2. On that commit, by hand: the server tests on Windows with every target framework (`quality-gates.md`), and one program
+   as a single file and one with native AOT that use the packed file. A real model does one small run with a function and
+   a hook.
+3. A run without `publish`. It packs, checks and installs the package, and stops before the push.
+4. The run with `publish` and the release notes. NuGet.org keeps a version for ever, so everything that can be refused is
+   refused before the push. When a later job fails, run only the failed jobs again.
+5. After the first release, `PackageValidationBaselineVersion` names the last published version.
+
+The bridge plugin has a version of its own. CI compares the plugin with the one in the last published package and refuses
+a change without a new version, because a copy that an application has installed in a project stays as it is.
+
 ### When the OpenCode .NET SDK moves
 
 A new SDK version brings two sets of changes: the SDK's own, and those of the OpenCode release it is

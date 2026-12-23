@@ -1,0 +1,11 @@
+<Project>
+  <!-- These projects are applications of somebody else: they get nothing of this repository but the packed file. That is why this file
+       does not import the one above it, and why the packages go into a folder of their own. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RunAnalyzers>false</RunAnalyzers>
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)../../artifacts/consumer-packages</RestorePackagesPath>
+  </PropertyGroup>
+</Project>

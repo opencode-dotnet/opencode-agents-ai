@@ -166,13 +166,13 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   with no path filter, so the required check reports on every change. Pushes to the default branch
   ignore Markdown and `LICENSE`. A commit never carries `[skip ci]`.
 - **Changes job.** A `changes` job classifies the diff. A change limited to Markdown and `LICENSE`
-  skips the lint, build/test and server tests jobs inside the run instead of skipping the run, which would leave
+  skips the lint, build/test, server tests and package jobs inside the run instead of skipping the run, which would leave
   the required check missing. Pull requests compare their synthetic merge ref with its first
   parent; merge groups compare with their declared base, including preceding queue entries.
   Git supplies NUL-separated paths with rename detection disabled, so a source-to-Markdown rename
   still selects code. Only an ordinal `.md` suffix or the exact root `LICENSE` path is exempt.
 - **Lint job.** One Linux job restores the local tools, runs Slopwatch, the Release build with the
-  analyzer wall, both format passes, the library pack with validation, and the clone gate.
+  analyzer wall, both format passes, and the clone gate.
   `IncludeNet472Tests` adds the net472 test targets to this build.
 - **Build/test legs.** Windows, Linux and macOS legs (`windows-2025`, `ubuntu-24.04`, `macos-15`)
   build in Release with `-p:RunAnalyzers=false` and run every test project under the session timeout
@@ -182,6 +182,12 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
 - **Server tests job.** One Linux job runs the server tests above on .NET 10. It installs OpenCode's published
   executable from `tools/opencode/`, whose `bun.lock` has the checksum. A test that fails only on the hosted
   machine is a finding with a cause; it gets no second try.
+- **Package job.** `package.yml` packs the library once with validation, checks the packed files, and installs
+  exactly that file in the applications of `tests/package-consumers/`: on Linux with .NET 10 and 11, on Windows with .NET
+  Framework 4.7.2, and through a library that is a package itself. Each one does a run with a hook against a real
+  OpenCode, so it fails when the plugin does not arrive. One more project targets a .NET that is not supported and must
+  get the warning. These projects take nothing from this repository but the packed file. The release calls the same
+  workflow.
 - **`CI result`.** One fail-closed job named `CI result` runs with `if: always()`, needs every
   other job, and is the one required check: a skipped matrix leg reports under its unexpanded name,
   so the legs cannot be required one by one. A change that reaches code needs every job green; a
@@ -195,7 +201,7 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   up from `global.json` and each job logs the version that resolved. The jobs that run tests also install the
   .NET 10 runtime, which that SDK does not bring. Steps run in `pwsh` and check
   every command's exit code. Job bounds are 5 minutes for classification, 30 for lint, 55 for each
-  build/test leg, 20 for the server tests and 5 for the aggregate check.
+  build/test leg, 20 for the server tests, 20 for the pack and for each consumer, and 5 for the aggregate check.
 - **Artifacts.** Each build/test leg uploads `artifacts/test-results/**` with `if: always()`, an
   OS-specific artifact name and seven-day retention. This directory holds the test platform's TRX
   files, TUnit HTML and JSON reports and, on a hang, hang-dump files; all are uploaded. No redaction
@@ -207,7 +213,8 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   steps. The BadgeSmith steps run on master pushes only; the update step reads
   `secrets.TESTDATASECRET` and posts the test counts. A failed badge post never fails CI.
 - **Actions.** Most actions are referenced by major version tag (`actions/checkout@v7`,
-  `actions/setup-dotnet@v6`, `actions/upload-artifact@v7`, `oven-sh/setup-bun@v2`); a major tag
+  `actions/setup-dotnet@v6`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`,
+  `oven-sh/setup-bun@v2`, `NuGet/login@v1`); a major tag
   is not an immutable SHA pin. Two actions are pinned by commit SHA, as in the OpenCode .NET SDK: `dorny/test-reporter` (v3.0.0),
   and the BadgeSmith action, checked out from `localstack-dotnet/badge-smith` at the commit its live
   API runs.
@@ -228,11 +235,11 @@ This lists tests without executing them again. Both steps disable TUnit artifact
 `CI result` accepts exactly these dependency states; missing, failed, cancelled or invalid states
 fail closed:
 
-| Changes result | Code output | Lint result | Build/test result | Server tests result | Verdict |
-|---|---|---|---|---|---|
-| `success` | `true` | `success` | `success` | `success` | Pass |
-| `success` | `false` | `skipped` | `skipped` | `skipped` | Pass |
-| Any other combination | | | | | Fail |
+| Changes result | Code output | Lint result | Build/test result | Server tests result | Package result | Verdict |
+|---|---|---|---|---|---|---|
+| `success` | `true` | `success` | `success` | `success` | `success` | Pass |
+| `success` | `false` | `skipped` | `skipped` | `skipped` | `skipped` | Pass |
+| Any other combination | | | | | | Fail |
 
 No YAML parser or actionlint tool is provisioned here. Review workflow syntax before submission;
 the first pull request's hosted run is the parse check, not evidence supplied by a local build.
@@ -275,12 +282,12 @@ clone stays.
 
 ## Package compatibility
 
-The lint job packs the library with validation on for every code pull request, and the release
-workflow's pack is the final check. Package validation runs even without a published-release
+The package job packs the library with validation on for every code pull request, and the release
+publishes the file of the same job. Package validation runs even without a published-release
 baseline. From the first published release, packs also compare against the previous published
 release, named by `PackageValidationBaselineVersion` in `Directory.Build.props`; before that there
 is no published-release baseline. The local check does not pack with validation, so package
-validation never needs nuget.org locally; the lint job's pack is this check.
+validation never needs nuget.org locally; the package job's pack is this check.
 
 ## Owned processes
 

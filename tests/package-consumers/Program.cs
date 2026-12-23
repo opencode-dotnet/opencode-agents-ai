@@ -1,0 +1,1 @@
+await PackageConsumer.Consumer.RunAsync();

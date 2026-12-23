@@ -1,7 +1,10 @@
 {
   "name": "opencode-agents-ai-server-tests",
   "private": true,
-  "description": "The OpenCode executable for CI's server tests; installed with Bun from bun.lock, which has its checksum.",
+  "description": "The OpenCode executable for CI's server tests and package consumers; installed with Bun from bun.lock, which has its checksum.",
   "packageManager": "bun@1.4.4",
-  "dependencies": { "@opencode/cli-linux-x64": "2.6.7" }
+  "optionalDependencies": {
+    "@opencode/cli-linux-x64": "2.6.7",
+    "@opencode/cli-windows-x64": "2.6.7"
+  }
 }
