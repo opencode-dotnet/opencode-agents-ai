@@ -459,8 +459,8 @@ var hooks = new OpenCodeHooks
 {
     OnSessionIdle = async (idle, token) =>
     {
-        // Subagents stop too, and work in the background can still change the result.
-        if (idle.SessionId != session.SessionId || idle.Background.Count > 0) { return; }
+        // Subagents stop too. One of this session that still works can change the result, and its report starts this session again.
+        if (idle.SessionId != session.SessionId || idle.Background.Any(work => work.Kind == "subagent" && work.SessionId == idle.SessionId)) { return; }
         if (rounds++ < 5 && await TestsFailAsync())
         {
             await client.Sessions.GetSessionClient(idle.SessionId).AddSyntheticMessageAsync(new() { Text = "The tests still fail." }, cancellationToken: token);
