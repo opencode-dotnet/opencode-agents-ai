@@ -278,10 +278,16 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         var directory = fixture.NewDirectory();
         await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
         {
-            OnToolExecuteBefore = (_, _) =>
+            OnToolExecuteBefore = async (_, token) =>
             {
+                // The application opens its next call while this hook runs.
+                while (connection.Blocked is null && !connection.Listens)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await Task.Yield();
+                }
+
                 connection.Blocked = "/next";
-                return default;
             },
         });
         var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
