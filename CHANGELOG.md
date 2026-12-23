@@ -20,6 +20,9 @@ Each released version links straight to its GitHub Release tag.
 - `Providers` gives the agent the application's own model endpoint. Its address and key go along with each request of the
   session and never become part of the server. `Hooks.OnSessionModelRequest` can change the address and the headers of
   each request, for a token that changes. Both need the same plugin.
+- `Skills` and `Agents` give the agent's sessions the application's own skills and agents, while a run lasts. The model of
+  another session in the directory does not use them, unless that session allows everything or is a fork. Both need the
+  same plugin.
 - A tool's result is its text, and its images and files are in `AdditionalProperties["Files"]` of the
   `FunctionResultContent`.
 - The usage follows Microsoft Agent Framework's counting, and each message has its step's cost. The

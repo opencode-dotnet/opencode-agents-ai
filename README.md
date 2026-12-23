@@ -179,9 +179,50 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
   you changed its configuration or restarted OpenCode.
 - **The first run can take longer,** because it waits until OpenCode has started the servers, one after
   another.
-- **Skills and custom agents** are files in your project: `.opencode/skills/<name>/SKILL.md` and
-  `.opencode/agents/<name>.md`. OpenCode finds them by itself. Set `Agent` to use one of your agents for the
-  whole session.
+
+### Give it skills and subagents
+
+OpenCode finds the skills and agents of your project by itself, in `.opencode/skills/<name>/SKILL.md` and
+`.opencode/agents/<name>.md`. Your app can also bring its own:
+
+```csharp
+await using var server = await OpenCodeServer.StartAsync(new OpenCodeServerOptions().AddAgentBridge());
+using var client = server.CreateClient();
+var lead = client.AsAIAgent(new OpenCodeAgentOptions
+{
+    Skills = ["./skills"],
+    Agents = new Dictionary<string, ConfigAgent>
+    {
+        ["release-notes"] = new()
+        {
+            Description = "Writes release notes from a list of commits.",
+            Mode = ConfigAgentMode.Subagent,
+            System = "Write one line for each change that a user notices.",
+            Permissions = [new PermissionRule { Action = "edit", Resource = "*", Effect = PermissionEffect.Deny }],
+        },
+    },
+});
+```
+
+- **`Skills`** are folders on your app's machine. Each folder with a `SKILL.md` is a skill, and so is every other `.md`
+  file at the top. The model can read the files beside a `SKILL.md` only when the server runs on the same machine.
+  A relative path starts at your app's working directory, which is often not its own folder. For a folder beside your app,
+  use `Path.Combine(AppContext.BaseDirectory, "skills")`.
+- **`Agents`** are the model's subagents when their `Mode` is `Subagent` or `All`. To use one for the whole session,
+  name it in `Agent`. The permission rules of OpenCode's configuration hold for them too, and their own come after those.
+- **Only your session uses them,** with its subagents, and only while a run lasts. The model of another session does not
+  get to know them and cannot use them, unless that session has a rule of its own that allows everything, or is a fork
+  of yours.
+- **Other people can see them.** While the run lasts, OpenCode's lists and its API show them with all they have to everybody
+  who works in the same directory, and a person can choose one by hand. So put no secret into `System` or a skill.
+  New sessions of other people start with the same agent as before, as long as they have one to start with.
+- **A session keeps the name of its agent.** When a person goes on in a session with one of your agents, OpenCode says
+  "Agent not found" until they choose another one. The run ends with the same error when such a session is moved to another
+  directory.
+- **The ID must be free,** as for a provider, and stay free while the run lasts. `Review` is not free when there is a
+  `review`. You cannot change OpenCode's own `build` or a skill of the project this way.
+- **It needs the bridge,** as hooks do. "[Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)" says how to
+  load it.
 
 ### Use your own model endpoint
 

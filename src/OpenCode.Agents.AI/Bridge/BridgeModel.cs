@@ -82,7 +82,7 @@ internal static class BridgeModel
         ("cache", cost.Cache is { } cache ? Object(("read", cache.Read), ("write", cache.Write)) : null));
 
     /// <summary>Leaves out what is not set, so that the plugin uses OpenCode's default.</summary>
-    private static JsonObject Object(params (string Name, JsonNode? Value)[] fields) =>
+    public static JsonObject Object(params (string Name, JsonNode? Value)[] fields) =>
         new(fields.Where(field => field.Value is not null).Select(field => KeyValuePair.Create(field.Name, field.Value)));
 
     private static JsonArray? Strings(IReadOnlyList<string>? values) => values is null ? null : [.. values.Select(value => (JsonNode)value)];
@@ -90,6 +90,6 @@ internal static class BridgeModel
     private static JsonNode Variant(ConfigModelVariants variant) =>
         Object(("id", variant.Id), ("settings", Fields(variant.Settings?.AdditionalProperties)), ("body", Fields(variant.Body)));
 
-    private static JsonObject? Fields(IReadOnlyDictionary<string, JsonElement>? fields) =>
+    public static JsonObject? Fields(IReadOnlyDictionary<string, JsonElement>? fields) =>
         fields is null or { Count: 0 } ? null : new JsonObject(fields.Select(field => KeyValuePair.Create(field.Key, JsonNode.Parse(field.Value.GetRawText()))));
 }

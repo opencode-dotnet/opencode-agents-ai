@@ -18,13 +18,6 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         .. hooks.OnSessionModelRequest is null && providers.Count == 0 ? Array.Empty<string>() : [BridgeProtocol.SessionModelRequest],
     ];
 
-    /// <summary>What the bridge may know of the application's own endpoints.</summary>
-    /// <exception cref="InvalidOperationException">One of them cannot be used.</exception>
-    public IReadOnlyDictionary<string, BridgeProvider> Providers { get; } = providers.ToDictionary(provider => provider.Key, provider => BridgeProvider.From(provider.Key, provider.Value), StringComparer.Ordinal);
-
-    public static string TakenText(string id) =>
-        $"The OpenCode server has a provider with the ID '{id}' in this directory already, so the application's own one cannot be used there. Nothing was sent. Give it another ID.";
-
     /// <summary>Returns what the hook changed. Its exception is the caller's to handle.</summary>
     public Task<HookAnswer> AskAsync(BridgeHook hook, CancellationToken token) => hook.Name switch
     {
@@ -120,7 +113,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         if (providers.TryGetValue(sent.Model.ProviderId, out var provider))
         {
             // The session has moved to a directory that has a provider of this ID with a key of its own. That key must not go to the application's endpoint.
-            if (!sent.Own) { throw new OpenCodeToolException(TakenText(sent.Model.ProviderId)); }
+            if (!sent.Own) { throw new OpenCodeToolException(BridgeProblem.TakenText("provider", sent.Model.ProviderId)); }
             BridgeProvider.Complete(request, provider);
         }
 

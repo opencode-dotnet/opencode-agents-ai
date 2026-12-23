@@ -496,7 +496,7 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
         await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
         await updated.RunAsync("Hello");
 
-        await Assert.That(during?.Message).Contains("with other models or another package");
+        await Assert.That(during?.Message).Contains("with another content");
         await Assert.That(endpoint.Requests.Last()).Contains("\"model\":\"second\"");
     }
 

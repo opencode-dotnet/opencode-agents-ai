@@ -23,6 +23,7 @@ internal sealed class HookConnection : IAsyncDisposable
     private readonly BridgeSetup _bridge;
     private readonly LocationSelector _location;
     private readonly HookCallbacks _hooks;
+    private readonly BridgeAdditions _additions;
     private readonly Action<Exception> _fail;
     private readonly ILogger _logger;
     private readonly CancellationTokenSource _callbacks;
@@ -35,33 +36,35 @@ internal sealed class HookConnection : IAsyncDisposable
     private string _registration = "";
     private bool _refuse;
 
-    private HookConnection(BridgeSetup bridge, LocationSelector location, HookCallbacks hooks, Action<Exception> fail, ILogger logger, CancellationToken run)
+    private HookConnection(BridgeSetup bridge, LocationSelector location, HookCallbacks hooks, BridgeAdditions additions, Action<Exception> fail, ILogger logger, CancellationToken run)
     {
-        (_bridge, _location, _hooks, _fail, _logger) = (bridge, location, hooks, fail, logger);
+        (_bridge, _location, _hooks, _additions, _fail, _logger) = (bridge, location, hooks, additions, fail, logger);
         _callbacks = CancellationTokenSource.CreateLinkedTokenSource(run);
     }
 
     /// <param name="bridge">Finds or installs the bridge.</param>
     /// <param name="sessionId">The run's session. Its subagents belong to it.</param>
-    /// <param name="hooks">The application's hooks. Without one, nothing is registered.</param>
+    /// <param name="hooks">The application's hooks.</param>
+    /// <param name="additions">What the application adds for its session. Without this and without a hook, nothing is registered.</param>
     /// <param name="fail">Ends the run: its hooks are not asked any more.</param>
     /// <param name="logger">Gets what the model must not see.</param>
     /// <param name="cancellationToken">The run's token.</param>
-    public static async Task<HookConnection> OpenAsync(BridgeSetup bridge, string sessionId, HookCallbacks hooks,
+    public static async Task<HookConnection> OpenAsync(BridgeSetup bridge, string sessionId, HookCallbacks hooks, BridgeAdditions additions,
         Action<Exception> fail, ILogger logger, CancellationToken cancellationToken)
     {
         var location = new LocationSelector();
-        if (hooks.Names.Count != 0)
+        var needed = hooks.Names.Count != 0 || !additions.IsEmpty;
+        if (needed)
         {
             var info = await bridge.Client.Sessions.GetSessionClient(sessionId).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             location = new LocationSelector { Directory = info.Session.Location.Directory };
             await bridge.EnsureAsync(location.Directory, cancellationToken).ConfigureAwait(false);
         }
 
-        var connection = new HookConnection(bridge, location, hooks, fail, logger, cancellationToken);
+        var connection = new HookConnection(bridge, location, hooks, additions, fail, logger, cancellationToken);
         try
         {
-            if (hooks.Names.Count != 0) { await connection.RegisterAsync(sessionId, cancellationToken).ConfigureAwait(false); }
+            if (needed) { await connection.RegisterAsync(sessionId, cancellationToken).ConfigureAwait(false); }
             return connection;
         }
         catch
@@ -71,7 +74,7 @@ internal sealed class HookConnection : IAsyncDisposable
         }
     }
 
-    /// <summary>Whether the run has hooks.</summary>
+    /// <summary>Whether the run has hooks, or something that the bridge adds for it.</summary>
     public bool IsOpen => _registration.Length != 0;
 
     /// <summary>
@@ -95,9 +98,8 @@ internal sealed class HookConnection : IAsyncDisposable
     {
         try
         {
-            var bridge = await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Hello, new BridgeEmpty(), _location, cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (bridge?.Forbidden.FirstOrDefault(_hooks.Providers.ContainsKey) is { } forbidden) { return $"The policy of the OpenCode server does not allow the provider '{forbidden}'. Nothing was sent."; }
-            return bridge?.Taken.FirstOrDefault(_hooks.Providers.ContainsKey) is { } taken ? HookCallbacks.TakenText(taken) : ElsewhereText;
+            var bridge = await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Hello, new BridgeAsk(_registration), _location, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return bridge?.Problems is [var problem, ..] ? problem.Describe() : ElsewhereText;
         }
         catch (OpenCodeException)
         {
@@ -149,9 +151,9 @@ internal sealed class HookConnection : IAsyncDisposable
         _registration = Guid.NewGuid().ToString("N");
         try
         {
-            var registered = await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Register, new BridgeRegister(_registration, sessionId, _hooks.Names, _hooks.Providers.Count == 0 ? null : _hooks.Providers), _location,
+            var registered = await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Register, new BridgeRegister(_registration, sessionId, _hooks.Names, _additions.IsEmpty ? null : _additions), _location,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (registered?.Different is { } id) { throw new InvalidOperationException($"Another run on this server uses the provider '{id}' with other models or another package. Give one of them another ID."); }
+            if (registered?.Problem is { } problem) { throw new InvalidOperationException(problem.Describe()); }
         }
         catch
         {

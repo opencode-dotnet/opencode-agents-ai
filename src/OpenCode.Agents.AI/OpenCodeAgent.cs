@@ -167,10 +167,11 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         await SwitchAsync(_client.Sessions.GetSessionClient(sessionId), cancellationToken).ConfigureAwait(false);
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
         await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
-        var configured = await SessionRules.ApplyAsync(_client, sessionId, _options.Permissions, _tools, _logger, cancellationToken).ConfigureAwait(false);
+        var additions = await BridgeAdditions.FromAsync(_options, cancellationToken).ConfigureAwait(false);
+        var configured = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], _tools, _logger, cancellationToken).ConfigureAwait(false);
         var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, configured, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
-        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => _tools.DisplayName(sessionId, name), name => _tools.ModelName(sessionId, name)), pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
+        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => _tools.DisplayName(sessionId, name), name => _tools.ModelName(sessionId, name)), additions, pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
         await using var hooksLifetime = hooks.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";
