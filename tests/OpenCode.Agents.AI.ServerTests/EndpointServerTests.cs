@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenCode.Agents.AI.ServerTests.Support;
+using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.ServerTests;
@@ -477,6 +479,38 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
         var shown = string.Join('\n', events.Append(await fixture.StoredAsync(session.SessionId!)).Append(failure?.Message)); // The run has created the session.
         await Assert.That(shown).Contains(endpoint.Address.Authority).And.DoesNotContain(key);
         await Assert.That(await fixture.FilesWithAsync(key)).IsEmpty();
+    }
+
+    /// <summary>The endpoint refuses only the first request. After a hook that fails, OpenCode goes its own way: it tries again.</summary>
+    [Test]
+    [Arguments("again", HttpStatusCode.BadRequest, 2)]
+    [Arguments("stop", HttpStatusCode.ServiceUnavailable, 1)]
+    [Arguments("fails", HttpStatusCode.ServiceUnavailable, 2)]
+    public async Task OnSessionRetry_Should_Decide_Whether_OpenCode_Tries_Again(string decision, HttpStatusCode refusal, int requests)
+    {
+        using var client = fixture.Server.CreateClient();
+        await using var endpoint = new ScriptedModel { Refuses = true, Refusal = refusal };
+        using var logger = new RecordingLogger();
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks
+        {
+            OnSessionRetry = (retry, _) =>
+            {
+                endpoint.Refuses = false;
+                if (decision == "fails") { throw new OpenCodeToolException("Nobody reads this."); }
+                retry.Decision = decision == "stop" ? SessionRetryDecision.Stop : new SessionRetryDecision { Retry = true };
+                return default;
+            },
+        }, more: options =>
+        {
+            Use(options, "own-retry", Provider(endpoint, "application-key"));
+            options.Title = "A title would be one more request.";
+        }, loggerFactory: logger);
+
+        if (decision == "stop") { await Assert.ThrowsAsync<Exception>(() => agent.RunAsync("Hello")); }
+        else { await Assert.That((await agent.RunAsync("Hello")).Text).IsEqualTo("done"); }
+
+        await Assert.That(endpoint.Requests).Count().IsEqualTo(requests);
+        await Assert.That(logger.Entries.Count(entry => entry.Message == "The hook 'session.retry' failed, so OpenCode went on as without it.")).IsEqualTo(decision == "fails" ? 1 : 0);
     }
 
     [Test]

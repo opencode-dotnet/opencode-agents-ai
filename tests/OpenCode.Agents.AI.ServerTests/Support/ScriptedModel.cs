@@ -30,7 +30,10 @@ internal sealed class ScriptedModel : IAsyncDisposable
     public Uri Address { get; }
 
     /// <summary>An endpoint that only looks at the requests, whatever their protocol is.</summary>
-    public bool Refuses { get; init; }
+    public bool Refuses { get; set; }
+
+    /// <summary>OpenCode gives up after a bad request, and tries again when the service is not available.</summary>
+    public HttpStatusCode Refusal { get; init; } = HttpStatusCode.BadRequest;
 
     /// <summary>How many requests wait for an answer that does not come.</summary>
     public int Silent { get; private set; }
@@ -89,7 +92,7 @@ internal sealed class ScriptedModel : IAsyncDisposable
         Headers.Enqueue(context.Request.Headers);
         if (Refuses)
         {
-            context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+            context.Response.StatusCode = (int)Refusal;
             context.Response.Close();
             return;
         }

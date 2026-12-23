@@ -211,12 +211,17 @@ internal sealed class HookConnection : IAsyncDisposable
         }
     }
 
-    /// <summary>No answer means no: a callback that fails or is cancelled refuses the call.</summary>
+    /// <summary>No answer means no: a callback that fails or is cancelled refuses the call. Only a hook that refuses nothing leaves OpenCode its own way.</summary>
     private async Task<HookAnswer> DecideAsync(BridgeHook hook)
     {
         try
         {
             return await _hooks.AskAsync(hook, _callbacks.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (hook.Name == BridgeProtocol.SessionRetry && !_callbacks.IsCancellationRequested)
+        {
+            _logger.HookIgnored(error, hook.Name);
+            return new HookAnswer();
         }
         catch (OpenCodeToolException refusal)
         {

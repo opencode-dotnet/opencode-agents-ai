@@ -415,8 +415,8 @@ because another agent can have used the session in between. An agent without ins
 
 ## Hooks
 
-`OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after`, `permission.evaluate` and
-`session.model.request`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this
+`OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after`, `permission.evaluate`,
+`session.model.request` and `session.retry`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this
 package. There are two ways to load it:
 
 - **`AddAgentBridge()`** for a server that the application starts. It adds the plugin's folder beside the application to
@@ -440,7 +440,8 @@ subagents, and only for the hooks that are set.
   until its `answer` has arrived. `next` names the hooks that have arrived already, so a lost response brings a hook
   again and no callback runs twice.
 - **No answer means no.** A callback that throws, is cancelled, or gives an input without a value or an unknown effect refuses the call,
-  withholds the result, denies the permission or stops the model request, which fails the run.
+  withholds the result, denies the permission or stops the model request, which fails the run. `OnSessionRetry` refuses
+  nothing: without an answer OpenCode decides by itself, and after a crash it leaves the session free.
 - **When the application is gone.** Without an open `next` for ten seconds the session and its subagents stay refused
   for exactly the things that the hooks were asked about: every tool for a hook of a tool or a permission, and every
   model request for `OnSessionModelRequest` or an own endpoint. In the ten seconds a hook that is asked waits. The
@@ -479,6 +480,8 @@ What the hooks see:
   writes the output of a shell command also to a file on the server, which no hook changes.
 - A script gets the cause of a failed call and the model the tool's own message. The hook gets the one that is used.
 - `OnPermissionEvaluate` is not asked when a rule denies the action already.
+- `OnSessionRetry` is asked for each failed request of a turn or a compaction, not for the title. It is not asked about a
+  request that is too large, a certificate that fails, or OpenCode's last attempt.
 
 Limits. OpenCode promises no protection by hooks, and its `SECURITY.md` calls the permission rules no isolation
 either. The README says what an application can rely on. Rules hold more than hooks: OpenCode enforces them itself,

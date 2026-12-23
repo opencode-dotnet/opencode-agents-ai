@@ -11,7 +11,8 @@ namespace OpenCode.Agents.AI.ServerTests;
 [ParallelLimiter<FewDirectories>]
 public sealed class BridgeServerTests(OpenCodeFixture fixture)
 {
-    private const string Installed = ".opencode/plugins/opencode-agents-ai-bridge-2/index.ts";
+    private const string BridgeId = "opencode-agents-ai-bridge-2";
+    private const string Installed = $".opencode/plugins/{BridgeId}/index.ts";
 
     [Test]
     public async Task A_Run_With_Hooks_Should_Fail_Without_The_Bridge()
@@ -263,11 +264,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         var session = (OpenCodeAgentSession)await plain.CreateSessionAsync();
         await plain.RunAsync("Hello", session);
         string[] hooks = ["tool.execute.before"];
-        await client.Rpc.CallAsync("opencode-agents-ai-bridge-1", "register", new RpcCallRequest
-        {
-            Input = JsonSerializer.SerializeToElement(new { registration = "crashed", session = session.SessionId, hooks, additions = new { agents = new Dictionary<string, object>(StringComparer.Ordinal) { ["own-writer"] = new { description = "old" } } } }),
-            Location = new LocationSelector { Directory = directory },
-        });
+        await CallAsync(client, directory, "opencode-agents-ai-bridge-1", "register", new { registration = "crashed", session = session.SessionId, hooks, additions = new { agents = new Dictionary<string, object>(StringComparer.Ordinal) { ["own-writer"] = new { description = "old" } } } });
         await plain.RunAsync("Hello", session); // Now OpenCode has the agent of version 1.
         await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default }, more: options => options.Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["own-writer"] = new() { Description = "new" } });
 
@@ -277,6 +274,22 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
 
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsEqualTo("written");
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "later.txt")).IsNull();
+    }
+
+    /// <summary>It refuses nothing while the application is there, so a crash must not lock the session.</summary>
+    [Test]
+    public async Task A_Session_Should_Stay_Free_After_A_Crash_When_Its_Only_Hook_Was_For_A_Retry()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        await using var plain = OpenCodeFixture.Agent(client, directory, hooks: null);
+        var session = (OpenCodeAgentSession)await plain.CreateSessionAsync();
+        await plain.RunAsync("Hello", session);
+        string[] hooks = ["session.retry"];
+        await CallAsync(client, directory, BridgeId, "register", new { registration = "retry-only", session = session.SessionId, hooks });
+        await CallAsync(client, directory, BridgeId, "unregister", new { registration = "retry-only", keep = true });
+
+        await AssertFreeAsync(fixture.Server, directory, session.SessionId!); // The first run has created it.
     }
 
     /// <summary>A failed turn ends the run at once, and OpenCode lets its scripts go on. Nobody would check them any more.</summary>
@@ -356,8 +369,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
     {
         try
         {
-            var request = new RpcCallRequest { Input = JsonSerializer.SerializeToElement(new { }), Location = new LocationSelector { Directory = directory } };
-            var response = await client.Rpc.CallAsync("opencode-agents-ai-bridge-2", "hello", request, cancellationToken: token);
+            var response = await CallAsync(client, directory, BridgeId, "hello", new { }, token);
             return response.Call.Output is { ValueKind: JsonValueKind.Object } output && output.TryGetProperty("changed", out _);
         }
         catch (OpenCodeApiException error) when (error.Status == 400)
@@ -365,6 +377,9 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
             return false;
         }
     }
+
+    private static Task<RpcCallResponse> CallAsync(OpenCodeClient client, string directory, string bridge, string method, object input, CancellationToken token = default) =>
+        client.Rpc.CallAsync(bridge, method, new RpcCallRequest { Input = JsonSerializer.SerializeToElement(input), Location = new LocationSelector { Directory = directory } }, cancellationToken: token);
 
     /// <summary>A run that may install the bridge, and whose hook refuses to write the file.</summary>
     private static async Task RunRefusedAsync(OpenCodeClient client, string directory)

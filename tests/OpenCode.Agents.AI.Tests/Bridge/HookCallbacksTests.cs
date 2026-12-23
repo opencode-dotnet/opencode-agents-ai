@@ -131,6 +131,20 @@ public sealed class HookCallbacksTests
         else { await Assert.That(async () => await AskAsync(callbacks, "session.model.request", request)).Throws<OpenCodeToolException>().WithMessage(BridgeProblem.TakenText("provider", "own"), StringComparison.Ordinal); }
     }
 
+    [Test]
+    public async Task Retry_Should_Be_Decided_By_The_Hook()
+    {
+        SessionRetryHook? seen = null;
+        SessionRetryDecision? proposed = null;
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionRetry = (retry, _) => { (seen, proposed) = (retry, retry.Decision); retry.Decision = new SessionRetryDecision { Retry = true, Delay = TimeSpan.FromSeconds(1) }; return default; } });
+
+        var answer = await AskAsync(callbacks, "session.retry", """{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"p"},"error":{"type":"provider.auth","message":"expired","status":401},"attempt":2,"decision":{"retry":false}}""");
+
+        await Assert.That((seen!.SessionId, seen.Agent, seen.Model.Id, seen.Error.Status, seen.Attempt)).IsEqualTo(("s", "a", "m", 401L, 2)); // The hook has run.
+        await Assert.That(proposed).IsEqualTo(SessionRetryDecision.Stop);
+        await Assert.That(answer).IsEqualTo("""{"decision":{"retry":true,"delay":1000}}""");
+    }
+
     private static Dictionary<string, OpenCodeProvider> Own(string package) => new(StringComparer.Ordinal)
     {
         ["own"] = new OpenCodeProvider

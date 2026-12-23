@@ -18,6 +18,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         .. hooks.OnToolExecuteAfter is null ? Array.Empty<string>() : [BridgeProtocol.ToolExecuteAfter],
         .. hooks.OnPermissionEvaluate is null ? Array.Empty<string>() : [BridgeProtocol.PermissionEvaluate],
         .. hooks.OnSessionModelRequest is null && providers.Count == 0 ? Array.Empty<string>() : [BridgeProtocol.SessionModelRequest],
+        .. hooks.OnSessionRetry is null ? Array.Empty<string>() : [BridgeProtocol.SessionRetry],
     ];
 
     /// <summary>Returns what the hook changed. Its exception is the caller's to handle.</summary>
@@ -28,6 +29,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         BridgeProtocol.ToolExecuteAfter => AskAfterAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeToolCall)!, token),
         BridgeProtocol.PermissionEvaluate => AskPermissionAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePermission)!, token),
         BridgeProtocol.SessionModelRequest => AskModelRequestAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeModelRequest)!, token),
+        BridgeProtocol.SessionRetry => AskRetryAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeRetry)!, token),
         _ => throw new InvalidOperationException($"The bridge asks for the hook '{hook.Name}', which this package does not know."),
     };
 
@@ -128,5 +130,20 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         if (hooks.OnSessionModelRequest is not null) { await RunAsync(hooks.OnSessionModelRequest, request, token).ConfigureAwait(false); }
         if (hasAddress && request.BaseUrl is null) { throw new InvalidOperationException($"The hook removed '{nameof(request.BaseUrl)}'. OpenCode would send the request to the old address, with these headers."); }
         return new HookAnswer { BaseUrl = request.BaseUrl?.OriginalString, Headers = headers };
+    }
+
+    private async Task<HookAnswer> AskRetryAsync(BridgeRetry sent, CancellationToken token)
+    {
+        var retry = new SessionRetryHook
+        {
+            SessionId = sent.SessionId,
+            Agent = sent.Agent,
+            Model = sent.Model,
+            Error = sent.Error,
+            Attempt = sent.Attempt,
+            Decision = new SessionRetryDecision { Retry = sent.Decision.Retry, Delay = TimeSpan.FromMilliseconds(sent.Decision.Delay) },
+        };
+        await RunAsync(hooks.OnSessionRetry, retry, token).ConfigureAwait(false);
+        return new HookAnswer { Decision = new BridgeRetryDecision(retry.Decision.Retry, retry.Decision.Delay.TotalMilliseconds) };
     }
 }

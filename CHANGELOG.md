@@ -8,6 +8,7 @@ Each released version links straight to its GitHub Release tag.
 - A run ends when its work died with the server. After a crash and a restart of a plain `opencode serve`, an interrupted
   turn fails with an `InvalidOperationException`, and a subagent or a shell in the background gives a warning in the log
   beside the answer. Before, the run waited until it was cancelled.
+- `Hooks.OnSessionRetry` decides whether OpenCode sends a failed request to a model again, and after which time.
 - The bridge has version 2. A run with hooks can go on with a session that version 1 refuses since a crash of the application.
 
 ## [0.1.0-preview.1]

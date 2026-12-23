@@ -19,6 +19,7 @@ const WITHHELD = "The tool ran, but its result is withheld because the applicati
 /** OpenCode asks about a refused call, too, so the model must not read that the tool ran. */
 const FAILED = "The tool failed, and its error is withheld because the application did not answer."
 const REQUEST = "session.model.request"
+const RETRY = "session.retry"
 /** The address of every provider that the bridge adds. Nothing answers there, so a session without the application reaches nobody. */
 const NOWHERE = "http://127.0.0.1:9/opencode-agents-ai-bridge"
 /** For a comparison: without the order of the fields, and without those that are not set. */
@@ -29,9 +30,9 @@ type Data = Record<string, any>
 const KINDS = ["provider", "agent", "skill"] as const
 type Kind = (typeof KINDS)[number]
 const each = <T>(make: () => T): Record<Kind, T> => ({ provider: make(), agent: make(), skill: make() })
-/** What hooks are asked about. After a crash the session stays refused for exactly that. */
+/** What hooks are asked about. After a crash the session stays refused for exactly that. A hook that only says how OpenCode goes on refuses nothing. */
 type Part = "tool" | "model"
-const partOf = (hook: string): Part => (hook === REQUEST ? "model" : "tool")
+const partOf = (hook: string): Part | undefined => (hook === REQUEST ? "model" : hook === RETRY ? undefined : "tool")
 type Hook = { readonly id: string; readonly name: string; readonly content: Data; readonly settle: (answer: Data) => void }
 type Owner = {
   readonly id: string
@@ -193,7 +194,7 @@ export default {
      */
     const lose = (owner: Owner) => {
       owner.gone = true
-      owner.left = new Set([...owner.inherited, ...[...owner.hooks].map(partOf)])
+      owner.left = new Set([...owner.inherited, ...[...owner.hooks].flatMap((hook) => partOf(hook) ?? [])])
       clearTimeout(owner.timer)
       for (const hook of owner.open.values()) hook.settle({ refuse: GONE })
       owner.open.clear()
@@ -213,7 +214,7 @@ export default {
     const ask = async (name: string, sessionID: string, content: Data): Promise<Data | undefined> => {
       const owner = await ownerOf(sessionID)
       const part = partOf(name)
-      const refused = owner?.gone ? owner.left.has(part) : owner?.inherited.has(part) && ![...owner.hooks].some((hook) => partOf(hook) === part)
+      const refused = part && (owner?.gone ? owner.left.has(part) : owner?.inherited.has(part) && ![...owner.hooks].some((hook) => partOf(hook) === part))
       if (refused) return { refuse: GONE }
       if (owner?.gone || !owner?.hooks.has(name)) return undefined
       return new Promise((settle) => {
@@ -492,6 +493,13 @@ export default {
       if (answer.refuse !== undefined) throw new Error(answer.refuse)
       event.baseURL = answer.baseURL
       event.headers = answer.headers
+    })
+
+    // Without an answer OpenCode goes on as if nobody had been asked.
+    await host.session.hook("retry", async (event) => {
+      const { sessionID, agent, model, error, attempt, decision } = event
+      const answer = await ask(RETRY, sessionID, { sessionID, agent, model, error, attempt, decision })
+      if (answer?.decision) event.decision = answer.decision
     })
 
     await host.session.hook("prompt", async (event) => {

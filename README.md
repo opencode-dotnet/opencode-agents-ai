@@ -309,6 +309,18 @@ var coder = client.AsAIAgent(new OpenCodeAgentOptions
 
   Ask for the provider first, as here. The hook also runs when a subagent uses another provider, which would get your
   token otherwise.
+- **When a request fails,** `Hooks.OnSessionRetry` decides whether OpenCode tries again. OpenCode asks it even after an
+  error that it would not repeat, for example an expired token. The next attempt asks `OnSessionModelRequest` again:
+
+  ```csharp
+  OnSessionRetry = (retry, _) =>
+  {
+      if (retry.Error.Status == 401 && retry.Attempt == 2) { retry.Decision = new SessionRetryDecision { Retry = true }; }
+      return default;
+  },
+  ```
+
+  `SessionRetryDecision.Stop` gives up at once. OpenCode's own limit stays: ten more attempts, or an hour without a network.
 - **`Package`** names the protocol of your endpoint. Under `@opencode/ai/providers/` it is `openai-compatible`,
   `openai`, `anthropic-compatible`, `anthropic`, `google` or `azure`, or one of these: `openai-compatible/responses`,
   `openai/chat`, `openai/responses`, `google/interactions`, `azure/chat`, `azure/responses`, `azure/messages`. With
@@ -398,7 +410,8 @@ What you can rely on:
 
 - Your hook is asked before a tool runs, after it, for a permission, and before each request to a model: in this
   session, in its subagents and in scripts, while your run lasts.
-- When your hook fails or your app is gone, this is refused, withheld or not sent.
+- When your hook fails or your app is gone, this is refused, withheld or not sent. Only `OnSessionRetry` refuses nothing:
+  OpenCode then decides by itself.
 - It is not asked in other sessions, in automations, or for what a command prints in the background.
 - It is not asked after the session was moved to a directory without the bridge. The run then ends with an error, but a
   tool can start and a request can go out before that.

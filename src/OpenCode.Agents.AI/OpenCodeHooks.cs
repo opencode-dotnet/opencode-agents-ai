@@ -52,4 +52,11 @@ public sealed class OpenCodeHooks
     /// a token also goes to another provider. An exception stops the request, and the run fails.
     /// </remarks>
     public Func<SessionModelRequestHook, CancellationToken, ValueTask>? OnSessionModelRequest { get; set; }
+
+    /// <summary>Gets or sets the hook after a request to a model failed. It decides whether OpenCode tries again, and after which time.</summary>
+    /// <remarks>
+    /// OpenCode asks it also for an error after which it would give up, for example a token that has expired, and before each of up to ten
+    /// more attempts. It refuses nothing: after an exception, which the agent logs, or without the application, OpenCode decides by itself.
+    /// </remarks>
+    public Func<SessionRetryHook, CancellationToken, ValueTask>? OnSessionRetry { get; set; }
 }

@@ -46,6 +46,7 @@
         public OpenCodeHooks() { }
         public System.Func<OpenCode.Agents.AI.PermissionEvaluateHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnPermissionEvaluate { get; set; }
         public System.Func<OpenCode.Agents.AI.SessionModelRequestHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionModelRequest { get; set; }
+        public System.Func<OpenCode.Agents.AI.SessionRetryHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionRetry { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteAfterHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteAfter { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteBeforeHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteBefore { get; set; }
     }
@@ -89,6 +90,23 @@
         public System.Uri? BaseUrl { get; set; }
         public required System.Collections.Generic.IDictionary<string, string> Headers { get; init; }
         public required string Kind { get; init; }
+        public required OpenCode.Sdk.Models.ModelRef Model { get; init; }
+        public required string SessionId { get; init; }
+    }
+    public sealed class SessionRetryDecision : System.IEquatable<OpenCode.Agents.AI.SessionRetryDecision>
+    {
+        public SessionRetryDecision() { }
+        public System.TimeSpan Delay { get; init; }
+        public required bool Retry { get; init; }
+        public static OpenCode.Agents.AI.SessionRetryDecision Stop { get; }
+    }
+    public sealed class SessionRetryHook
+    {
+        public SessionRetryHook() { }
+        public required string Agent { get; init; }
+        public required int Attempt { get; init; }
+        public required OpenCode.Agents.AI.SessionRetryDecision Decision { get; set; }
+        public required OpenCode.Sdk.Models.SessionStructuredError Error { get; init; }
         public required OpenCode.Sdk.Models.ModelRef Model { get; init; }
         public required string SessionId { get; init; }
     }
