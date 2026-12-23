@@ -406,7 +406,7 @@ How to use hooks:
   logger, and the model gets a general text.
 - **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the session
   stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, or
-  with `Providers` and `OnSessionModelRequest` every request to a model. Without the app, fork the session.
+  with `Providers` or `OnSessionModelRequest` every request to a model. Without the app, fork the session.
 
 ### Questions and forms
 

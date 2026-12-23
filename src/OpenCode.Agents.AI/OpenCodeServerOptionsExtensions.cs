@@ -13,7 +13,7 @@ public static class OpenCodeServerOptionsExtensions
     /// <param name="options">The options of the server.</param>
     /// <returns>The same options.</returns>
     /// <remarks>It adds the plugin's folder beside the application to the <c>plugins</c> in <c>OPENCODE_CONFIG_CONTENT</c>, and keeps what is there.</remarks>
-    /// <exception cref="InvalidOperationException">The variable has no JSON object, or the plugin's folder is not beside the application.</exception>
+    /// <exception cref="InvalidOperationException">The variable has no JSON object, its <c>plugins</c> are no array, or the plugin's folder is not beside the application.</exception>
     public static OpenCodeServerOptions AddAgentBridge(this OpenCodeServerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -24,7 +24,8 @@ public static class OpenCodeServerOptionsExtensions
         if (!environment.TryGetValue(ConfigurationVariable, out var content)) { content = Environment.GetEnvironmentVariable(ConfigurationVariable); }
         var configuration = JsonNode.Parse(content?.Trim() is { Length: > 0 } given ? given : "{}") as JsonObject
             ?? throw new InvalidOperationException($"{ConfigurationVariable} is not a JSON object.");
-        if (configuration["plugins"] is not JsonArray plugins) { configuration["plugins"] = plugins = []; }
+        if (configuration["plugins"] is null) { configuration["plugins"] = new JsonArray(); }
+        if (configuration["plugins"] is not JsonArray plugins) { throw new InvalidOperationException($"'plugins' in {ConfigurationVariable} is not a JSON array."); }
         plugins.Add((JsonNode)folder);
         environment[ConfigurationVariable] = configuration.ToJsonString();
         options.Environment = environment;
