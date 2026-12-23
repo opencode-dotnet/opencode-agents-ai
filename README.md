@@ -498,6 +498,8 @@ service resumes a turn that its restart interrupted. A plain `opencode serve` do
 then waits until you cancel it. The same happens with a subagent or a shell in the background: when an
 OpenCode that runs on its own crashes and is started again, for example in a container, it lists that
 work as running for ever and the run does not end. So give each run a time limit there; cancelling works at once.
+When the server goes away exactly while the run waits for the answer to one of its own requests, for example at the end of
+a turn, the run does not go on: it ends with an `OpenCodeTransportException`, and you can continue the session.
 
 While you pause iteration or a permission callback waits, the run buffers events without a limit, so
 keep reading.
