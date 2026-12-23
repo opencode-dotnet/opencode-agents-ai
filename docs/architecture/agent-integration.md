@@ -8,6 +8,13 @@ ends, and what the caller gets. Projects, packages and dependencies live in
 
 Checked against OpenCodeDotNet.Sdk 2.2.2, which is built for OpenCode 2.6.7.
 
+The oldest OpenCode that works is 2.6.0. On it, 137 of the 139 server tests pass, and the other two only expect a
+newer text. Before 2.6.0 there is no `experimental.step`, the hook with which the bridge notices during a run that
+something has changed (124 pass on 2.5.0 and 2.5.1). When somebody else then adds a skill or an agent with an ID of the
+application, the run goes on without an error. The application's agents are missing after OpenCode has loaded its
+plugins again, and its endpoint after a move to another directory. On 2.4.0 (99 pass), functions and an answer in a
+form fail with "status 404". Nothing checks the version yet.
+
 ## Boundaries
 
 `OpenCodeAgent` derives from MAF's `AIAgent`, so an OpenCode session can be a node in a MAF workflow
@@ -21,7 +28,7 @@ Checked against OpenCodeDotNet.Sdk 2.2.2, which is built for OpenCode 2.6.7.
 - MAF moves monthly and breaks its API. MAF types stay inside this package, so a break is absorbed
   here. The OpenCode SDK never depends on MAF.
 
-Two first-party sources decide how things behave. For the agent contract it is Microsoft's GitHub
+Two first-party sources decide how things behave. For the agent contract it is Microsoft's
 Copilot provider. For everything about a session it is OpenCode's own client, `opencode run`
 (`packages/cli/src/run/noninteractive.ts`, "the CLI" below). A difference from either is the
 maintainer's decision and is written down here with its reason.
@@ -413,8 +420,8 @@ package. There are two ways to load it:
 The version is in the plugin's name, so applications with different versions of the bridge can share a server. An
 installed copy is never changed, so every released change of the plugin gets a new version. Each version keeps its own
 list of sessions. So a session that one version refuses after a crash stays refused also during a run with another
-version, when both are loaded in its directory. A fork of the session or a restart of the server ends that. This is read
-from the code and not tried, because there is only one version so far.
+version, when both are loaded in its directory. A fork of the session or a restart of the server ends that, and the
+bridge's text names both.
 
 A run registers its session after the rules and before the prompt. The bridge then asks for that session and its
 subagents, and only for the hooks that are set.

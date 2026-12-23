@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using OpenCode.Agents.AI;
 using OpenCode.Sdk;
@@ -37,7 +38,8 @@ public static class Consumer
                 Hooks = new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default },
             });
 
-            var response = await agent.RunAsync("Hello");
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); // Only ends a hang.
+            var response = await agent.RunAsync("Hello", cancellationToken: limit.Token);
 
             if (response.Text != "done") { throw new InvalidOperationException($"The answer was '{response.Text}'."); }
             Console.WriteLine($"The package works on {RuntimeInformation.FrameworkDescription}.");
@@ -73,9 +75,17 @@ public static class Consumer
             while (model.IsListening)
             {
                 var context = await model.GetContextAsync();
-                context.Response.ContentType = "text/event-stream";
-                await context.Response.OutputStream.WriteAsync(answer, 0, answer.Length);
-                context.Response.Close();
+                try
+                {
+                    context.Response.ContentType = "text/event-stream";
+                    await context.Response.OutputStream.WriteAsync(answer, 0, answer.Length);
+                    context.Response.Close();
+                }
+                catch (HttpListenerException)
+                {
+                    // OpenCode hangs up once it has read the end of the answer, so the last bytes can fail. The next request still needs an answer.
+                    context.Response.Abort();
+                }
             }
         });
         return string.Join("", model.Prefixes);

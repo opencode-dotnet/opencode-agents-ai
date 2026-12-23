@@ -19,6 +19,8 @@ your machine or another one. This version is built for OpenCode 2.6.7 and was ch
 npm i -g @opencode/cli@2.6.7
 ```
 
+It needs OpenCode 2.6.0 or newer: on an older one, some features are missing without an error.
+
 The [OpenCode README](https://github.com/anomalyco/opencode#installation) lists the other ways to
 install it. Then connect a model once and start the server:
 

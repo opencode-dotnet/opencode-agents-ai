@@ -14,7 +14,7 @@ const ID = `opencode-agents-ai-bridge-${VERSION}`
 const NEXT_MS = 20_000
 /** Without an open `next` for this time, the application counts as gone. */
 const GONE_MS = 10_000
-const GONE = "The application that has hooks in this session does not answer, so this was refused. To go on, start the application again, or fork the session."
+const GONE = "The application that has hooks in this session does not answer, so this was refused. To go on, start the application again. When that does not help, fork the session or restart OpenCode."
 const WITHHELD = "The tool ran, but its result is withheld because the application did not answer."
 const REQUEST = "session.model.request"
 /** The address of every provider that the bridge adds. Nothing answers there, so a session without the application reaches nobody. */
