@@ -145,6 +145,28 @@ public sealed class HookCallbacksTests
         await Assert.That(answer).IsEqualTo("""{"decision":{"retry":true,"delay":1000}}""");
     }
 
+    /// <summary>Also of a kind that a later OpenCode brings.</summary>
+    [Test]
+    public async Task Idle_Should_Tell_What_Still_Runs()
+    {
+        SessionIdleHook? seen = null;
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionIdle = (idle, _) => { seen = idle; return default; } });
+#pragma warning restore OPENCODE001
+
+        await AskAsync(callbacks, "session.idle", """{"sessionID":"s","background":[{"kind":"shell","sessionID":"s","shellID":"sh","command":"npm test"},{"kind":"codemode","sessionID":"child","jobID":"j"},{"kind":"subagent","sessionID":"s","childSessionID":"child","agent":"general","description":"look"},{"kind":"image","sessionID":"s","path":"a.png","model":"p/m"},{"kind":"future","sessionID":"s","size":{"x":1}}]}""");
+
+        await Assert.That(seen!.SessionId).IsEqualTo("s"); // The hook has run.
+        await Assert.That(seen.Background).IsEquivalentTo(
+        [
+            new SessionIdleBackground { Kind = "shell", SessionId = "s", ShellId = "sh", Command = "npm test" },
+            new SessionIdleBackground { Kind = "codemode", SessionId = "child", JobId = "j" },
+            new SessionIdleBackground { Kind = "subagent", SessionId = "s", ChildSessionId = "child", Agent = "general", Description = "look" },
+            new SessionIdleBackground { Kind = "image", SessionId = "s", Path = "a.png", Model = "p/m" },
+            new SessionIdleBackground { Kind = "future", SessionId = "s" },
+        ], CollectionOrdering.Matching);
+    }
+
     private static Dictionary<string, OpenCodeProvider> Own(string package) => new(StringComparer.Ordinal)
     {
         ["own"] = new OpenCodeProvider

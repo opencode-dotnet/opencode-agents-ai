@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace OpenCode.Agents.AI;
 
 /// <summary>The application's code that OpenCode runs at certain moments of an agent's work, as the hooks of an OpenCode plugin.</summary>
@@ -59,4 +61,18 @@ public sealed class OpenCodeHooks
     /// more attempts. It refuses nothing: after an exception, which the agent logs, or without the application, OpenCode decides by itself.
     /// </remarks>
     public Func<SessionRetryHook, CancellationToken, ValueTask>? OnSessionRetry { get; set; }
+
+    /// <summary>Gets or sets the hook before a session stops, because the agent has nothing more to do. A message that the hook adds to the session keeps the agent working, and the run goes on.</summary>
+    /// <remarks>
+    /// <para>
+    /// Add it with the SDK: <c>client.Sessions.GetSessionClient(idle.SessionId).AddSyntheticMessageAsync(…)</c>. OpenCode asks again after
+    /// each such message and has no limit, so give the hook one: otherwise the agent can work, and cost money, for ever.
+    /// </para>
+    /// <para>
+    /// It is not asked after a failure or an interruption. After an exception, which the agent logs, or without the application, the session
+    /// stops as usual. OpenCode marks this hook as experimental and can change it in every version. So this member is marked, too.
+    /// </para>
+    /// </remarks>
+    [Experimental("OPENCODE001", UrlFormat = "https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/master/docs/guide/experimental.md#opencode001")]
+    public Func<SessionIdleHook, CancellationToken, ValueTask>? OnSessionIdle { get; set; }
 }

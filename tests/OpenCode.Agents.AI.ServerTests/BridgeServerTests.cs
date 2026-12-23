@@ -276,18 +276,18 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "later.txt")).IsNull();
     }
 
-    /// <summary>It refuses nothing while the application is there, so a crash must not lock the session.</summary>
+    /// <summary>These hooks refuse nothing while the application is there, so a crash must not lock the session.</summary>
     [Test]
-    public async Task A_Session_Should_Stay_Free_After_A_Crash_When_Its_Only_Hook_Was_For_A_Retry()
+    public async Task A_Session_Should_Stay_Free_After_A_Crash_When_Its_Hooks_Refuse_Nothing()
     {
         using var client = fixture.Server.CreateClient();
         var directory = fixture.NewDirectory();
         await using var plain = OpenCodeFixture.Agent(client, directory, hooks: null);
         var session = (OpenCodeAgentSession)await plain.CreateSessionAsync();
         await plain.RunAsync("Hello", session);
-        string[] hooks = ["session.retry"];
-        await CallAsync(client, directory, BridgeId, "register", new { registration = "retry-only", session = session.SessionId, hooks });
-        await CallAsync(client, directory, BridgeId, "unregister", new { registration = "retry-only", keep = true });
+        string[] hooks = ["session.retry", "session.idle"];
+        await CallAsync(client, directory, BridgeId, "register", new { registration = "harmless", session = session.SessionId, hooks });
+        await CallAsync(client, directory, BridgeId, "unregister", new { registration = "harmless", keep = true });
 
         await AssertFreeAsync(fixture.Server, directory, session.SessionId!); // The first run has created it.
     }

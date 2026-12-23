@@ -51,6 +51,29 @@ public sealed class AnswerServerTests(OpenCodeFixture fixture)
         await Assert.That(await RulesAsync(client, session)).IsEqualTo(before);
     }
 
+    /// <summary>The agent has answered already, and the hook sends it back to work.</summary>
+    [Test]
+    public async Task RunAsync_Should_Give_The_Last_Answer_When_A_Hook_Lets_The_Agent_Go_On()
+    {
+        using var client = fixture.Server.CreateClient();
+        var idles = 0;
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+        var hooks = new OpenCodeHooks
+        {
+            OnSessionIdle = async (idle, token) =>
+            {
+                if (++idles == 1) { await client.Sessions.GetSessionClient(idle.SessionId).AddSyntheticMessageAsync(new SessionSyntheticRequest { Text = Script.Of([Answer(Tree)]) }, cancellationToken: token); }
+            },
+        };
+#pragma warning restore OPENCODE001
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks);
+
+        var response = await agent.RunAsync<Node>(Script.Of([Answer(Leaf)]));
+
+        await Assert.That(response.Text).IsEqualTo(Tree);
+        await Assert.That(response.Result.Name).IsEqualTo("root");
+    }
+
     [Test]
     public async Task RunAsync_Should_Fail_When_The_Model_Gives_No_Answer()
     {

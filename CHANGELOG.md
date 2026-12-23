@@ -9,6 +9,7 @@ Each released version links straight to its GitHub Release tag.
   turn fails with an `InvalidOperationException`, and a subagent or a shell in the background gives a warning in the log
   beside the answer. Before, the run waited until it was cancelled.
 - `Hooks.OnSessionRetry` decides whether OpenCode sends a failed request to a model again, and after which time.
+- `Hooks.OnSessionIdle` can send the agent back to work before it stops, within the same run. It is experimental, as in OpenCode.
 - The bridge has version 2. A run with hooks can go on with a session that version 1 refuses since a crash of the application.
 
 ## [0.1.0-preview.1]

@@ -17,6 +17,7 @@ internal static class BridgeProtocol
     public const string PermissionEvaluate = "permission.evaluate";
     public const string SessionModelRequest = "session.model.request";
     public const string SessionRetry = "session.retry";
+    public const string SessionIdle = "session.idle";
 
     private static readonly RpcDefinition Definition = new(PluginId);
 

@@ -410,8 +410,8 @@ What you can rely on:
 
 - Your hook is asked before a tool runs, after it, for a permission, and before each request to a model: in this
   session, in its subagents and in scripts, while your run lasts.
-- When your hook fails or your app is gone, this is refused, withheld or not sent. Only `OnSessionRetry` refuses nothing:
-  OpenCode then decides by itself.
+- When your hook fails or your app is gone, this is refused, withheld or not sent. Only `OnSessionRetry` and
+  `OnSessionIdle` refuse nothing: OpenCode then goes on by itself.
 - It is not asked in other sessions, in automations, or for what a command prints in the background.
 - It is not asked after the session was moved to a directory without the bridge. The run then ends with an error, but a
   tool can start and a request can go out before that.
@@ -440,6 +440,38 @@ How to use hooks:
 - **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the session
   stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, or
   with `Providers` or `OnSessionModelRequest` every request to a model. Without the app, fork the session.
+
+#### Keep the agent working
+
+The agent stops when it thinks that it is done. The plain way to send it back is a loop of runs:
+
+```csharp
+var response = await agent.RunAsync("Repair the failing tests.", session);
+for (var round = 0; round < 5 && await TestsFailAsync(); round++) { response = await agent.RunAsync("The tests still fail.", session); }
+```
+
+`Hooks.OnSessionIdle` does it inside one run, so you get one response. It needs the bridge, as all hooks do:
+
+```csharp
+var rounds = 0; // Set it back before the next run.
+#pragma warning disable OPENCODE001 // OpenCode marks this hook as experimental and can change it in every version.
+var hooks = new OpenCodeHooks
+{
+    OnSessionIdle = async (idle, token) =>
+    {
+        // Subagents stop too, and work in the background can still change the result.
+        if (idle.SessionId != session.SessionId || idle.Background.Count > 0) { return; }
+        if (rounds++ < 5 && await TestsFailAsync())
+        {
+            await client.Sessions.GetSessionClient(idle.SessionId).AddSyntheticMessageAsync(new() { Text = "The tests still fail." }, cancellationToken: token);
+        }
+    },
+};
+#pragma warning restore OPENCODE001
+```
+
+**Always set a limit, as here.** OpenCode has none: after each message it asks again, and an agent that cannot do it works,
+and costs money, until you cancel the run.
 
 ### Questions and forms
 

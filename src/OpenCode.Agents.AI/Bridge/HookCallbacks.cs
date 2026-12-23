@@ -19,6 +19,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         .. hooks.OnPermissionEvaluate is null ? Array.Empty<string>() : [BridgeProtocol.PermissionEvaluate],
         .. hooks.OnSessionModelRequest is null && providers.Count == 0 ? Array.Empty<string>() : [BridgeProtocol.SessionModelRequest],
         .. hooks.OnSessionRetry is null ? Array.Empty<string>() : [BridgeProtocol.SessionRetry],
+        .. IdleOf(hooks) is null ? Array.Empty<string>() : [BridgeProtocol.SessionIdle],
     ];
 
     /// <summary>Returns what the hook changed. Its exception is the caller's to handle.</summary>
@@ -30,8 +31,13 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         BridgeProtocol.PermissionEvaluate => AskPermissionAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePermission)!, token),
         BridgeProtocol.SessionModelRequest => AskModelRequestAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeModelRequest)!, token),
         BridgeProtocol.SessionRetry => AskRetryAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeRetry)!, token),
+        BridgeProtocol.SessionIdle => AskIdleAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeIdle)!, token),
         _ => throw new InvalidOperationException($"The bridge asks for the hook '{hook.Name}', which this package does not know."),
     };
+
+#pragma warning disable OPENCODE001 // This package marks the hook as experimental, because OpenCode does.
+    private static Func<SessionIdleHook, CancellationToken, ValueTask>? IdleOf(OpenCodeHooks hooks) => hooks.OnSessionIdle;
+#pragma warning restore OPENCODE001
 
     /// <summary>Also a callback that blocks its thread does not hold up the end of the run.</summary>
     private static Task RunAsync<THook>(Func<THook, CancellationToken, ValueTask>? callback, THook hook, CancellationToken token) =>
@@ -145,5 +151,11 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         };
         await RunAsync(hooks.OnSessionRetry, retry, token).ConfigureAwait(false);
         return new HookAnswer { Decision = new BridgeRetryDecision(retry.Decision.Retry, retry.Decision.Delay.TotalMilliseconds) };
+    }
+
+    private async Task<HookAnswer> AskIdleAsync(BridgeIdle sent, CancellationToken token)
+    {
+        await RunAsync(IdleOf(hooks), new SessionIdleHook { SessionId = sent.SessionId, Background = sent.Background }, token).ConfigureAwait(false);
+        return new HookAnswer();
     }
 }

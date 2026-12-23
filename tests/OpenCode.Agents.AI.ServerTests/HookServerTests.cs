@@ -380,6 +380,46 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
     }
 
+    /// <summary>The subagent works in the background, so the session is about to stop twice: while the subagent works, and after its report.</summary>
+    [Test]
+    public async Task OnSessionIdle_Should_Send_The_Agent_Back_To_Work()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        using var logger = new RecordingLogger();
+        using var waits = new SemaphoreSlim(0);
+        var seen = new ConcurrentQueue<SessionIdleHook>();
+        OpenCodeAgentSession? session = null;
+        var hooks = new OpenCodeHooks
+        {
+            OnToolExecuteBefore = async (call, token) =>
+            {
+                if (call.Tool == "write" && Path(call.Input) == "first.txt") { await waits.WaitAsync(token); }
+            },
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+            OnSessionIdle = async (idle, token) =>
+            {
+                seen.Enqueue(idle);
+                if (idle.SessionId != session?.SessionId) { return; }
+                if (idle.Background.Count > 0) { waits.Release(); }
+                else if (await OpenCodeFixture.ReadAsync(directory, "second.txt") is not null) { throw new InvalidOperationException("The run does not end with this."); }
+                else { await client.Sessions.GetSessionClient(idle.SessionId).AddSyntheticMessageAsync(new SessionSyntheticRequest { Text = Script.Of([Script.Write("second.txt")]) }, cancellationToken: token); }
+            },
+#pragma warning restore OPENCODE001
+        };
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, loggerFactory: logger);
+        session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        var response = await agent.RunAsync(Script.Of([Script.Subagent([Script.Write("first.txt")])]), session);
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "second.txt")).IsEqualTo("written");
+        await Assert.That(response.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>().Select(call => call.Name)).IsEquivalentTo(["subagent", "write"]);
+        var background = seen.First(idle => idle.SessionId == session.SessionId).Background.Single();
+        await Assert.That((background.Kind, background.Agent, background.Description)).IsEqualTo(("subagent", "General", "a part"));
+        await Assert.That(seen.Any(idle => idle.SessionId == background.ChildSessionId)).IsTrue();
+        await Assert.That(logger.Entries.Select(entry => entry.Message)).IsEquivalentTo(["The hook 'session.idle' failed, so OpenCode went on as without it."]);
+    }
+
     private static string Path(JsonElement input) => input.GetProperty("path").GetString() ?? "";
 
     private static PermissionEffect Effect(string name) => name switch { "allow" => PermissionEffect.Allow, "ask" => PermissionEffect.Ask, _ => PermissionEffect.Deny };

@@ -10,5 +10,6 @@ public sealed record SessionRetryDecision
     public required bool Retry { get; init; }
 
     /// <summary>Gets how long OpenCode waits before it tries again. A negative time stands for OpenCode's own delay.</summary>
+    /// <remarks>When OpenCode would give up, its proposal has no delay. With only <see cref="Retry"/> changed, it tries again at once, up to ten times in a row.</remarks>
     public TimeSpan Delay { get; init; }
 }

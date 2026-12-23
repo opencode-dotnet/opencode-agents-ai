@@ -45,6 +45,9 @@
     {
         public OpenCodeHooks() { }
         public System.Func<OpenCode.Agents.AI.PermissionEvaluateHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnPermissionEvaluate { get; set; }
+        [System.Diagnostics.CodeAnalysis.Experimental("OPENCODE001", UrlFormat="https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/master/docs/guide/exp" +
+            "erimental.md#opencode001")]
+        public System.Func<OpenCode.Agents.AI.SessionIdleHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionIdle { get; set; }
         public System.Func<OpenCode.Agents.AI.SessionModelRequestHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionModelRequest { get; set; }
         public System.Func<OpenCode.Agents.AI.SessionRetryHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionRetry { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteAfterHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteAfter { get; set; }
@@ -82,6 +85,26 @@
         public required System.Collections.Generic.IReadOnlyList<string> Resources { get; init; }
         public required string SessionId { get; init; }
         public OpenCode.Sdk.Models.PermissionSourceTool? Source { get; init; }
+    }
+    public sealed class SessionIdleBackground : System.IEquatable<OpenCode.Agents.AI.SessionIdleBackground>
+    {
+        public SessionIdleBackground() { }
+        public string? Agent { get; init; }
+        public string? ChildSessionId { get; init; }
+        public string? Command { get; init; }
+        public string? Description { get; init; }
+        public string? JobId { get; init; }
+        public required string Kind { get; init; }
+        public string? Model { get; init; }
+        public string? Path { get; init; }
+        public required string SessionId { get; init; }
+        public string? ShellId { get; init; }
+    }
+    public sealed class SessionIdleHook
+    {
+        public SessionIdleHook() { }
+        public required System.Collections.Generic.IReadOnlyList<OpenCode.Agents.AI.SessionIdleBackground> Background { get; init; }
+        public required string SessionId { get; init; }
     }
     public sealed class SessionModelRequestHook
     {
