@@ -29,6 +29,7 @@
         public System.Func<OpenCode.Sdk.Models.FormInfo, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<OpenCode.Sdk.Models.SessionFormReplyRequest?>>? OnFormRequest { get; set; }
         public System.Func<OpenCode.Sdk.Models.PermissionRequest, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<OpenCode.Sdk.Models.SessionPermissionReplyRequest>>? OnPermissionRequest { get; set; }
         public System.Collections.Generic.IReadOnlyList<OpenCode.Sdk.Models.PermissionRule>? Permissions { get; set; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, OpenCode.Agents.AI.OpenCodeProvider>? Providers { get; set; }
         public string? Title { get; set; }
         public System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction>? Tools { get; set; }
     }
@@ -42,8 +43,20 @@
     {
         public OpenCodeHooks() { }
         public System.Func<OpenCode.Agents.AI.PermissionEvaluateHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnPermissionEvaluate { get; set; }
+        public System.Func<OpenCode.Agents.AI.SessionModelRequestHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionModelRequest { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteAfterHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteAfter { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteBeforeHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteBefore { get; set; }
+    }
+    public sealed class OpenCodeProvider
+    {
+        public OpenCodeProvider() { }
+        public string? ApiKey { get; init; }
+        public required System.Uri BaseUrl { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement>? Body { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, string>? Headers { get; init; }
+        public required System.Collections.Generic.IReadOnlyDictionary<string, OpenCode.Sdk.Models.ConfigModel> Models { get; init; }
+        public string? Name { get; init; }
+        public required string Package { get; init; }
     }
     public static class OpenCodeServerOptionsExtensions
     {
@@ -66,6 +79,16 @@
         public required System.Collections.Generic.IReadOnlyList<string> Resources { get; init; }
         public required string SessionId { get; init; }
         public OpenCode.Sdk.Models.PermissionSourceTool? Source { get; init; }
+    }
+    public sealed class SessionModelRequestHook
+    {
+        public SessionModelRequestHook() { }
+        public required string Agent { get; init; }
+        public System.Uri? BaseUrl { get; set; }
+        public required System.Collections.Generic.IDictionary<string, string> Headers { get; init; }
+        public required string Kind { get; init; }
+        public required OpenCode.Sdk.Models.ModelRef Model { get; init; }
+        public required string SessionId { get; init; }
     }
     public sealed class ToolExecuteAfterError : System.IEquatable<OpenCode.Agents.AI.ToolExecuteAfterError>
     {

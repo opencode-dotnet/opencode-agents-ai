@@ -394,8 +394,8 @@ Each run sets it, because another agent can have used the session in between. An
 
 ## Hooks
 
-`OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after` and `permission.evaluate`. They
-need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this package. There are two ways to load it:
+`OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after`, `permission.evaluate` and
+`session.model.request`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this package. There are two ways to load it:
 
 - **`AddAgentBridge()`** for a server that the application starts. It adds the plugin's folder beside the application to
   the `plugins` in the server's `OPENCODE_CONFIG_CONTENT`.
@@ -418,13 +418,15 @@ subagents, and only for the hooks that are set.
   until its `answer` has arrived. `next` names the hooks that have arrived already, so a lost response brings a hook
   again and no callback runs twice.
 - **No answer means no.** A callback that throws, is cancelled or gives an input without a value refuses the call,
-  withholds the result or denies the permission.
-- **When the application is gone.** Without an open `next` for ten seconds the bridge refuses every tool of the session
-  and its subagents, whichever hooks are set. In the ten seconds a hook that is asked waits. The refusal lasts until
+  withholds the result, denies the permission or stops the model request, which fails the run.
+- **When the application is gone.** Without an open `next` for ten seconds the session and its subagents stay refused
+  for exactly the things that the hooks were asked about: every tool for a hook of a tool or a permission, and every
+  model request for `OnSessionModelRequest` or an own endpoint. In the ten seconds a hook that is asked waits. The refusal lasts until
   the server restarts, because a script, a command or a subagent of the old run can go on in the background, and
-  nothing tells the bridge for sure that none does. A run with hooks works there as usual, and the refusal comes back
-  after it. The same holds after a run that could not stop its work.
-  - Without the application, a person goes on in a fork: it is a session of its own.
+  nothing tells the bridge for sure that none does. A run whose hooks ask about the same things works there as usual, and
+  the refusal comes back after it. The same holds after a run that could not stop its work.
+  - Without the application, a person goes on in a fork: it is a session of its own. When model requests are refused,
+    the session itself does not even answer a plain question.
   - A break that ends in time is no crash: when the run can still stop its work, it releases the session.
   - So an application gives its agent sessions of its own, not one that people also use by hand.
 - **In every directory.** OpenCode loads a plugin once for each directory. The bridge keeps its registrations for the whole
@@ -477,6 +479,44 @@ session that the model creates and a fork have them too.
 - **Another client** with the server's password can register and answer, as it can change the session's rules.
 - **.NET Framework** allows two connections for each server by default, and the event stream and `next` take both. The
   SDK lifts the limit for its own handler. An application that gives the SDK its own `HttpHandler` raises it itself.
+
+## The application's own model endpoint
+
+`Providers` is a dictionary by provider ID, as `providers` in OpenCode's configuration, and `Model` selects from it. The
+bridge adds each provider in OpenCode's memory, with an address at which nothing answers and without a key. Before each
+model request of the session and its subagents it asks the run, which gives the address, the key and the headers. So
+OpenCode's API, its events and its files never have them. Then `OnSessionModelRequest` runs, if it is set.
+
+- **The key goes only to its own provider.** Before each request the bridge compares the provider and its models with what it
+  has added. Another provider of the same ID, in a directory to which the session was moved, is a different one. And an
+  entry of that ID that comes into the configuration later does not replace the application's provider, OpenCode changes it,
+  for example by a key. In both cases the request is refused: that key would go to the application's address. One case stays open: such an entry
+  that OpenCode has read and that is taken back before the comparison, within one request.
+- **No key of the server goes to the application's address.** The bridge's provider says `apiKey: false`, because some of
+  OpenCode's packages take a key from the environment otherwise. It has an integration ID of its own, because OpenCode
+  attaches a login that has the provider's ID. And only a closed list of packages is allowed, the ones for OpenAI,
+  Anthropic, Google, Azure and compatible endpoints: another package, or one that OpenCode adds later, can use a login
+  in its own way, as `amazon-bedrock` and `google-vertex` do. For these, the way is a provider in the server's
+  configuration, with `OnSessionModelRequest`. A hook that gives such a provider another address sends the server's key there.
+- **The server's policy holds.** The bridge stands before OpenCode's configuration and its policy, so a rule for
+  `provider.use` that forbids the ID removes the application's provider. The run then fails, and nothing is sent.
+- **A taken ID.** Before it adds a provider, with the prompt or with the next step in another directory, the bridge asks OpenCode
+  whether the ID exists. It adds only the providers of the run whose session works there, so no other directory gets them.
+  When the ID exists, the run fails and the other provider stays as it is. An ID for which the server knows a login counts as taken too: OpenCode's own plugins find their provider
+  by its name, and the one for `azure` adds the server's token to its requests.
+- **Another run with the same ID** may use another address and another key, because each session gets its own. With
+  another package or other models it fails while the first run lasts, because OpenCode has one list for the directory.
+- **After the run** the provider is gone, and OpenCode tells a session that names it that the model is not available. In
+  another directory to which the session was moved, and after a crash of the application, it stays without address and key.
+- **The key's header** is the one of the package: `Authorization: Bearer` for `openai-compatible` and `openai`, `x-api-key` for
+  `anthropic-compatible`, `anthropic` and `azure/messages`, `x-goog-api-key` for `google`, and `api-key` for the rest of `azure`.
+  A server test compares it with what OpenCode sends for a provider of its configuration. `Headers` come after it.
+- **A model's fields.** Passed on are `ModelId`, `Name`, `Family`, `Compatibility`, `Body`, `Capabilities`, `Cost`, `Limit`,
+  `Variants` and the open fields of `Settings`. A field that is not passed on fails the run before the prompt and is
+  named: OpenCode computes some with code that a plugin cannot call, and its API would show a header or a key.
+  `Variants` name the efforts of a reasoning model, and `ModelRef.Variant` selects one.
+- **After a move** to a directory without the bridge, a request can go out before the run notices. With an own endpoint
+  it reaches nobody. With a provider of the server's configuration it goes out without what the hook adds.
 
 ## Files in a tool result
 
@@ -594,6 +634,8 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | A session stays in its directory when the given one is in the same project | `cli/src/acp/service.ts` 100–114 | Same; for another project ACP answers with an error, and the run moves the session |
 | The last matching permission rule wins, and a rule of the session comes after those of its agent | `core/src/permission/policy.ts` 105–136 | The run adds its rules after the application's |
 | Reading a session's prompt changes nothing in it | `core/src/session/context-usage.ts` 155–175 | The run waits for its functions with it |
+| A provider of the configuration becomes a provider and its models | `core/src/config/plugin/provider.ts` 187–300 | The plugin builds the fields that are passed on in the same way, with the same defaults (`schema/src/model.ts` 203–220) |
+| The header of a package's key | `ai/src/providers/*.ts`, `Provider.apiKey` | Same for the allowed packages |
 | Text for a tool that was interrupted | `core/src/session/runner/llm.ts` 604 | Same, without the subagent's session ID |
 
 ## Experimental SDK declarations used by the provider

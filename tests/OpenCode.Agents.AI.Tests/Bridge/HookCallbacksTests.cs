@@ -82,7 +82,57 @@ public sealed class HookCallbacksTests
         await Assert.That(answer).IsEqualTo("""{"effect":"deny","message":"No."}""");
     }
 
-    private static HookCallbacks Callbacks(OpenCodeHooks hooks) => new(hooks, name => name.StartsWith("app_1_", StringComparison.Ordinal) ? name["app_1_".Length..] : name, name => name);
+    [Test]
+    [Arguments("openai-compatible", "Authorization", "Bearer the-key")]
+    [Arguments("anthropic", "x-api-key", "the-key")]
+    [Arguments("azure/messages", "x-api-key", "the-key")]
+    [Arguments("google", "x-goog-api-key", "the-key")]
+    [Arguments("azure", "api-key", "the-key")]
+    public async Task A_Request_To_The_Applications_Endpoint_Should_Get_Its_Address_Key_And_Headers_Before_The_Hook(string package, string header, string value)
+    {
+        var seen = new List<string>();
+        var hooks = new OpenCodeHooks
+        {
+            OnSessionModelRequest = (request, _) =>
+            {
+                seen.AddRange([request.BaseUrl?.AbsoluteUri ?? "", request.Headers[header], request.Headers["x-tenant"], request.Kind, request.Agent, request.SessionId]);
+                request.Headers["X-TENANT"] = "changed";
+                return default;
+            },
+        };
+        var callbacks = new HookCallbacks(hooks, Own("@opencode/ai/providers/" + package), name => name, name => name);
+
+        var answer = await AskAsync(callbacks, "session.model.request", """{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"own"},"kind":"title","headers":{"User-Agent":"o"},"own":true}""");
+
+        await Assert.That(seen).IsEquivalentTo(["https://gateway.example.com/v1", value, "t", "title", "a", "s"], CollectionOrdering.Matching);
+        await Assert.That(answer).IsEqualTo($$$"""{"baseURL":"https://gateway.example.com/v1","headers":{"User-Agent":"o","{{{header}}}":"{{{value}}}","X-Tenant":"changed"}}""");
+    }
+
+    [Test]
+    [Arguments("other", true, """{"baseURL":"https://other.example.com","headers":{}}""")]
+    [Arguments("own", false, "refused")]
+    public async Task The_Applications_Key_Should_Go_Only_To_Its_Own_Provider(string provider, bool sent, string expected)
+    {
+        var callbacks = new HookCallbacks(new OpenCodeHooks(), Own("@opencode/ai/providers/openai-compatible"), name => name, name => name);
+        var request = $$$"""{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"{{{provider}}}"},"kind":"primary","baseURL":"https://other.example.com","headers":{},"own":false}""";
+
+        if (sent) { await Assert.That(await AskAsync(callbacks, "session.model.request", request)).IsEqualTo(expected); }
+        else { await Assert.That(async () => await AskAsync(callbacks, "session.model.request", request)).Throws<OpenCodeToolException>().WithMessage(HookCallbacks.TakenText("own"), StringComparison.Ordinal); }
+    }
+
+    private static Dictionary<string, OpenCodeProvider> Own(string package) => new(StringComparer.Ordinal)
+    {
+        ["own"] = new OpenCodeProvider
+        {
+            Package = package,
+            BaseUrl = new Uri("https://gateway.example.com/v1"),
+            ApiKey = "the-key",
+            Headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["X-Tenant"] = "t" },
+            Models = new Dictionary<string, ConfigModel>(StringComparer.Ordinal) { ["m"] = new() },
+        },
+    };
+
+    private static HookCallbacks Callbacks(OpenCodeHooks hooks) => new(hooks, new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => name.StartsWith("app_1_", StringComparison.Ordinal) ? name["app_1_".Length..] : name, name => name);
 
     private static async Task<string> AskAsync(HookCallbacks callbacks, string name, string content) =>
         JsonSerializer.Serialize(await callbacks.AskAsync(new BridgeHook("1", name, Json(content)), CancellationToken.None), BridgeJson.Default.HookAnswer);

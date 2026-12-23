@@ -15,11 +15,12 @@ internal static class BridgeProtocol
     public const string ToolExecuteBefore = "tool.execute.before";
     public const string ToolExecuteAfter = "tool.execute.after";
     public const string PermissionEvaluate = "permission.evaluate";
+    public const string SessionModelRequest = "session.model.request";
 
     private static readonly RpcDefinition Definition = new(PluginId);
 
-    public static readonly RpcMethod<BridgeEmpty, BridgeEmpty> Hello = Definition.Method("hello", BridgeJson.Default.BridgeEmpty, BridgeJson.Default.BridgeEmpty);
-    public static readonly RpcMethod<BridgeRegister, BridgeEmpty> Register = Definition.Method("register", BridgeJson.Default.BridgeRegister, BridgeJson.Default.BridgeEmpty);
+    public static readonly RpcMethod<BridgeEmpty, BridgeHello> Hello = Definition.Method("hello", BridgeJson.Default.BridgeEmpty, BridgeJson.Default.BridgeHello);
+    public static readonly RpcMethod<BridgeRegister, BridgeRegistered> Register = Definition.Method("register", BridgeJson.Default.BridgeRegister, BridgeJson.Default.BridgeRegistered);
     public static readonly RpcMethod<BridgeNext, BridgeDelivery> Next = Definition.Method("next", BridgeJson.Default.BridgeNext, BridgeJson.Default.BridgeDelivery);
     public static readonly RpcMethod<BridgeAnswer, BridgeEmpty> Answer = Definition.Method("answer", BridgeJson.Default.BridgeAnswer, BridgeJson.Default.BridgeEmpty);
     public static readonly RpcMethod<BridgeUnregister, BridgeEmpty> Unregister = Definition.Method("unregister", BridgeJson.Default.BridgeUnregister, BridgeJson.Default.BridgeEmpty);

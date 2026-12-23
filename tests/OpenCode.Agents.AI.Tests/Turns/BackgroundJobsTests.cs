@@ -723,7 +723,7 @@ public sealed class BackgroundJobsTests
         var mapper = new TurnEventMapper("agent_test", Prompt.Id);
         var forms = _fake.Forms();
         await using var hooks = await HookConnection.OpenAsync(new BridgeSetup(_fake.Client, install: false, TimeSpan.Zero), Prompt.SessionId,
-            new HookCallbacks(new OpenCodeHooks(), name => name, name => name), _ => { }, NullLogger.Instance, cancellationToken);
+            new HookCallbacks(new OpenCodeHooks(), new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => name, name => name), _ => { }, NullLogger.Instance, cancellationToken);
         var reader = new TurnReader(Prompt, mapper, permissions, forms, new TurnRefresh(_fake.Client, Prompt, permissions, forms, mapper),
             jobs, new SessionOwnership(_fake.Sessions, Prompt.SessionId), hooks, new RunTags(activity: null));
         _fake.StoredTurn(Prompt.Id);

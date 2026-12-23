@@ -47,7 +47,7 @@ internal sealed class BridgeSetup(OpenCodeClient client, bool install, TimeSpan 
         {
             ({ } failed, _) => $"OpenCode could not start this package's bridge in '{directory}': {failed.Error}",
             (null, true) => $"The bridge was written to '{Folder}' in '{directory}', but OpenCode did not load it. Plugins, the project's configuration or the file watcher can be switched off in the server.",
-            _ => $"The option '{nameof(OpenCodeAgentOptions.Hooks)}' needs version {BridgeProtocol.Version} of this package's bridge in the OpenCode server, and it does not answer in '{directory}'. " +
+            _ => $"The options '{nameof(OpenCodeAgentOptions.Hooks)}' and '{nameof(OpenCodeAgentOptions.Providers)}' need version {BridgeProtocol.Version} of this package's bridge in the OpenCode server, and it does not answer in '{directory}'. " +
                 $"Start the server with {nameof(OpenCodeServerOptions)}.{nameof(OpenCodeServerOptionsExtensions.AddAgentBridge)}(), or set {nameof(OpenCodeAgentOptions.InstallBridge)} for a server that already runs.",
         });
     }

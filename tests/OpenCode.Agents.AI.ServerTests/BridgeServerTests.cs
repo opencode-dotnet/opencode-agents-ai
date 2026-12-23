@@ -22,7 +22,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
 
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync(Script.Of([Script.Write("file.txt")])));
 
-        await Assert.That(failure?.Message).Contains("needs version 1 of this package's bridge");
+        await Assert.That(failure?.Message).Contains("need version 1 of this package's bridge");
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
     }
 
@@ -107,9 +107,10 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
             {
                 asked.Enqueue(call.Id);
                 if (asked.Count > 1) { throw new OpenCodeToolException("Not here."); }
-                const string hello = "hello: async () => ({";
+                const string answer = "return { taken, forbidden }";
                 var source = (await OpenCodeFixture.ReadAsync(directory, Installed))!; // The run has installed it.
-                await OpenCodeFixture.WriteAsync(directory, Installed, source.Insert(source.IndexOf(hello, StringComparison.Ordinal) + hello.Length, "changed: true"));
+                await Assert.That(source).Contains(answer);
+                await OpenCodeFixture.WriteAsync(directory, Installed, OpenCodeFixture.Replace(source, answer, "return { taken, forbidden, changed: true }"));
                 bool changed;
                 do { changed = await SaysChangedAsync(client, directory, token); }
                 while (!changed);
@@ -129,7 +130,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
     public async Task A_Lost_Response_Should_Not_Ask_A_Hook_Twice(string lost)
     {
         using var connection = Faulty();
-        using var client = Connect(connection, fixture.Server);
+        using var client = FaultyConnection.Connect(connection, fixture.Server);
         var directory = fixture.NewDirectory();
         var asked = new ConcurrentQueue<string>();
         await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
@@ -153,7 +154,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
     public async Task A_Registration_Whose_Answer_Got_Lost_Should_Not_Lock_The_Session()
     {
         using var connection = Faulty();
-        using var client = Connect(connection, fixture.Server);
+        using var client = FaultyConnection.Connect(connection, fixture.Server);
         var directory = fixture.NewDirectory();
         await using var agent = OpenCodeFixture.Agent(client, directory, Refuse());
         var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
@@ -179,7 +180,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         // Only full_codemode has scripts in the background.
         var codeMode = when == "while a script works in the background";
         var server = codeMode ? fixture.Bare : fixture.Server;
-        using var client = Connect(connection, server);
+        using var client = FaultyConnection.Connect(connection, server);
         using var healthy = server.CreateClient();
         using var stop = new CancellationTokenSource();
         var directory = fixture.NewDirectory();
@@ -273,7 +274,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
     public async Task A_Connection_That_Comes_Back_Should_Leave_The_Session_Free()
     {
         using var connection = Faulty();
-        using var client = Connect(connection, fixture.Server);
+        using var client = FaultyConnection.Connect(connection, fixture.Server);
         var directory = fixture.NewDirectory();
         await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
         {
@@ -353,8 +354,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
 
         var run = Task.Run(async () => await Assert.ThrowsAsync<OperationCanceledException>(() => agent.RunAsync(
             Script.Of([new Step("shell", new { command = "cat file.txt; echo x > started.txt; sleep 60" })]), session, cancellationToken: stop.Token)), CancellationToken.None);
-        var started = OpenCodeFixture.FileSystem.Path.Combine(directory, "started.txt");
-        while (!OpenCodeFixture.FileSystem.File.Exists(started)) { await Task.Yield(); }
+        await OpenCodeFixture.WaitForFileAsync(directory, "started.txt");
         await Task.Run(stop.Cancel);
         await run;
 
@@ -388,7 +388,4 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
     };
 
     private static OpenCodeHooks Refuse() => new() { OnToolExecuteBefore = (_, _) => throw new OpenCodeToolException("Not here.") };
-
-    private static OpenCodeClient Connect(HttpMessageHandler handler, OpenCodeServer server) =>
-        new(new OpenCodeClientOptions { Endpoint = server.Endpoint, Password = server.Password, HttpHandler = handler });
 }

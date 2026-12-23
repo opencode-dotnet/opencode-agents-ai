@@ -183,6 +183,56 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
   `.opencode/agents/<name>.md`. OpenCode finds them by itself. Set `Agent` to use one of your agents for the
   whole session.
 
+### Use your own model endpoint
+
+The agent can use a model behind your own address and key. OpenCode's configuration does not have to know it:
+
+```csharp
+await using var server = await OpenCodeServer.StartAsync(new OpenCodeServerOptions().AddAgentBridge());
+using var client = server.CreateClient();
+var coder = client.AsAIAgent(new OpenCodeAgentOptions
+{
+    Providers = new Dictionary<string, OpenCodeProvider>
+    {
+        ["gateway"] = new()
+        {
+            Package = "@opencode/ai/providers/openai-compatible",
+            BaseUrl = new Uri("https://gateway.example.com/v1"),
+            ApiKey = key,
+            Models = new Dictionary<string, ConfigModel> { ["coder"] = new() },
+        },
+    },
+    Model = new ModelRef { ProviderId = "gateway", Id = "coder" },
+});
+```
+
+- **Your key stays in your app.** It goes along with each request of this agent's session and its subagents. OpenCode's
+  configuration, API and files never have it, and another session that names the provider does not reach your address.
+- **For a token that changes,** set `Hooks.OnSessionModelRequest`. It runs before each request:
+
+  ```csharp
+  OnSessionModelRequest = async (request, token) =>
+  {
+      if (request.Model.ProviderId == "gateway") { request.Headers["Authorization"] = $"Bearer {await GetTokenAsync(token)}"; }
+  },
+  ```
+
+  Ask for the provider first, as here. The hook also runs when a subagent uses another provider, which would get your
+  token otherwise.
+- **`Package`** names the protocol of your endpoint. Under `@opencode/ai/providers/` it is `openai-compatible`, `openai`,
+  `anthropic-compatible`, `anthropic`, `google` or `azure`, or one of these: `openai-compatible/responses`, `openai/chat`,
+  `openai/responses`, `google/interactions`, `azure/chat`, `azure/responses`, `azure/messages`. With another package the run
+  fails, because it could take a key from the server and send it to your address. Put such a provider into the server's
+  configuration and use the hook.
+- **The effort of a reasoning model** is a variant: give the model `Variants`, and select one with `ModelRef.Variant`.
+- **The ID must be free.** When the server has a provider or a login of that name in the session's directory, for example
+  `openai`, the run fails before the prompt.
+- **It needs the bridge,** as hooks do. "[Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)" says how to
+  load it, and what happens after a crash.
+
+The sample [Own model endpoint](https://github.com/opencode-dotnet/opencode-agents-ai/tree/master/playground/OpenCode.Agents.AI.Playground.OwnEndpoint)
+takes the address, the key and the model from environment variables.
+
 ### Answer permission requests
 
 Without a callback, the agent rejects permission requests with an explanation. To choose
@@ -253,11 +303,12 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
 
 What you can rely on:
 
-- Your hook is asked before a tool runs, after it, and for a permission: in this session, in its subagents and in
-  scripts, while your run lasts.
-- When your hook fails or your app is gone, the call is refused, or its result is withheld.
+- Your hook is asked before a tool runs, after it, for a permission, and before each request to a model: in this
+  session, in its subagents and in scripts, while your run lasts.
+- When your hook fails or your app is gone, this is refused, withheld or not sent.
 - It is not asked in other sessions, in automations, or for what a command prints in the background.
-- It is not asked after the session was moved to a directory without the bridge. The run then ends with an error.
+- It is not asked after the session was moved to a directory without the bridge. The run then ends with an error, but a
+  tool can start and a request can go out before that.
 - A plugin or a configuration in the project can switch it off.
 - What the agent must never do belongs into `Permissions`. OpenCode enforces these rules itself, also without your app.
 - Neither is a sandbox. For real isolation, run OpenCode in a container.
@@ -278,8 +329,9 @@ How to use hooks:
   fails before the prompt.
 - **Throw to refuse.** The model reads the message of an `OpenCodeToolException`; any other exception goes to your
   logger, and the model gets a general text.
-- **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the tools of
-  its session are refused until the app runs there again. Without the app, fork the session.
+- **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the session
+  stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, or
+  with `Providers` and `OnSessionModelRequest` every request to a model. Without the app, fork the session.
 
 ### Questions and forms
 

@@ -61,6 +61,12 @@ internal sealed class FakeBridge
 
     public bool Lost { get; set; }
 
+    /// <summary>The providers that the directory has already.</summary>
+    public IReadOnlyList<string> Taken { get; set; } = [];
+
+    /// <summary>The provider that another run uses with other models.</summary>
+    public string? Different { get; set; }
+
     /// <summary>A wrong bridge: <c>next</c> comes back at once and brings nothing.</summary>
     public bool Hasty { get; set; }
 
@@ -87,7 +93,8 @@ internal sealed class FakeBridge
         object output = new { };
         switch (method)
         {
-            case "register": Registered = input; break;
+            case "hello": output = new { taken = Taken, forbidden = Array.Empty<string>() }; break;
+            case "register": (Registered, output) = (input, new { different = Different }); break;
             case "next": output = await NextAsync(input, token); break;
             case "answer": Settle(input); break;
             case "unregister": Unregistered = input; break;
