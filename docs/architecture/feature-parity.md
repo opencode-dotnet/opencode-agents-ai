@@ -1,9 +1,9 @@
 # Feature Parity
 
-Date: 2026-12-22
+Date: 2026-12-23
 
-The definition of done for this package (`../VISION.md`): what Microsoft's GitHub Copilot provider
-(`Microsoft.Agents.AI.GitHub.Copilot`, MAF 1.28.0) offers, and the proof that this package offers the
+The definition of done for this package (`../VISION.md`): what Microsoft's Copilot provider
+(`Microsoft.Agents.AI.Copilot`, MAF 1.29.0) offers, and the proof that this package offers the
 same for OpenCode. This file owns the state of each feature; the roadmap only links here.
 
 | # | Feature of Microsoft's provider | State | Proof |
@@ -44,6 +44,9 @@ runs, sessions and `tools` includes one inside a MAF workflow. Two parts of MAF 
 - Function middleware refuses an agent without MAF's own tool loop. OpenCode runs the tool loop here, as
   Copilot does there. Real server 2026-12-22: function middleware refused, and agent middleware worked for
   both kinds of run.
+
+Microsoft's provider passes on more hooks than row 14 names: `OnUserPromptTransformed`, `OnAgentStop`,
+`OnSubagentStart` and `OnSubagentStop`. They are Copilot's. OpenCode's own hooks are the measure here.
 
 Web links and hosted files as attachments have no row, because `DataContent` is the only attachment that
 Microsoft's provider sends, and it leaves the others out without an error. This package fails the run instead.

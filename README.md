@@ -96,25 +96,26 @@ foreach (var finding in review.Result) { Console.WriteLine($"{finding.File}:{fin
 ```
 
 `review.Text` is the JSON of the answer and nothing else. What the model writes besides is in the messages, as
-`TextReasoningContent`. With `RunStreamingAsync`, set `ResponseFormat` in `AgentRunOptions`; the answer is the last update.
+`TextReasoningContent`. With `RunStreamingAsync`, set `ResponseFormat` in `AgentRunOptions`; the answer is the last
+update.
 
 What can go wrong:
 
 - **The model gives no answer that fits.** It gets the errors and can correct itself, and after its turn it gets one
-  reminder. Then the run throws an `InvalidOperationException` with the end of what the model wrote. You can go on with the
-  session.
+  reminder. Then the run throws an `InvalidOperationException` with the end of what the model wrote. You can go on
+  with the session.
 - **A value is wrong.** The package checks the form. The content is the model's: in our tries, one wrote 90 minutes as
   `00:01:30`.
-- **A type that cannot be checked.** The run throws before it sends anything and names the part of the schema. The usual .NET
-  types work, also a type that contains itself.
-- **`Result` throws a `JsonException`.** The check follows the schema that .NET writes, and three things are not in it: that a
-  whole number is too large for an `int`, that the text for a `byte[]` is no Base64, and the names of a `[Flags]` enum. A rule such as `[EmailAddress]` is not
-  checked either, but `Result` does not look at it.
+- **A type that cannot be checked.** The run throws before it sends anything and names the part of the schema. The
+  usual .NET types work, also a type that contains itself.
+- **`Result` throws a `JsonException`.** The check follows the schema that .NET writes, and three things are not in
+  it: that a whole number is too large for an `int`, that the text for a `byte[]` is no Base64, and the names of a
+  `[Flags]` enum. A rule such as `[EmailAddress]` is not checked either, but `Result` does not look at it.
 
-How it works: OpenCode takes no form for an answer. So the run gives the model a function for it, and adds a request to call
-it to your prompt. The function is the package's own: your hooks and your permission callback are not asked about it, a
-subagent cannot call it, and it is gone after the run. When the session uses Code Mode, the model calls it in a script, so you
-see a call of `execute`.
+How it works: OpenCode takes no form for an answer. So the run gives the model a function for it, and adds a request
+to call it to your prompt. The function is the package's own: your hooks and your permission callback are not asked
+about it, a subagent cannot call it, and it is gone after the run. When the session uses Code Mode, the model calls it
+in a script, so you see a call of `execute`.
 
 ### Attach files
 
@@ -245,16 +246,16 @@ var lead = client.AsAIAgent(new OpenCodeAgentOptions
 - **Only your session uses them,** with its subagents, and only while a run lasts. The model of another session does not
   get to know them and cannot use them, unless that session has a rule of its own that allows everything, or is a fork
   of yours.
-- **Other people can see them.** While the run lasts, OpenCode's lists and its API show them with all they have to everybody
-  who works in the same directory, and a person can choose one by hand. So put no secret into `System` or a skill.
-  New sessions of other people start with the same agent as before, as long as they have one to start with.
+- **Other people can see them.** While the run lasts, OpenCode's lists and its API show them with all they have to
+  everybody who works in the same directory, and a person can choose one by hand. So put no secret into `System` or a
+  skill. New sessions of other people start with the same agent as before, as long as they have one to start with.
 - **A session keeps the name of its agent.** When a person goes on in a session with one of your agents, OpenCode says
-  "Agent not found" until they choose another one. The run ends with the same error when such a session is moved to another
-  directory.
+  "Agent not found" until they choose another one. The run ends with the same error when such a session is moved to
+  another directory.
 - **The ID must be free,** as for a provider, and stay free while the run lasts. `Review` is not free when there is a
   `review`. You cannot change OpenCode's own `build` or a skill of the project this way.
-- **It needs the bridge,** as hooks do. "[Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)" says how to
-  load it.
+- **It needs the bridge,** as hooks do. "[Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)"
+  says how to load it.
 
 ### Use your own model endpoint
 
@@ -292,16 +293,16 @@ var coder = client.AsAIAgent(new OpenCodeAgentOptions
 
   Ask for the provider first, as here. The hook also runs when a subagent uses another provider, which would get your
   token otherwise.
-- **`Package`** names the protocol of your endpoint. Under `@opencode/ai/providers/` it is `openai-compatible`, `openai`,
-  `anthropic-compatible`, `anthropic`, `google` or `azure`, or one of these: `openai-compatible/responses`, `openai/chat`,
-  `openai/responses`, `google/interactions`, `azure/chat`, `azure/responses`, `azure/messages`. With another package the run
-  fails, because it could take a key from the server and send it to your address. Put such a provider into the server's
-  configuration and use the hook.
+- **`Package`** names the protocol of your endpoint. Under `@opencode/ai/providers/` it is `openai-compatible`,
+  `openai`, `anthropic-compatible`, `anthropic`, `google` or `azure`, or one of these: `openai-compatible/responses`,
+  `openai/chat`, `openai/responses`, `google/interactions`, `azure/chat`, `azure/responses`, `azure/messages`. With
+  another package the run fails, because it could take a key from the server and send it to your address. Put such a
+  provider into the server's configuration and use the hook.
 - **The effort of a reasoning model** is a variant: give the model `Variants`, and select one with `ModelRef.Variant`.
 - **The ID must be free.** When the server has a provider or a login of that name in the session's directory, for example
   `openai`, the run fails before the prompt.
-- **It needs the bridge,** as hooks do. "[Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)" says how to
-  load it, and what happens after a crash.
+- **It needs the bridge,** as hooks do. "[Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)"
+  says how to load it, and what happens after a crash.
 
 The sample [Own model endpoint](https://github.com/opencode-dotnet/opencode-agents-ai/tree/master/playground/OpenCode.Agents.AI.Playground.OwnEndpoint)
 takes the address, the key and the model from environment variables.
@@ -436,11 +437,11 @@ A form can also have numbers, yes-or-no fields, several choices and links that t
 `null` when nobody answers: the run cancels the form and goes on. OpenCode checks the answer, and the run fails
 when it refuses it. Fill in a field's `Default` yourself.
 
-Without the callback, a question is cancelled with an explanation and the model goes on without an answer. Any
-other request for input is cancelled and fails the run. **One of these comes from OpenCode's web search:** before the first
-search on a server, it asks which provider it may use. When nobody can answer, return `null` in the callback, and the model
-goes on without the search. Or set `websearch` in OpenCode's configuration, or deny it with a rule. Only an MCP server's own form is then left to other
-clients, and the run waits for it.
+Without the callback, a question is cancelled with an explanation and the model goes on without an answer. Any other
+request for input is cancelled and fails the run. **One of these comes from OpenCode's web search:** before the first
+search on a server, it asks which provider it may use. When nobody can answer, return `null` in the callback, and the
+model goes on without the search. Or set `websearch` in OpenCode's configuration, or deny it with a rule. Only an MCP
+server's own form is then left to other clients, and the run waits for it.
 
 ### Show an image that a tool returned
 

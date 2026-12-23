@@ -1,8 +1,8 @@
 # Vision
 
-Date: 2026-12-22
+Date: 2026-12-23
 
-**Microsoft Agent Framework, adapted to OpenCode: what Microsoft's GitHub Copilot provider does for
+**Microsoft Agent Framework, adapted to OpenCode: what Microsoft's Copilot provider does for
 Copilot, this package does for OpenCode, with the same features and through the same abstractions.**
 
 ## Who it is for

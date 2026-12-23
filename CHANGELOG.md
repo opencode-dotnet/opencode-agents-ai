@@ -32,7 +32,7 @@ Each released version links straight to its GitHub Release tag.
 - A run refuses a `ContinuationToken`, because the agent never gives one.
 - Message attachments go with the prompt: `DataContent`, and `UriContent` with a `file:`, `data:` or
   `media:` URI.
-- `client.AsAIAgent(...)` creates the agent, with the parameters of Microsoft's GitHub Copilot provider,
+- `client.AsAIAgent(...)` creates the agent, with the parameters of Microsoft's Copilot provider,
   except that `options` is required and a tool is an `AIFunction`.
 - `tools` gives the model the application's own functions, and `ApprovalRequiredAIFunction` makes
   OpenCode ask the permission callback before one runs. `instructions` go into the system prompt.
@@ -41,9 +41,7 @@ Each released version links straight to its GitHub Release tag.
   `Permissions` and `Directory` apply in every run, also when it continues a session. A continued session moves
   only to a directory of another project.
 - The constructors take an `ILoggerFactory`. The log says when a stopped run could not stop its work on the server.
+- Built on Microsoft Agent Framework 1.29.0.
 - Uses `OpenCodeDotNet.Sdk` 2.2.2, which is built for OpenCode 2.6.7.
-- Updated the downlevel `System.Text.Json` pin to 10.0.16 to address
-  [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
-  [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89).
-  `Microsoft.Bcl.AsyncInterfaces` moves to 10.0.16 to meet the updated JSON package's downlevel
-  requirement. `System.Threading.Channels` moves to 10.0.16 to keep the downlevel servicing pins current.
+- On .NET Framework and .NET Standard, uses `System.Text.Json` and `Microsoft.Bcl.AsyncInterfaces` 11.0.1, because Agent
+  Framework 1.29.0 needs version 11 there, and `System.Threading.Channels` 10.0.16.
