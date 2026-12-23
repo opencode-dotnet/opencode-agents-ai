@@ -5,11 +5,11 @@
     "": {
       "name": "opencode-agents-ai-server-tests",
       "dependencies": {
-        "@opencode/cli-linux-x64": "2.6.6",
+        "@opencode/cli-linux-x64": "2.6.7",
       },
     },
   },
   "packages": {
-    "@opencode/cli-linux-x64": ["@opencode/cli-linux-x64@2.6.6", "", { "os": "linux", "cpu": "x64" }, "sha512-Hf7kfkEGVWB4DVRNYoVuGv6kGZXOeRmyeQQEoRJC1Y8ucGrxjlrdIg5TH8ovSnjq1v/y3PBG3lQolvMNbyVjwA=="],
+    "@opencode/cli-linux-x64": ["@opencode/cli-linux-x64@2.6.7", "", { "os": "linux", "cpu": "x64" }, "sha512-4pfpm0qmYurFPWJe30ev/hw6BTub0mgdLkBgqukTsQxwOh/DIF0erJsB0mSbT6VSMJS8i/ZyHlMOQVAvSfbvRA=="],
   }
 }

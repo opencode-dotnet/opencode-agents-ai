@@ -13,7 +13,7 @@
     <PackageVersion Include="Microsoft.Agents.AI.Abstractions" Version="1.28.0" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
-    <PackageVersion Include="OpenCodeDotNet.Sdk" Version="2.2.1" />
+    <PackageVersion Include="OpenCodeDotNet.Sdk" Version="2.2.2" />
     <!-- test packages -->
     <PackageVersion Include="Microsoft.Testing.Extensions.HangDump" Version="2.5.3" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />

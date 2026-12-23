@@ -41,7 +41,7 @@ Each released version links straight to its GitHub Release tag.
   `Permissions` and `Directory` apply in every run, also when it continues a session. A continued session moves
   only to a directory of another project.
 - The constructors take an `ILoggerFactory`. The log says when a stopped run could not stop its work on the server.
-- Uses `OpenCodeDotNet.Sdk` 2.2.1, which is built for OpenCode 2.6.6.
+- Uses `OpenCodeDotNet.Sdk` 2.2.2, which is built for OpenCode 2.6.7.
 - Updated the downlevel `System.Text.Json` pin to 10.0.16 to address
   [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
   [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89).

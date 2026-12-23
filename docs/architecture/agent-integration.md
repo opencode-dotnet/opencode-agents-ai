@@ -6,7 +6,7 @@ How `OpenCodeAgent` meets the features in `feature-parity.md`: what a run sends 
 ends, and what the caller gets. Projects, packages and dependencies live in
 `platform-and-packaging.md`.
 
-Checked against OpenCodeDotNet.Sdk 2.2.1, which is built for OpenCode 2.6.6.
+Checked against OpenCodeDotNet.Sdk 2.2.2, which is built for OpenCode 2.6.7.
 
 ## Boundaries
 
@@ -86,9 +86,7 @@ cannot miss it.
 - A persistent shell does not hold the run and is not stopped. It is meant for the session's next
   turns. The CLI does not wait for it either, but stops it because its own process ends.
 - A queued message starts its turn within moments. One that was queued without waking the session
-  never does, so the run waits two seconds for a turn to start and then ends. OpenCode's client does
-  the same since commit [`e7d1671f`](https://github.com/anomalyco/opencode/commit/e7d1671f), which is
-  newer than 2.6.6.
+  never does, so the run waits two seconds for a turn to start and then ends. The CLI does the same.
 - A job that somebody cancels sends its notice, or none when the cancellation was quiet, and the server
   does not tell which. The run waits the same two seconds for it. A notice that takes longer is missed.
 - The attribution goes by time and kind, as in the CLI, not by cause. The job of another client that
@@ -567,7 +565,7 @@ What an application can expect of them:
   effect or a number of `Steps` that OpenCode does not know is refused too: OpenCode could not show its list of agents to
   anybody then. So is a rule for a path that begins with `~` or `$HOME`, except for `shell`: OpenCode replaces these only
   in its configuration, and a rule that never matches would allow what it should deny. `Request.Body` is passed on, but
-  OpenCode 2.6.6 itself does not use the one of an agent.
+  OpenCode 2.6.7 itself does not use the one of an agent.
 - **The session's agent.** `Agent` can name one of them. OpenCode keeps the name in the session, so between two runs, and
   after the last one, another client gets "Agent not found" there until it selects another agent. A run whose session is
   moved to another directory ends with that error too: OpenCode looks for the agent there before it asks a plugin. An
@@ -691,35 +689,35 @@ complete answer and no token.
 
 ## Behaviour copied from OpenCode
 
-Each row was compared with OpenCode 2.6.6. `../engineering/workflow.md` ("When the OpenCode .NET SDK
+Each row was compared with OpenCode 2.6.7. `../engineering/workflow.md` ("When the OpenCode .NET SDK
 moves") says when to do it again. Paths are below `packages/`; the CLI is
 `cli/src/run/noninteractive.ts`.
 
 | Behaviour | Source | Here |
 |---|---|---|
-| The agent, then the model, are selected before each prompt | CLI 228–229 | Same |
+| The agent, then the model, are selected before each prompt | CLI 241–242 | Same |
 | MCP servers are added at the same time and never removed | `cli/src/acp/sessions.ts` 164–184 | Same, with a warning for one that is not usable |
-| A session belongs to the run when its parents lead to it | CLI 84–95 | Same; a failed lookup is not remembered |
-| Requests and forms are answered before events are filtered by session | CLI 153–173 | Same |
-| Pending requests and forms are read after the prompt is admitted | CLI 241–252 | Same |
-| A question is cancelled with feedback, any other form fails the run | CLI 115–141 | Same, without forms that belong to no session |
+| A session belongs to the run when its parents lead to it | CLI 89–100 | Same; a failed lookup is not remembered |
+| Requests and forms are answered before events are filtered by session | CLI 158–181 | Same |
+| Pending requests and forms are read after the prompt is admitted | CLI 254–265 | Same |
+| A question is cancelled with feedback, any other form fails the run | CLI 120–146 | Same, without forms that belong to no session |
 | A rejection also settles the other requests of the same step | `core/src/permission.ts` 405–427 | OpenCode does it; a reply that comes later is ignored |
-| Work belongs to the run when it started after the admission | CLI 185–201 | Same |
-| Jobs, then queued messages, then running sessions; only sessions of the run's jobs | CLI 182–210 | Same, plus the two seconds for a queued message, and a subagent is also known from its job's events |
-| Persistent shells do not hold the run | CLI 194–197 | Same, and they are not stopped |
-| Subagents always run in the background and announce their end | `core/src/tool/plugin/subagent.ts` 26–62 | The run follows them |
-| The end of a session is noted before the check reads anything | CLI 165–172, 258, 269 | Same; an end in a session that is not known yet repeats a check that is about to run |
-| An error before the delivery counts only while the prompt stays queued | CLI 175–176, 262–264 | Same, and the run takes the prompt back |
-| Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 275–303 | Quietly, and it follows the session only while a subagent stops, so a finished subagent's report can get its turn before the next prompt. It also stops image and video jobs, which the CLI leaves running, and a subagent without a job, which the CLI does not find |
-| The stored messages are read once more at the end and add only what is missing | CLI 261, 317, 360–376, 395–411, 616–660 | Same, with live text as it streams; not after a failed prompt turn, which ends the run at once |
-| A tool's name comes from the start of its input, otherwise `tool` | CLI 547–553 | Same |
+| Work belongs to the run when it started after the admission | CLI 195–211 | Same |
+| Jobs, then queued messages, then running sessions; only sessions of the run's jobs | CLI 190–223 | Same, with the same two seconds for a queued message; a subagent is also known from its job's events |
+| Persistent shells do not hold the run | CLI 204–207 | Same, and they are not stopped |
+| Subagents always run in the background and announce their end | `core/src/tool/plugin/subagent.ts` 20–60, 206 | The run follows them |
+| The end of a session is noted before the check reads anything | CLI 170–180, 271, 282 | Same; an end in a session that is not known yet repeats a check that is about to run |
+| An error before the delivery counts only while the prompt stays queued | CLI 183–184, 275–277 | Same, and the run takes the prompt back |
+| Cancelling takes the prompt back, interrupts, and stops the jobs | CLI 288–316 | Quietly, and it follows the session only while a subagent stops, so a finished subagent's report can get its turn before the next prompt. It also stops image and video jobs, which the CLI leaves running, and a subagent without a job, which the CLI does not find |
+| The stored messages are read once more at the end and add only what is missing | CLI 274, 330, 373–387, 408–424, 629–673 | Same, with live text as it streams; not after a failed prompt turn, which ends the run at once |
+| A tool's name comes from the start of its input, otherwise `tool` | CLI 560–566 | Same |
 | A function's name is its connection's name, `_`, and its own name, with other characters than letters, digits, `_` and `-` replaced | `core/src/tool/mcp.ts` 26–28, `core/src/tool/runtime.ts` 403 | Same |
 | A session stays in its directory when the given one is in the same project | `cli/src/acp/service.ts` 100–114 | Same; for another project ACP answers with an error, and the run moves the session |
 | The last matching permission rule wins, and a rule of the session comes after those of its agent | `core/src/permission/policy.ts` 105–136 | The run adds its rules after the application's |
-| Reading a session's prompt changes nothing in it | `core/src/session/context-usage.ts` 155–175 | The run waits for its functions with it |
-| A provider of the configuration becomes a provider and its models | `core/src/config/plugin/provider.ts` 187–300 | The plugin builds the fields that are passed on in the same way, with the same defaults (`schema/src/model.ts` 203–220) |
+| Reading a session's prompt changes nothing in it | `core/src/session/context-usage.ts` 167–179 | The run waits for its functions with it |
+| A provider of the configuration becomes a provider and its models | `core/src/config/plugin/provider.ts` 192–294 | The plugin builds the fields that are passed on in the same way, with the same defaults (`schema/src/model.ts` 203–220) |
 | The header of a package's key | `ai/src/providers/*.ts`, `Provider.apiKey` | Same for the allowed packages |
-| Text for a tool that was interrupted | `core/src/session/runner/llm.ts` 604 | Same, without the subagent's session ID |
+| Text for a tool that was interrupted | `core/src/session/runner/llm.ts` 594 | Same, without the subagent's session ID |
 
 ## Experimental SDK declarations used by the provider
 
