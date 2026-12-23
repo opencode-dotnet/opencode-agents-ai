@@ -253,7 +253,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     private async Task StopAsync(RunPrompt prompt, bool delivered, IReadOnlyCollection<string> subagents, HookConnection hooks)
     {
         await hooks.CancelCallbacksAsync().ConfigureAwait(false);
-        var stop = new RunCancellation(_client, prompt, StopLimit, _logger);
+        using var limit = new CancellationTokenSource(StopLimit);
+        var stop = new RunCancellation(_client, prompt, _logger, limit.Token);
         await stop.CancelAsync(delivered, subagents, hooks.IsOpen).ConfigureAwait(false);
         if (stop.Failed) { hooks.RefuseFromNowOn(); }
     }

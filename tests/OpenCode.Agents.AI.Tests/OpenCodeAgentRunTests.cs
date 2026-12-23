@@ -853,7 +853,9 @@ public sealed class OpenCodeAgentRunTests
         var outcome = CaptureRunFailureAsync(agent, updates);
         try
         {
-            await Assert.That(await Task.WhenAny(entered.Task, outcome)).IsSameReferenceAs(entered.Task);
+            // Nothing holds the run after it has entered the wait, so it can have ended before this looks.
+            await Task.WhenAny(entered.Task, outcome);
+            await Assert.That(entered.Task.IsCompleted).IsTrue();
             await Assert.That(await outcome).IsNull();
         }
         finally
