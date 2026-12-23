@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
@@ -7,7 +8,7 @@ namespace OpenCode.Agents.AI.Forms;
 
 /// <summary>Answers the forms of a run through the application's callback, and cancels them when there is none.</summary>
 internal sealed class FormResponder(OpenCodeClient client, string sessionId, SessionOwnership ownership, FormOrigin origin,
-    Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? onFormRequest, CallerCallback callback)
+    Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? onFormRequest, CallerCallback callback, ILogger logger)
 {
     public const string QuestionCancelledMessage =
         "No handler is configured for questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them.";
@@ -52,12 +53,14 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
         }
 
         if (!_answered.Add(form.Id)) { return; }
-        var question = form.Metadata is { } metadata && metadata.TryGetValue("kind", out var kind)
-            && kind.ValueKind == JsonValueKind.String && kind.GetString() == "question";
+        var kind = form.Metadata is { } metadata && metadata.TryGetValue("kind", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        var question = kind == "question";
         if (onFormRequest is null)
         {
             await CancelAsync(form, question ? QuestionCancelledMessage : null, options, cancellationToken).ConfigureAwait(false);
-            if (!question) { throw new InvalidOperationException($"Session error: cancelled a request for input that this run cannot answer: {form.Title}"); }
+            // Before its first search a server asks whether it may search the web. Without an answer only that search fails, and the model goes on.
+            if (kind == "websearch.provider") { logger.WebSearchNotAllowed(form.SessionId); }
+            else if (!question) { throw new InvalidOperationException($"Session error: cancelled a request for input that this run cannot answer: {form.Title}"); }
             return;
         }
 

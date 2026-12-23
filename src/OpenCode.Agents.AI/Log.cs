@@ -30,4 +30,7 @@ internal static partial class Log
 
     [LoggerMessage(9, LogLevel.Warning, "The rule that allows '{Action}' could not be removed from the session '{Session}'. It allows only a function that does not exist any more.")]
     public static partial void AnswerRuleLeft(this ILogger logger, Exception error, string session, string action);
+
+    [LoggerMessage(10, LogLevel.Warning, "OpenCode asked whether it may search the web, and nobody answers that here, so the session '{Session}' goes on without the search. To allow searches, set \"websearch\": {{ \"provider\": \"random\" }} in OpenCode's configuration, or answer in OnFormRequest.")]
+    public static partial void WebSearchNotAllowed(this ILogger logger, string session);
 }
