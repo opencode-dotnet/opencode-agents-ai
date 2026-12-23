@@ -7,7 +7,8 @@ namespace OpenCode.Agents.AI.Bridge;
 /// <param name="providers">The application's own model endpoints.</param>
 /// <param name="displayName">Gives the application's own name of a function for the one that OpenCode uses.</param>
 /// <param name="offeredName">Gives the name that OpenCode uses for the application's own name of a function.</param>
-internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName)
+/// <param name="isAnswer">Whether this is the package's own function that takes the run's answer. The application's hooks are not asked about it.</param>
+internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null)
 {
     /// <summary>The bridge asks only for the hooks that the application has set, and for an endpoint's address and key.</summary>
     public IReadOnlyList<string> Names { get; } =
@@ -35,6 +36,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
 
     private async Task<HookAnswer> AskBeforeAsync(BridgeToolCall sent, CancellationToken token)
     {
+        if (isAnswer?.Invoke(sent.Tool) is true) { return new HookAnswer { Tool = sent.Tool, Input = sent.Input }; }
         var shown = displayName(sent.Tool);
         var call = new ToolExecuteBeforeHook
         {
@@ -53,6 +55,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
 
     private async Task<HookAnswer> AskAfterAsync(BridgeToolCall sent, CancellationToken token)
     {
+        if (isAnswer?.Invoke(sent.Tool) is true) { return new HookAnswer(); }
         var result = sent.Result is { } given ? new ToolExecuteAfterResult { Content = [.. given.Content.Select(part => part.ToSdk())], Output = given.Output, Metadata = given.Metadata } : null;
         var call = new ToolExecuteAfterHook
         {
@@ -82,6 +85,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
 
     private async Task<HookAnswer> AskPermissionAsync(BridgePermission sent, CancellationToken token)
     {
+        if (isAnswer?.Invoke(sent.Action) is true) { return new HookAnswer { Effect = sent.Effect, Message = sent.Message }; }
         var permission = new PermissionEvaluateHook
         {
             Action = displayName(sent.Action),

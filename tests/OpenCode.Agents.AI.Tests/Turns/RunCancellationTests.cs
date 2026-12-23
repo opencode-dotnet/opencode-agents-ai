@@ -17,9 +17,15 @@ public sealed class RunCancellationTests : IDisposable
     private readonly ConcurrentQueue<string> _trace = new();
     private readonly ConcurrentDictionary<string, SessionActive> _active = new(StringComparer.Ordinal) { ["other"] = Running() };
     private readonly RecordingLogger _logger = new();
+    /// <summary>A step without a token that can end it is not recorded.</summary>
+    private readonly CancellationTokenSource _never = new();
     private string? _failure;
 
-    public void Dispose() => _logger.Dispose();
+    public void Dispose()
+    {
+        _logger.Dispose();
+        _never.Dispose();
+    }
 
     [Test]
     [Arguments("cancel-inbox:prompt")]
@@ -30,7 +36,7 @@ public sealed class RunCancellationTests : IDisposable
     {
         ArrangeSweep(failure);
 
-        await Cancellation().CancelAsync(delivered: true, []);
+        await Cancellation(_never.Token).CancelAsync(delivered: true, []);
 
         await Assert.That(_trace).IsEquivalentTo(failure == "jobs" ? Steps.Take(3) : Steps, CollectionOrdering.Matching);
         await Assert.That(_logger.Entries.Count).IsEqualTo(1);
@@ -41,7 +47,7 @@ public sealed class RunCancellationTests : IDisposable
     {
         ArrangeSweep();
 
-        await Cancellation().CancelAsync(delivered: false, []);
+        await Cancellation(_never.Token).CancelAsync(delivered: false, []);
 
         await Assert.That(_trace).IsEquivalentTo(["cancel-inbox:prompt"], CollectionOrdering.Matching);
         await Assert.That(_logger.Entries).IsEmpty();
@@ -55,7 +61,7 @@ public sealed class RunCancellationTests : IDisposable
         _fake.Session.GetMessageAsync("prompt", Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new SessionMessageResponse { Status = 200, Message = TurnEvents.StoredUser("prompt") with { Time = new SessionMessageUserTime { Created = 100 } } });
 
-        await Cancellation(double.MaxValue).CancelAsync(delivered: false, []);
+        await Cancellation(_never.Token, double.MaxValue).CancelAsync(delivered: false, []);
 
         await Assert.That(_trace).IsEquivalentTo(Steps, CollectionOrdering.Matching);
     }
@@ -88,7 +94,7 @@ public sealed class RunCancellationTests : IDisposable
         });
 #pragma warning restore OPENCODE001
 
-        await Cancellation().CancelAsync(delivered: true, ["child"]);
+        await Cancellation(_never.Token).CancelAsync(delivered: true, ["child"]);
 
         await Assert.That(string.Join(' ', _trace)).IsEqualTo((string.Join(' ', Steps) + " " + expected).TrimEnd());
         await Assert.That(_logger.Entries.Count).IsEqualTo(failure is null ? 0 : 1);
@@ -114,7 +120,8 @@ public sealed class RunCancellationTests : IDisposable
         });
 #pragma warning restore OPENCODE001
 
-        await Cancellation(limit: TimeSpan.FromSeconds(5)).CancelAsync(delivered: true, ["child"]);
+        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(1)); // Only ends a hang.
+        await Cancellation(guard.Token).CancelAsync(delivered: true, ["child"]);
 
         await Assert.That(_active.Keys).IsEquivalentTo(["other"]);
         await Assert.That(_trace.Count(step => step == "interrupt")).IsEqualTo(3).Because("the turn, the first round, and the turn of the report");
@@ -139,7 +146,7 @@ public sealed class RunCancellationTests : IDisposable
         });
 #pragma warning restore OPENCODE001
 
-        await Cancellation().CancelAsync(delivered: true, ["gone", "child"]);
+        await Cancellation(_never.Token).CancelAsync(delivered: true, ["gone", "child"]);
 
         await Assert.That(_active.Keys).IsEquivalentTo(["other", "gone"]);
         await Assert.That(_logger.Entries).IsEmpty();
@@ -158,7 +165,7 @@ public sealed class RunCancellationTests : IDisposable
                 Report("shell", "child", "cancelled", source: "shell"), TurnEvents.QueuedWake("plain", FakeOpenCode.SessionId), Report("nested", "child-session", "cancelled")],
         });
 
-        await Cancellation().CancelAsync(delivered: true, ["child"]);
+        await Cancellation(_never.Token).CancelAsync(delivered: true, ["child"]);
 
         await Assert.That(_trace.Skip(Steps.Length)).IsEquivalentTo(["cancel-inbox:stopped", "cancel-inbox:nested"], CollectionOrdering.Matching);
     }
@@ -169,12 +176,17 @@ public sealed class RunCancellationTests : IDisposable
         ArrangeSweep();
         ArrangeSubagent("child");
         _active["child"] = Running();
+        using var limit = new CancellationTokenSource();
 #pragma warning disable OPENCODE001 // The SDK marks its session wait as experimental.
-        _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(call => HoldAsync<ExperimentalSessionWaitResponse>(call.Arg<CancellationToken>()));
+        _fake.Experimental.WaitForSessionAsync(Arg.Any<string>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            // The time is up while the run waits, however long the steps before took.
+            limit.CancelAfter(TimeSpan.Zero);
+            return HoldAsync<ExperimentalSessionWaitResponse>(call.Arg<CancellationToken>());
+        });
 #pragma warning restore OPENCODE001
 
-        await Cancellation(limit: TimeSpan.FromMilliseconds(200)).CancelAsync(delivered: true, ["child"]);
+        await Cancellation(limit.Token).CancelAsync(delivered: true, ["child"]);
 
         await Assert.That(_trace.Skip(Steps.Length)).IsEquivalentTo(["interrupt:child"], CollectionOrdering.Matching);
         await Assert.That(_logger.Entries.Count).IsEqualTo(1);
@@ -209,7 +221,7 @@ public sealed class RunCancellationTests : IDisposable
 
     private static SessionInterruptResponse Interrupted() => new() { Status = 200, Interrupt = new SessionInterruptOutcome { Interrupted = true } };
 
-    private RunCancellation Cancellation(double admittedAt = 100, TimeSpan? limit = null) => new(_fake.Client, new RunPrompt(FakeOpenCode.SessionId, "prompt", admittedAt), limit ?? TimeSpan.FromHours(1), _logger);
+    private RunCancellation Cancellation(CancellationToken limit, double admittedAt = 100) => new(_fake.Client, new RunPrompt(FakeOpenCode.SessionId, "prompt", admittedAt), _logger, limit);
 
     private void ArrangeSweep(string? failure = null)
     {

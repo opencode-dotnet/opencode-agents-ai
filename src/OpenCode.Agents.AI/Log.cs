@@ -27,4 +27,7 @@ internal static partial class Log
 
     [LoggerMessage(8, LogLevel.Warning, "The run could not release its hooks. The session's tools are refused until a run with hooks goes on with it.")]
     public static partial void HooksNotReleased(this ILogger logger, Exception error);
+
+    [LoggerMessage(9, LogLevel.Warning, "The rule that allows '{Action}' could not be removed from the session '{Session}'. It allows only a function that does not exist any more.")]
+    public static partial void AnswerRuleLeft(this ILogger logger, Exception error, string session, string action);
 }

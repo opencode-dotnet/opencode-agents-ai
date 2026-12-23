@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using OpenCode.Agents.AI.Answers;
 using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.Tools;
@@ -30,6 +31,15 @@ internal sealed class AgentTools
     }
 
     public IReadOnlyDictionary<string, AIFunction> Functions => _functions;
+
+    /// <summary>The function that takes the run's answer, when the caller asked for a form.</summary>
+    public StructuredAnswer? Answer { get; private init; }
+
+    /// <summary>The functions of a run whose answer has a form.</summary>
+    public AgentTools With(StructuredAnswer answer) => new([.. _functions.Values, answer]) { Answer = answer };
+
+    /// <summary>Whether this is what OpenCode calls the function that takes the answer.</summary>
+    public bool IsAnswer(string sessionId, string offeredName) => Answer is { } answer && offeredName == OfferedName(sessionId, answer.Name);
 
     /// <summary>
     /// Names the connection of a session's functions. OpenCode puts the name before each function's own name and offers
@@ -71,6 +81,9 @@ internal sealed class AgentTools
     {
         List<PermissionRule> rules = [.. existing];
         if (_functions.Count == 0) { return rules; }
+        // Nobody else can offer a function of this name, so the rule opens nothing else. It goes when the run has ended.
+        if (Answer is { } answer && IsDenied(existing, OfferedName(sessionId, answer.Name))) { rules.Add(Rule(OfferedName(sessionId, answer.Name), PermissionEffect.Allow)); }
+        if (_functions.Count == (Answer is null ? 0 : 1)) { return rules; }
         // Without this rule the model gets no tool with the function's name. It writes a script for one tool, `execute`, that calls the function.
         if (DecidingRule(existing, CodeModeAction) is null) { rules.Add(Rule(CodeModeAction, PermissionEffect.Deny)); }
 

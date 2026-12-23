@@ -5,6 +5,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using OpenCode.Agents.AI.Answers;
 using OpenCode.Agents.AI.Bridge;
 using OpenCode.Agents.AI.Forms;
 using OpenCode.Agents.AI.Permissions;
@@ -132,11 +133,38 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new NotSupportedException(
                 "An OpenCode agent never gives a continuation token, so this one belongs to another agent. Run without it.");
         }
-        return RunTurnAsync(messages, session, cancellationToken);
+        return options?.ResponseFormat is ChatResponseFormatJson format
+            ? RunWithFormatAsync(messages, session, format, cancellationToken)
+            : RunTurnAsync(messages, session, _tools, again: false, cancellationToken);
+    }
+
+    /// <summary>OpenCode's API takes no form for an answer. So the model gives it by calling a function, and is asked once more when its turn ends without it.</summary>
+    private async IAsyncEnumerable<AgentResponseUpdate> RunWithFormatAsync(IEnumerable<ChatMessage> messages, AgentSession? session, ChatResponseFormatJson format,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var answer = new StructuredAnswer(format, _tools);
+        var tools = _tools.With(answer);
+        session ??= await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+        AgentResponseUpdate? last = null;
+        try
+        {
+            foreach (var again in new[] { false, true })
+            {
+                if (answer.Json is not null) { break; }
+                await foreach (var update in RunTurnAsync(again ? [] : messages, session, tools, again, cancellationToken).ConfigureAwait(false)) { yield return last = answer.WithoutText(update); }
+            }
+        }
+        finally
+        {
+            // After a crash the rule stays, and the next run of this kind takes it back.
+            if (answer.HasRule && session is OpenCodeAgentSession { SessionId: { } sessionId }) { await WithdrawAsync(sessionId, AgentTools.OfferedName(sessionId, answer.Name)).ConfigureAwait(false); }
+        }
+
+        yield return new AgentResponseUpdate(ChatRole.Assistant, answer.Json ?? throw answer.Missing()) { AgentId = Id, ResponseId = last?.ResponseId, MessageId = $"{last?.ResponseId}-answer", CreatedAt = last?.CreatedAt };
     }
 
     private async IAsyncEnumerable<AgentResponseUpdate> RunTurnAsync(
-        IEnumerable<ChatMessage> messages, AgentSession? session,
+        IEnumerable<ChatMessage> messages, AgentSession? session, AgentTools functions, bool again,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var activity = Activity.Current;
@@ -168,26 +196,26 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
         await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
         var additions = await BridgeAdditions.FromAsync(_options, cancellationToken).ConfigureAwait(false);
-        var configured = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], _tools, _logger, cancellationToken).ConfigureAwait(false);
-        var tools = await ToolConnection.OpenAsync(_client, _tools, sessionId, configured, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
+        var configured = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], functions, _logger, cancellationToken).ConfigureAwait(false);
+        var tools = await ToolConnection.OpenAsync(_client, functions, sessionId, configured, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
-        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => _tools.DisplayName(sessionId, name), name => _tools.ModelName(sessionId, name)), additions, pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
+        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.DisplayName(sessionId, name), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name)), additions, pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
         await using var hooksLifetime = hooks.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var promptId = $"msg_{Guid.NewGuid():N}";
         var prompt = await SendAsync(sessionId, hooks, new SessionPromptRequest
         {
             Id = promptId,
-            Text = string.Join('\n', texts),
+            Text = string.Join('\n', functions.Answer is { } answer ? texts.Append(answer.Request(sessionId, AgentTools.UsesCodeMode(configured?.Permissions ?? []), again)) : texts),
             Files = files,
             Skills = hooks.Proof,
             Delivery = SessionInboxDelivery.Queue,
         }, cancellationToken).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
         var callback = new CallerCallback(StopLimit, _logger);
-        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback);
+        var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback, name => functions.IsAnswer(sessionId, name));
         var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership), _options.OnFormRequest, callback);
-        var mapper = new TurnEventMapper(Id, promptId, name => _tools.DisplayName(sessionId, name));
+        var mapper = new TurnEventMapper(Id, promptId, name => functions.DisplayName(sessionId, name));
         var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
         var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, ownership, hooks, tags);
         try
@@ -209,10 +237,24 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         }
     }
 
+    private async Task WithdrawAsync(string sessionId, string action)
+    {
+        using var limit = new CancellationTokenSource(StopLimit);
+        try
+        {
+            await SessionRules.WithdrawAsync(_client.Sessions.GetSessionClient(sessionId), action, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is OpenCodeException or OperationCanceledException)
+        {
+            _logger.AnswerRuleLeft(error, sessionId, action);
+        }
+    }
+
     private async Task StopAsync(RunPrompt prompt, bool delivered, IReadOnlyCollection<string> subagents, HookConnection hooks)
     {
         await hooks.CancelCallbacksAsync().ConfigureAwait(false);
-        var stop = new RunCancellation(_client, prompt, StopLimit, _logger);
+        using var limit = new CancellationTokenSource(StopLimit);
+        var stop = new RunCancellation(_client, prompt, _logger, limit.Token);
         await stop.CancelAsync(delivered, subagents, hooks.IsOpen).ConfigureAwait(false);
         if (stop.Failed) { hooks.RefuseFromNowOn(); }
     }

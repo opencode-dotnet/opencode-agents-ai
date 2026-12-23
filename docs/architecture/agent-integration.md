@@ -575,6 +575,32 @@ What an application can expect of them:
 - **When OpenCode loads its plugins again** during a run, the session's agent and the providers are there at once. The skills
   and the subagents are back with the run's next step, when the bridge can put its rules behind the configuration again.
 
+## An answer in a form
+
+`AgentRunOptions.ResponseFormat` with JSON, and with it the framework's `RunAsync<T>`, gives an answer in the form of a schema.
+OpenCode's API takes no form for an answer. Its own way to get one from an agent that a script starts is a tool,
+`structured_output`, and this package does the same with a function of the run.
+
+- **The function.** The run offers `structured_output` beside the application's functions, with the schema as its input, and
+  adds to the prompt that the model shall call it once at the end. With a function of the application of that name, it is
+  `structured_output_2`. In a session with Code Mode the model calls it in a script, so the run does not
+  switch Code Mode off for it. A model
+  did as well with that as with a tool of its own, and one step of the session had fewer tokens (tried 2026-12-23).
+- **The check.** The package checks the input itself, because OpenCode checks nothing of it, without a word, when the schema has
+  a `$ref` to a type that contains the reference, a `pattern` or a `not`. .NET writes a `pattern` for every `TimeSpan`. A schema
+  with a word that is not checked fails the run before the prompt. The words are those that .NET writes, and `format` is checked
+  for dates, times, `uuid` and `uri`. For a list the framework puts the schema into an object and leaves its references
+  as they were; the package corrects them.
+- **No answer that fits.** The model gets the errors as the function's result. When its turn ends without an answer, one more
+  prompt asks for it, as OpenCode does it. Then the run fails, and the session stays usable.
+- **The response.** The framework reads `Result` from the text of all messages together. So the answer is the only
+  `TextContent`, in the last update, and the model's other text is `TextReasoningContent`. The call of the function and its
+  result are left out.
+- **Nobody else is asked.** The function is no tool of the application. No permission callback and no hook is asked about it,
+  except for the script that calls it. Only a call of the run's own session counts; a subagent gets an error.
+- **A session that denies everything** gets a rule that allows exactly this function, and the run takes it back at its end.
+  After a crash the rule stays until the next run of this kind in the session. It names a function that no other session has.
+
 ## Files in a tool result
 
 `Result` of a `FunctionResultContent` is the text that the tool returned. Its images and files are in
@@ -658,8 +684,8 @@ There are no paths, URLs, host names or contents in the tags.
 
 ## Not supported
 
-`AgentRunOptions` is ignored, `ResponseFormat` included, as in Microsoft's provider, with one exception:
-a `ContinuationToken` is refused with an exception before the run changes anything. This agent never gives
+`AgentRunOptions` is ignored, as in Microsoft's provider, with two exceptions. `ResponseFormat` gives
+[an answer in a form](#an-answer-in-a-form). And a `ContinuationToken` is refused with an exception before the run changes anything. This agent never gives
 one, so the token belongs to another agent. With `AllowBackgroundResponses` the run still returns the
 complete answer and no token.
 
