@@ -297,6 +297,29 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await Assert.That(logger.Entries.Single().Message).StartsWith("'write' of OpenCode has run, but its result is withheld");
     }
 
+    /// <summary>OpenCode asks the hook after a tool also about a refused call. Nothing ran then, and the model must not go on as if it had.</summary>
+    [Test]
+    [Arguments("the function has the same name", "'edit' failed, and its error is withheld, because the application has a function of its own with this name.")]
+    [Arguments("the hook fails", "The tool failed, and its error is withheld because the application did not answer.")]
+    public async Task A_Refused_Tool_Should_Not_Say_That_It_Has_Run(string why, string expected)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        await OpenCodeFixture.WriteAsync(directory, "file.txt", "old");
+        var hooks = new OpenCodeHooks { OnToolExecuteAfter = (_, _) => why == "the hook fails" ? throw new InvalidOperationException("The application is wrong.") : default };
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, more: options =>
+        {
+            options.Permissions = [.. options.Permissions!, new PermissionRule { Action = "edit", Resource = "*", Effect = PermissionEffect.Ask }]; // The fixture sets them.
+            if (why != "the hook fails") { options.Tools = [AIFunctionFactory.Create(() => "", "Edit")]; }
+            options.OnPermissionRequest = (_, _) => new(new SessionPermissionReplyRequest { Decision = PermissionReply.Reject, Message = "No." });
+        });
+
+        var response = await agent.RunAsync(Script.Of([new Step("edit", new { path = "file.txt", oldString = "old", newString = "new" })]));
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsEqualTo("old");
+        await Assert.That(OpenCodeFixture.Results(response)).Contains(expected);
+    }
+
     [Test]
     public async Task A_Call_Should_Go_To_The_Applications_Function_By_Its_Own_Name()
     {

@@ -68,13 +68,12 @@ internal sealed class AgentTools
     /// <param name="sessionId">The run's session.</param>
     /// <param name="offeredName">What OpenCode calls it.</param>
     /// <param name="logger">Gets the advice to give the function another name.</param>
-    /// <param name="hasRun">Whether the tool has run already, so that only its result can be withheld.</param>
+    /// <param name="outcome">What became of the call that has the name.</param>
     /// <exception cref="OpenCodeToolException">It is not the function, but has its name.</exception>
-    public string NameToDecideBy(string sessionId, string offeredName, ILogger logger, bool hasRun = false)
+    public string NameToDecideBy(string sessionId, string offeredName, ILogger logger, string outcome = "was refused")
     {
         var name = DisplayName(sessionId, offeredName);
         if (name != offeredName || !_functions.TryGetValue(Normalize(offeredName), out var function) || function == Answer) { return name; }
-        var outcome = hasRun ? "has run, but its result is withheld" : "was refused";
         logger.NameTaken(offeredName, outcome, function.Name);
         throw new OpenCodeToolException($"'{offeredName}' {outcome}, because the application has a function of its own with this name.");
     }
