@@ -3,5 +3,5 @@
   "private": true,
   "description": "The OpenCode executable for CI's server tests; installed with Bun from bun.lock, which has its checksum.",
   "packageManager": "bun@1.4.4",
-  "dependencies": { "@opencode/cli-linux-x64": "2.6.6" }
+  "dependencies": { "@opencode/cli-linux-x64": "2.6.7" }
 }

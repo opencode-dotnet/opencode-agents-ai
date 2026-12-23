@@ -588,7 +588,7 @@ public sealed class OpenCodeAgentRunEndTests
     {
         _fake.OnPrompt(prompt =>
         {
-            StoredOpenAtTen(prompt, TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded));
+            StoredOpenAtTen(prompt, TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredAssistant("msg_assistant", [new SessionMessageAssistantText { Text = "answer" }]));
             return [TurnEvents.Connected(),
                 (SessionTextDelta)TurnEvents.Text("another prompt's text", assistantMessageId: "msg_other") with { Created = 8 },
                 (SessionExecutionFailed)TurnEvents.Failed("another prompt's failure") with { Created = 10 },
@@ -642,13 +642,13 @@ public sealed class OpenCodeAgentRunEndTests
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(Page(newestFirst));
 
-    /// <summary>The first read finds the prompt's turn open since time 10, and the later ones find its end.</summary>
-    private void StoredOpenAtTen(SessionPromptRequest prompt, SessionMessageIdle end)
+    /// <summary>The first read finds the prompt's turn open since time 10, and the later ones find its end with its content. The run can read that before the turn's events.</summary>
+    private void StoredOpenAtTen(SessionPromptRequest prompt, SessionMessageIdle end, params IReadOnlyList<ISessionMessageInfo> content)
     {
         var user = TurnEvents.StoredUser(prompt.Id.Value!) with { Time = new SessionMessageUserTime { Created = 10 } };
         var reads = 0;
         _fake.Session.ListMessagesAsync(Arg.Any<SessionMessageListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Page(++reads == 1 ? [user] : [end, user]));
+            .Returns(_ => Page(++reads == 1 ? [user] : [end, .. content, user]));
     }
 
     private static SessionMessageListResponse Page(IReadOnlyList<ISessionMessageInfo> newestFirst) =>

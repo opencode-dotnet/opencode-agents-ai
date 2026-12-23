@@ -13,10 +13,10 @@ manages the conversation history and runs the tools.
 ## Install and start OpenCode
 
 The agent talks to an OpenCode server. The server is a separate program that you install yourself, on
-your machine or another one. This version is built for OpenCode 2.6.6 and was checked against it:
+your machine or another one. This version is built for OpenCode 2.6.7 and was checked against it:
 
 ```bash
-npm i -g @opencode/cli@2.6.6
+npm i -g @opencode/cli@2.6.7
 ```
 
 The [OpenCode README](https://github.com/anomalyco/opencode#installation) lists the other ways to
