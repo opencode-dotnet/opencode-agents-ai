@@ -10,6 +10,7 @@ internal sealed class FaultyConnection : DelegatingHandler
     private readonly CancellationTokenSource _gone = new();
     private readonly SemaphoreSlim _left = new(0);
     private string? _lose;
+    private volatile bool _listens;
 
     /// <summary>The end of the path of a request that never arrives.</summary>
     public string? Blocked { get; set; }
@@ -18,6 +19,9 @@ internal sealed class FaultyConnection : DelegatingHandler
     public string? GoneAfter { get; set; }
 
     public int Lost { get; private set; }
+
+    /// <summary>Whether a call is open in which the bridge can deliver the next hook.</summary>
+    public bool Listens => _listens;
 
     public static OpenCodeClient Connect(HttpMessageHandler handler, OpenCodeServer server) =>
         new(new OpenCodeClientOptions { Endpoint = server.Endpoint, Password = server.Password, HttpHandler = handler });
@@ -42,7 +46,10 @@ internal sealed class FaultyConnection : DelegatingHandler
         using var both = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _gone.Token);
         try
         {
+            var listens = path.EndsWith("/next", StringComparison.Ordinal);
+            if (listens) { _listens = true; }
             var response = await base.SendAsync(request, both.Token);
+            if (listens) { _listens = false; }
             if (_lose is { } method && path.EndsWith("/" + method, StringComparison.Ordinal))
             {
                 var text = await response.Content.ReadAsStringAsync(cancellationToken);

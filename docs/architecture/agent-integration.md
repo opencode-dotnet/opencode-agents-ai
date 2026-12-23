@@ -696,6 +696,11 @@ that the application started itself does not come back, and the run fails. The C
 because its event stream does not connect again and it fails at once
 ([issue 44](https://github.com/opencode-dotnet/opencode-agents-ai/issues/44)).
 
+Limit: a server that goes away during one of the run's own requests. That request fails, and the run ends with its
+`OpenCodeTransportException`. Waiting for the reconnect instead is not safe: when only the request failed, the
+event stream lives on, no reconnect comes, and the run would not end
+([issue 51](https://github.com/opencode-dotnet/opencode-agents-ai/issues/51)).
+
 ## Run activity
 
 The run adds OpenCode's facts to the `Activity` that is current at its first pull. It never creates,
