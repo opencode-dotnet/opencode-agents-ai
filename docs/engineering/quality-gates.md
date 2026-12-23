@@ -214,8 +214,9 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   `secrets.TESTDATASECRET` and posts the test counts. A failed badge post never fails CI.
 - **Actions.** Most actions are referenced by major version tag (`actions/checkout@v7`,
   `actions/setup-dotnet@v6`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`,
-  `oven-sh/setup-bun@v2`, `NuGet/login@v1`); a major tag
-  is not an immutable SHA pin. Two actions are pinned by commit SHA, as in the OpenCode .NET SDK: `dorny/test-reporter` (v3.0.0),
+  `oven-sh/setup-bun@v2`); a major tag
+  is not an immutable SHA pin. Three actions are pinned by commit SHA, as in the OpenCode .NET SDK: `dorny/test-reporter` (v3.0.0),
+  `NuGet/login` (v1.2.0), which gets the right to publish,
   and the BadgeSmith action, checked out from `localstack-dotnet/badge-smith` at the commit its live
   API runs.
 - **Dependency review.** The `dependency-review` workflow (Dependency audit, above) runs on every

@@ -22,8 +22,8 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 
 ## Next
 
-**The first preview package, `0.1.0-preview.1`.** The release workflow is there and still needs its settings on NuGet.org
-and in this repository. The steps are in `engineering/workflow.md` ("A release"); the publication is authorized
+**The first preview package, `0.1.0-preview.1`.** The release workflow is there and still needs its policy on NuGet.org.
+The steps are in `engineering/workflow.md` ("A release"); the publication is authorized
 separately.
 
 **The second preview package, `0.1.0-preview.2`:**

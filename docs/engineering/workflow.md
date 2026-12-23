@@ -98,7 +98,10 @@ suppression or an audit override (`quality-gates.md`).
 ### A release
 
 `release.yml` publishes the package. It is started by hand on `master` with the version, and it publishes the commit on
-which it runs. The maintainer's word for this publication comes first.
+which it runs. The maintainer's word for exactly this version and commit comes first, because GitHub asks nobody again.
+The login needs no stored key: NuGet.org has a Trusted Publishing policy for this repository and the file `release.yml`,
+without an environment, and the repository variable `NUGET_TRUSTED_PUBLISHING_USER` names its owner there. A new name for
+the file needs a new policy first.
 
 1. The commit that is released has the version in `Directory.Build.props`, a section of the CHANGELOG with its date, and
    a README that says how to install the package. Its CI on `master` is green.
