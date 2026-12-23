@@ -537,8 +537,8 @@ public sealed class OpenCodeAgentRunTests
     {
         await using var agent = new OpenCodeAgent(_fake.Client);
 
-        // Microsoft's provider ignores the run's options too.
-        await agent.RunAsync([new(ChatRole.User, "first"), new(ChatRole.User, "second")], options: new AgentRunOptions { ResponseFormat = ChatResponseFormat.Json });
+        // A form other than JSON is the one that every answer has.
+        await agent.RunAsync([new(ChatRole.User, "first"), new(ChatRole.User, "second")], options: new AgentRunOptions { ResponseFormat = ChatResponseFormat.Text, AllowBackgroundResponses = true });
 
         var request = PromptRequest();
         await Assert.That(request.Delivery.IsSet).IsTrue();

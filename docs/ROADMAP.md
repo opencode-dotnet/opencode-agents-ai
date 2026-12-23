@@ -11,7 +11,7 @@ as GitHub Issues in this repository; there is no project board. No date is promi
 
 **The provider is available from source. No package is published yet.**
 
-`OpenCodeAgent` supports regular and streaming runs, session reuse, permission callbacks, hooks before
+`OpenCodeAgent` supports regular and streaming runs, answers as an object of a type, session reuse, permission callbacks, hooks before
 and after a tool, for a permission and before each request to a model, the application's own model endpoint,
 skills and agents, reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
 
@@ -25,8 +25,7 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 **The first preview package, `0.1.0-preview.1`.** It comes out when all of these are on `master`; its
 publication is authorized separately.
 
-1. `ResponseFormat` and `RunAsync<T>`.
-2. The release workflow:
+1. The release workflow:
    - the package README's links point to the packed commit;
    - a consumer whose target framework gets the netstandard2.0 asset on an unsupported runtime is warned;
    - tests cover both of these;

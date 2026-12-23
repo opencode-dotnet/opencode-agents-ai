@@ -19,12 +19,20 @@ internal static class SessionRules
         var existing = info.Permissions ?? [];
         var rules = tools.CompleteRules(sessionId, wanted is { Count: > 0 } ? Merge(existing, wanted, sessionId, tools) : existing, logger);
         if (wanted is { Count: > 0 }) { rules = WithoutRepetition(rules); }
+        if (tools.Answer is { } answer) { answer.HasRule = rules.Exists(rule => tools.IsAnswer(sessionId, rule.Action)); }
         if (!rules.SequenceEqual(existing))
         {
             await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules }, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         return info with { Permissions = rules };
+    }
+
+    /// <summary>Takes back the rule that a run needed only for its answer.</summary>
+    public static async Task WithdrawAsync(SessionClient session, string action, CancellationToken cancellationToken)
+    {
+        var rules = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session.Permissions ?? [];
+        await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules.Where(rule => rule.Action != action).ToList() }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Puts the application's rules at the end, where they win over the others, unless they are there already.</summary>

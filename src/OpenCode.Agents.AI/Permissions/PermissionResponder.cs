@@ -6,7 +6,7 @@ namespace OpenCode.Agents.AI.Permissions;
 
 internal sealed class PermissionResponder(SessionsClient sessions, string sessionId, SessionOwnership ownership,
     Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest,
-    CallerCallback callback)
+    CallerCallback callback, Func<string, bool>? isAnswer = null)
 {
     public const string NoHandlerMessage = "No permission handler is configured, so the request was rejected. Continue without this action.";
 
@@ -51,7 +51,8 @@ internal sealed class PermissionResponder(SessionsClient sessions, string sessio
         }
 
         var reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Reject, Message = NoHandlerMessage };
-        if (onPermissionRequest is not null)
+        if (isAnswer?.Invoke(request.Action) is true) { reply = new SessionPermissionReplyRequest { Decision = PermissionReply.Once }; }
+        else if (onPermissionRequest is not null)
         {
             if (!await IsPendingAsync(request, cancellationToken).ConfigureAwait(false)) { return; }
             reply = await callback.AskAsync(async (asked, token) => await onPermissionRequest(asked, token).ConfigureAwait(false)

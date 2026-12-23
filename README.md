@@ -84,6 +84,38 @@ var followUp = await agent.RunAsync("Which file should I read first?", resumed,
 Console.WriteLine(followUp.Text);
 ```
 
+### Get the answer as an object
+
+`RunAsync<T>` gives you the answer as an object of your type:
+
+```csharp
+public sealed record Finding(string File, int Line, string Problem);
+
+var review = await agent.RunAsync<IReadOnlyList<Finding>>("Review the last commit. List the problems.", session);
+foreach (var finding in review.Result) { Console.WriteLine($"{finding.File}:{finding.Line} {finding.Problem}"); }
+```
+
+`review.Text` is the JSON of the answer and nothing else. What the model writes besides is in the messages, as
+`TextReasoningContent`. With `RunStreamingAsync`, set `ResponseFormat` in `AgentRunOptions`; the answer is the last update.
+
+What can go wrong:
+
+- **The model gives no answer that fits.** It gets the errors and can correct itself, and after its turn it gets one
+  reminder. Then the run throws an `InvalidOperationException` with the end of what the model wrote. You can go on with the
+  session.
+- **A value is wrong.** The package checks the form. The content is the model's: in our tries, one wrote 90 minutes as
+  `00:01:30`.
+- **A type that cannot be checked.** The run throws before it sends anything and names the part of the schema. The usual .NET
+  types work, also a type that contains itself.
+- **`Result` throws a `JsonException`.** The check follows the schema that .NET writes, and three things are not in it: that a
+  whole number is too large for an `int`, that the text for a `byte[]` is no Base64, and the names of a `[Flags]` enum. A rule such as `[EmailAddress]` is not
+  checked either, but `Result` does not look at it.
+
+How it works: OpenCode takes no form for an answer. So the run gives the model a function for it, and adds a request to call
+it to your prompt. The function is the package's own: your hooks and your permission callback are not asked about it, a
+subagent cannot call it, and it is gone after the run. When the session uses Code Mode, the model calls it in a script, so you
+see a call of `execute`.
+
 ### Attach files
 
 Add a `DataContent` to a message to send bytes, such as an image or a PDF, with the prompt:
@@ -405,7 +437,9 @@ A form can also have numbers, yes-or-no fields, several choices and links that t
 when it refuses it. Fill in a field's `Default` yourself.
 
 Without the callback, a question is cancelled with an explanation and the model goes on without an answer. Any
-other request for input is cancelled and fails the run. Only an MCP server's own form is then left to other
+other request for input is cancelled and fails the run. **One of these comes from OpenCode's web search:** before the first
+search on a server, it asks which provider it may use. When nobody can answer, return `null` in the callback, and the model
+goes on without the search. Or set `websearch` in OpenCode's configuration, or deny it with a rule. Only an MCP server's own form is then left to other
 clients, and the run waits for it.
 
 ### Show an image that a tool returned
@@ -482,7 +516,7 @@ activity. With no current activity or no input text, it adds no tags.
 
 - A `system` message is sent as user text, with the text of all other messages. Put text that the model must
   trust into `instructions`.
-- The provider ignores `AgentRunOptions`, including `ResponseFormat`, but it refuses a
+- Of `AgentRunOptions`, the provider uses `ResponseFormat` and ignores the rest, but it refuses a
   `ContinuationToken`: it never gives one. With `AllowBackgroundResponses`, a run still returns the
   complete answer. MAF's handoff orchestration gives an agent its handoff functions there, so another
   agent can hand off to an OpenCode agent, but an OpenCode agent cannot hand off to another one. Give it
