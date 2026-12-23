@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
 using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
@@ -78,7 +79,8 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
     /// <param name="hooks">The hooks, or null for an application without them.</param>
     /// <param name="codeMode">Whether the model gets <c>execute</c> instead of the single tools.</param>
     /// <param name="more">More options.</param>
-    internal static OpenCodeAgent Agent(OpenCodeClient client, string directory, OpenCodeHooks? hooks, bool codeMode = false, Action<OpenCodeAgentOptions>? more = null)
+    /// <param name="loggerFactory">Where the agent logs.</param>
+    internal static OpenCodeAgent Agent(OpenCodeClient client, string directory, OpenCodeHooks? hooks, bool codeMode = false, Action<OpenCodeAgentOptions>? more = null, ILoggerFactory? loggerFactory = null)
     {
         var options = new OpenCodeAgentOptions
         {
@@ -88,7 +90,7 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
             Hooks = hooks,
         };
         more?.Invoke(options);
-        return new OpenCodeAgent(client, options);
+        return new OpenCodeAgent(client, options, loggerFactory: loggerFactory);
     }
 
     /// <summary>What the caller of the run gets as the results of the tools.</summary>

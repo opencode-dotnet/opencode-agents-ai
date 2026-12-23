@@ -214,7 +214,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
         var callback = new CallerCallback(StopLimit, _logger);
         var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback, name => functions.IsAnswer(sessionId, name));
-        var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership), _options.OnFormRequest, callback);
+        var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership), _options.OnFormRequest, callback, _logger);
         var mapper = new TurnEventMapper(Id, promptId, name => functions.DisplayName(sessionId, name));
         var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
         var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, ownership, hooks, tags);

@@ -205,11 +205,17 @@ answer. Copilot has two callbacks for this, for a question and for a form; OpenC
 - OpenCode does not fill in the default of a field, and a field whose condition is false must not be answered.
 - When the callback throws or is cancelled, the run cancels the form and throws the callback's exception.
 
-Without a callback the run does what the CLI does:
+Without a callback the run does what the CLI does, with one exception:
 
 - A question of the agent is cancelled with a message, and the model goes on without an answer.
 - Any other form is cancelled and fails the run, also when another client answered it first. The run then
   [stops early](#when-a-run-stops-early); the CLI first waits until the session is idle.
+- **The exception is the web search.** Before its first search, a server asks whether it may search and with which
+  provider (`metadata.kind` is `websearch.provider`). The run cancels this form, logs a warning that says how to allow
+  searches, and goes on: the model reads "Web search cancelled" as the tool's result, also in a subagent and in a
+  script. The CLI fails there. An application would otherwise fail on a new server as soon as its model wants to search,
+  and only the search needs the answer. The run never allows it by itself: OpenCode keeps that answer for the whole
+  server, and later searches would go to a service outside without a question.
 
 **A form of an MCP server** belongs to no session. OpenCode names the server and the directory, but not the call
 that caused it (`core/src/mcp/index.ts`). The run therefore asks the server when such a form comes: the callback
@@ -707,7 +713,7 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | A session belongs to the run when its parents lead to it | CLI 89–100 | Same; a failed lookup is not remembered |
 | Requests and forms are answered before events are filtered by session | CLI 158–181 | Same |
 | Pending requests and forms are read after the prompt is admitted | CLI 254–265 | Same |
-| A question is cancelled with feedback, any other form fails the run | CLI 120–146 | Same, without forms that belong to no session |
+| A question is cancelled with feedback, any other form fails the run | CLI 120–146 | Same, without forms that belong to no session. The question about the web search [cancels only that search](#forms-and-questions); its error is in `core/src/tool/plugin/websearch.ts` 109–110 |
 | A rejection also settles the other requests of the same step | `core/src/permission.ts` 405–427 | OpenCode does it; a reply that comes later is ignored |
 | Work belongs to the run when it started after the admission | CLI 195–211 | Same |
 | Jobs, then queued messages, then running sessions; only sessions of the run's jobs | CLI 190–223 | Same, with the same two seconds for a queued message; a subagent is also known from its job's events |

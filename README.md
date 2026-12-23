@@ -437,11 +437,14 @@ A form can also have numbers, yes-or-no fields, several choices and links that t
 `null` when nobody answers: the run cancels the form and goes on. OpenCode checks the answer, and the run fails
 when it refuses it. Fill in a field's `Default` yourself.
 
-Without the callback, a question is cancelled with an explanation and the model goes on without an answer. Any other
-request for input is cancelled and fails the run. **One of these comes from OpenCode's web search:** before the first
-search on a server, it asks which provider it may use. When nobody can answer, return `null` in the callback, and the
-model goes on without the search. Or set `websearch` in OpenCode's configuration, or deny it with a rule. Only an MCP
-server's own form is then left to other clients, and the run waits for it.
+Without the callback, a question is cancelled with an explanation and the model goes on without an answer. Any
+other request for input is cancelled and fails the run, except for the two below.
+
+- **OpenCode's web search asks before the first search on a server** whether it may search, and with which provider.
+  Without the callback that search is cancelled, the model goes on without it, and the log has a warning. To allow
+  searches, put `"websearch": { "provider": "random" }` into OpenCode's configuration, or answer in the callback. The
+  words of a search then go to a service outside.
+- **An MCP server's own form** is left to other clients, and the run waits for it.
 
 ### Show an image that a tool returned
 

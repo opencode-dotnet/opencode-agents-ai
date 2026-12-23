@@ -21,6 +21,10 @@
     <ProjectReference Include="../../src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../OpenCode.Agents.AI.Tests/Support/RecordingLogger.cs" Link="Support/RecordingLogger.cs" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
     <!-- Implicit usings apply only on net6.0+; the net472 leg needs these globally too. -->
     <Using Include="System.Linq" />

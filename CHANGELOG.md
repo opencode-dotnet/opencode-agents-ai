@@ -12,7 +12,8 @@ Each released version links straight to its GitHub Release tag.
   does not come back. A run that is cancelled, abandoned or failed stops its work on the server.
 - `OnFormRequest` answers the agent's questions and other forms, also those of an MCP server. Without it, a
   question is cancelled and the model goes on without an answer, any other form of the session fails the run,
-  and an MCP server's form waits for another client.
+  and an MCP server's form waits for another client. When OpenCode asks whether it may search the web, only that
+  search is cancelled, and the log says how to allow it.
 - `Hooks` runs the application's code before a tool, after it, and when OpenCode decides a permission. It can change or
   refuse a call, replace a result and decide a permission, also in subagents and scripts. The hooks need a small
   plugin in the server, which this package brings: `AddAgentBridge()` loads it in a server that the application
