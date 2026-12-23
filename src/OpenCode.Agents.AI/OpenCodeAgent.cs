@@ -42,6 +42,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     /// <summary>How long a server that is gone or stuck may hold a run that has to stop.</summary>
     internal TimeSpan StopLimit { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long the functions of the session's previous run may still be there before this run connects its own.</summary>
+    internal TimeSpan PreviousRunLimit { get; init; } = TimeSpan.FromSeconds(1);
+
 #pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
     /// <summary>Opens the connection that serves the application's functions; it needs a real client.</summary>
     internal Func<ClientMcpOptions, IAsyncDisposable> ConnectTools { get; init; }
@@ -197,7 +200,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
         var additions = await BridgeAdditions.FromAsync(_options, cancellationToken).ConfigureAwait(false);
         var configured = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], functions, _logger, cancellationToken).ConfigureAwait(false);
-        var tools = await ToolConnection.OpenAsync(_client, functions, sessionId, configured, ConnectTools, _logger, cancellationToken).ConfigureAwait(false);
+        var tools = await ToolConnection.OpenAsync(_client, functions, sessionId, configured, ConnectTools, PreviousRunLimit, _logger, cancellationToken).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
         var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.DisplayName(sessionId, name), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name)), additions, pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
         await using var hooksLifetime = hooks.ConfigureAwait(false);

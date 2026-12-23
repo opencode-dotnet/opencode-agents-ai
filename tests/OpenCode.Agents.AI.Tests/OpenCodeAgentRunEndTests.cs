@@ -590,6 +590,7 @@ public sealed class OpenCodeAgentRunEndTests
         {
             StoredOpenAtTen(prompt, TurnEvents.StoredIdle("idle", SessionMessageIdleOutcome.Succeeded), TurnEvents.StoredAssistant("msg_assistant", [new SessionMessageAssistantText { Text = "answer" }]));
             return [TurnEvents.Connected(),
+                TurnEvents.TextStarted("msg_other") with { Created = 8 },
                 (SessionTextDelta)TurnEvents.Text("another prompt's text", assistantMessageId: "msg_other") with { Created = 8 },
                 (SessionExecutionFailed)TurnEvents.Failed("another prompt's failure") with { Created = 10 },
                 (SessionInboxDelivered)TurnEvents.Delivered(prompt.Id.Value!) with { Created = 10 },
