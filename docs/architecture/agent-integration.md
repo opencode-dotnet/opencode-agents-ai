@@ -700,7 +700,8 @@ milliseconds after its first answer, and subagents after up to 2.8 seconds. So a
 looks for signs of life, once a second and 15 times:
 
 - The session's turn and a subagent live when their session is active, a shell when OpenCode lists it in the
-  directory of its session. One sign is enough.
+  directory of its session. One sign is enough. A turn that waits for a permission or for the next try of a model
+  request is active, too, so a user who answers slowly does not lose the run.
 - A turn without a sign fails the run, also when the prompt still waits in the queue. The caller can continue
   the session with a new run.
 - A job without a sign gives a warning in the log, and the run ends without it. One that OpenCode does not list

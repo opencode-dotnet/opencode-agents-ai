@@ -24,6 +24,8 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     private Task? _grace;
     private Task<bool>? _ready;
     private Task<(bool Turn, IReadOnlyList<IJobInfo> Jobs)?>? _life;
+    /// <summary>The searches that a later reconnect has replaced.</summary>
+    private Task _replaced = Task.CompletedTask;
     private Func<bool>? _expectsTurn;
     private bool _delivered;
     private bool _due;
@@ -53,7 +55,11 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
 
     /// <summary>The connection is back, and the server can have crashed in between. So the run looks which of its work goes on.</summary>
     /// <param name="expectsTurn">Whether the run waits for a turn of its session.</param>
-    public void WatchLife(Func<bool> expectsTurn) => (_expectsTurn, _life) = (expectsTurn, null);
+    public void WatchLife(Func<bool> expectsTurn)
+    {
+        _replaced = Task.WhenAll(_replaced, _life ?? Task.CompletedTask);
+        (_expectsTurn, _life) = (expectsTurn, null);
+    }
 
     /// <summary>The session took the prompt; the jobs that it had before belong to earlier turns.</summary>
     public void FollowJobs() => _delivered = true;
@@ -135,7 +141,7 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     public async ValueTask DisposeAsync()
     {
         await _lifetime.CancelOnWorkerAsync().ConfigureAwait(false);
-        var waits = Task.WhenAll(_idle ?? Task.CompletedTask, _ready ?? Task.CompletedTask, _life ?? Task.CompletedTask);
+        var waits = Task.WhenAll(_idle ?? Task.CompletedTask, _ready ?? Task.CompletedTask, _life ?? Task.CompletedTask, _replaced);
         // Whatever stopped the run is already on its way to the caller; these waits only have to end.
         await Task.WhenAny(waits).ConfigureAwait(false);
         _ = waits.Exception;
