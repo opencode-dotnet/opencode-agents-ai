@@ -256,8 +256,8 @@ var lead = client.AsAIAgent(new OpenCodeAgentOptions
 - **`Agents`** are the model's subagents when their `Mode` is `Subagent` or `All`. To use one for the whole session,
   name it in `Agent`. The permission rules of OpenCode's configuration hold for them too, and their own come after those.
 - **Only your session uses them,** with its subagents, and only while a run lasts. The model of another session does not
-  get to know them and cannot use them, unless that session has a rule of its own that allows everything, or is a fork
-  of yours.
+  get to know them and cannot use them, unless that session has a rule of its own that allows everything, is a fork
+  of yours, or belongs to an earlier run that had a skill or an agent with the same ID.
 - **Other people can see them.** While the run lasts, OpenCode's lists and its API show them with all they have to
   everybody who works in the same directory, and a person can choose one by hand. So put no secret into `System` or a
   skill. New sessions of other people start with the same agent as before, as long as they have one to start with.

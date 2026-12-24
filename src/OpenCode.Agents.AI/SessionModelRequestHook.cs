@@ -11,7 +11,7 @@ public sealed class SessionModelRequestHook
     /// <summary>Gets what the request is for: <c>primary</c>, <c>title</c>, <c>compaction</c> or <c>generate</c>.</summary>
     public required string Kind { get; init; }
 
-    /// <summary>Gets or sets the address of the endpoint. Null when OpenCode uses the one of the provider's package.</summary>
+    /// <summary>Gets or sets the address of the endpoint. Null when OpenCode uses the one of the provider's package. An address that is there can be changed, but not removed: that refuses the request.</summary>
     /// <remarks>When the provider belongs to the server and has a key there, OpenCode sends that key to the new address.</remarks>
     public Uri? BaseUrl { get; set; }
 

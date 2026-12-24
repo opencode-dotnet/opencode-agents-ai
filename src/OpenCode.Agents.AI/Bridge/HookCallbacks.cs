@@ -99,6 +99,8 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
             Agent = sent.Agent,
         };
         await RunAsync(hooks.OnPermissionEvaluate, permission, token).ConfigureAwait(false);
+        // Without a value, what the rules allow would stay allowed. OpenCode takes a word that it does not know for "ask", or for no "deny".
+        if (!permission.Effect.IsKnown) { throw new InvalidOperationException($"The hook set '{nameof(permission.Effect)}' to '{permission.Effect.Value}', which is neither 'allow' nor 'ask' nor 'deny'."); }
         return new HookAnswer { Effect = permission.Effect.Value, Message = permission.Message };
     }
 
@@ -122,7 +124,9 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
             BridgeProvider.Complete(request, provider);
         }
 
+        var hasAddress = request.BaseUrl is not null;
         if (hooks.OnSessionModelRequest is not null) { await RunAsync(hooks.OnSessionModelRequest, request, token).ConfigureAwait(false); }
+        if (hasAddress && request.BaseUrl is null) { throw new InvalidOperationException($"The hook removed '{nameof(request.BaseUrl)}'. OpenCode would send the request to the old address, with these headers."); }
         return new HookAnswer { BaseUrl = request.BaseUrl?.OriginalString, Headers = headers };
     }
 }
