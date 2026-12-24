@@ -200,7 +200,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
 
         await SwitchAsync(_client.Sessions.GetSessionClient(sessionId), cancellationToken).ConfigureAwait(false);
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
-        await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
+        await McpServerSetup.AddAsync(_client, sessionId, _options.McpServersPerSession ? null : _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
         var additions = await BridgeAdditions.FromAsync(_options, cancellationToken).ConfigureAwait(false);
         var configured = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], functions, _logger, cancellationToken).ConfigureAwait(false);
         var tools = await ToolConnection.OpenAsync(_client, functions, sessionId, configured, ConnectTools, PreviousRunLimit, _logger, cancellationToken).ConfigureAwait(false);
@@ -231,6 +231,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             await permissions.ReconcileAsync(cancellationToken).ConfigureAwait(false);
             await forms.ReconcileAsync(cancellationToken).ConfigureAwait(false);
+            // The bridge has started them before OpenCode took the prompt.
+            await McpServerSetup.CheckAsync(_client, sessionId, additions.McpServers.Keys, _logger, cancellationToken).ConfigureAwait(false);
             await foreach (var update in reader.ReadAsync(pump.Reader, cancellationToken).ConfigureAwait(false))
             {
                 yield return update;

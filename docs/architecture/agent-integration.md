@@ -283,7 +283,7 @@ move.
   path.
 
 An MCP server that an application adds belongs to a directory, because OpenCode's API adds one only there.
-An OpenCode plugin could limit its tools to a session; this package has none. This is a difference from Microsoft's
+With `McpServersPerSession` the bridge keeps it to one session: [MCP servers of one session](#mcp-servers-of-one-session). Without it, this is a difference from Microsoft's
 provider, approved on 2026-12-22, and it has consequences:
 
 - Every session in the directory can use the server. The run never removes it, because another session can be
@@ -306,7 +306,7 @@ OpenCode reads skills and custom agents from `.opencode/skills`, `.claude/skills
 and the user's configuration, and notices a change without a restart. An application that starts the server
 itself can also give them in the server's configuration. The options `Skills` and `Agents` add some for the
 agent's sessions only: [The application's skills and agents](#the-applications-skills-and-agents). An MCP server
-can serve skills too, also one from `McpServers`; that is from OpenCode's source and was not tried here.
+can serve skills too, also one from `McpServers`.
 
 ### What OpenCode can do beside a run
 
@@ -620,6 +620,21 @@ What an application can expect of them:
   skills and the subagents are back with the run's next step, when the bridge can put its rules behind the
   configuration again.
 
+## MCP servers of one session
+
+With `McpServersPerSession` the bridge adds the servers as it adds skills and agents, with the same two exceptions for other sessions:
+one with a rule of its own to allow everything, and a fork of the run's session.
+
+- **What is denied to others:** a server's tools, and with them its instructions, its resources, events and skills. OpenCode checks a list of all
+  resources as one, so a rule would refuse others the whole list; the bridge takes the server's rows out of the result. The rules come
+  before the server starts and go after it has ended, also after a crash of the application.
+- **What stays visible:** the server's name and state, and its prompts as commands. OpenCode checks no permission for a command, and a plugin
+  cannot remove one. So another session can start it during the run, and its text comes from the application's server.
+- **Names.** The rule for the tools of `shop` is `shop_*`. So the run fails when that would hold for the tools of somebody else, for example those of
+  a server `shop_eu`. Your `shop_eu` beside a server `shop` works, unless that one has a tool such as `eu_pay`. The bridge asks again before each step.
+- **When OpenCode loads its plugins again** during a run, the server ends and starts anew with the run's next step. OpenCode has read the list of
+  tools before that, so in this one step the model does not have the server's tools: a call fails with "No tool named", and the next step has them.
+
 ## An answer in a form
 
 `AgentRunOptions.ResponseFormat` with JSON, and with it the framework's `RunAsync<T>`, gives an answer in the form of
@@ -763,7 +778,7 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | Behaviour | Source | Here |
 |---|---|---|
 | The agent, then the model, are selected before each prompt | CLI 241–242 | Same |
-| MCP servers are added at the same time and never removed | `cli/src/acp/sessions.ts` 164–184 | Same, with a warning for one that is not usable |
+| MCP servers are added at the same time and never removed | `cli/src/acp/sessions.ts` 164–184 | Same, with a warning for one that is not usable. With `McpServersPerSession` they end with the run |
 | A session belongs to the run when its parents lead to it | CLI 89–100 | Same; a failed lookup is not remembered |
 | Requests and forms are answered before events are filtered by session | CLI 158–181 | Same |
 | Pending requests and forms are read after the prompt is admitted | CLI 254–265 | Same |

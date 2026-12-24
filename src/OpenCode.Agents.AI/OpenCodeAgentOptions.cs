@@ -74,6 +74,13 @@ public sealed class OpenCodeAgentOptions
     /// </remarks>
     public IReadOnlyDictionary<string, IMcpServerConfig>? McpServers { get; set; }
 
+    /// <summary>Gets or sets whether <see cref="McpServers"/> are only for the run's session and its subagents. The default is false. It needs this package's bridge in the server, as <see cref="Hooks"/> do.</summary>
+    /// <remarks>
+    /// OpenCode then starts them for the run and stops them at its end. The run fails when the directory has a server with that name already, or one
+    /// whose tools have names that begin in the same way. The prompts of a server are commands in OpenCode, and everybody in the directory can use these during the run.
+    /// </remarks>
+    public bool McpServersPerSession { get; set; }
+
     /// <summary>Gets or sets the instructions that OpenCode adds to the system prompt.</summary>
     public string? Instructions { get; set; }
 

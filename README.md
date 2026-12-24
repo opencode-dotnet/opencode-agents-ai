@@ -217,6 +217,11 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
 - **An MCP server belongs to a directory:** OpenCode runs it on its own machine, and every session in the same
   directory can use it, also after your run. A server with the same name is replaced, so give different servers
   different names.
+- **A server for one session only:** set `McpServersPerSession = true`. OpenCode then runs your servers while a run lasts, and only
+  its session and subagents can use them. This needs the bridge ([Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)). The
+  run fails when the directory has a server of that name, or of a similar one: `shop_eu` beside your `shop`. During the run, everybody in
+  the directory can still start a server's prompts, which are commands in OpenCode. When nobody else may use them, give the agent an
+  OpenCode server of its own.
 - **When a server cannot start:** the run goes on without its tools and your logger gets a warning.
   `client.McpServers.ListMcpServersAsync` returns the reason. The next run does not try it again, unless
   you changed its configuration or restarted OpenCode.

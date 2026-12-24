@@ -27,7 +27,7 @@ public sealed class BridgeProviderTests
 
         var sent = JsonSerializer.Serialize(new BridgeRegister("r", "s", [], BridgeAdditionsTests.None with { Providers = new Dictionary<string, BridgeProvider>(StringComparer.Ordinal) { ["own"] = BridgeProvider.From("own", Provider(model)) } }), BridgeJson.Default.BridgeRegister);
 
-        await Assert.That(sent).IsEqualTo("""{"registration":"r","session":"s","hooks":[],"additions":{"providers":{"own":{"package":"@opencode/ai/providers/openai-compatible","models":{"m":{"modelID":"real","name":"Coder","family":"f","compatibility":{"maxTokensField":"max_tokens","streamUsage":false},"settings":{"x":1},"body":{"x":1},"variants":[{"id":"high","settings":{"x":1},"body":{"x":1}}],"capabilities":{"tools":true,"input":["text"],"temperature":false},"cost":[{"input":1.5,"output":2,"cache":{"read":0.5}}],"limit":{"context":1000,"output":100}}}}},"agents":{},"skills":{}}}""");
+        await Assert.That(sent).IsEqualTo("""{"registration":"r","session":"s","hooks":[],"additions":{"providers":{"own":{"package":"@opencode/ai/providers/openai-compatible","models":{"m":{"modelID":"real","name":"Coder","family":"f","compatibility":{"maxTokensField":"max_tokens","streamUsage":false},"settings":{"x":1},"body":{"x":1},"variants":[{"id":"high","settings":{"x":1},"body":{"x":1}}],"capabilities":{"tools":true,"input":["text"],"temperature":false},"cost":[{"input":1.5,"output":2,"cache":{"read":0.5}}],"limit":{"context":1000,"output":100}}}}},"agents":{},"skills":{},"mcpServers":{}}}""");
     }
 
     public static IEnumerable<Func<(ConfigModel Model, string Field)>> Unsupported()

@@ -85,7 +85,7 @@ internal static class BridgeModel
     public static JsonObject Object(params (string Name, JsonNode? Value)[] fields) =>
         new(fields.Where(field => field.Value is not null).Select(field => KeyValuePair.Create(field.Name, field.Value)));
 
-    private static JsonArray? Strings(IReadOnlyList<string>? values) => values is null ? null : [.. values.Select(value => (JsonNode)value)];
+    public static JsonArray? Strings(IReadOnlyList<string>? values) => values is null ? null : [.. values.Select(value => (JsonNode)value)];
 
     private static JsonNode Variant(ConfigModelVariants variant) =>
         Object(("id", variant.Id), ("settings", Fields(variant.Settings?.AdditionalProperties)), ("body", Fields(variant.Body)));

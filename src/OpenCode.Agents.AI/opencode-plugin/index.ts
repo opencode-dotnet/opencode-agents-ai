@@ -30,9 +30,9 @@ const plain = (value: unknown) =>
   JSON.stringify(value, (_, item) => (isData(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1))) : item))
 type Data = Record<string, any>
 /** What an application adds for its session. */
-const KINDS = ["provider", "agent", "skill"] as const
+const KINDS = ["provider", "agent", "skill", "mcp"] as const
 type Kind = (typeof KINDS)[number]
-const each = <T>(make: () => T): Record<Kind, T> => ({ provider: make(), agent: make(), skill: make() })
+const each = <T>(make: () => T): Record<Kind, T> => ({ provider: make(), agent: make(), skill: make(), mcp: make() })
 /** What hooks are asked about. After a crash the session stays refused for exactly that. A hook that only says how OpenCode goes on refuses nothing. */
 type Part = "tool" | "model" | "prompt"
 const partOf = (hook: string): Part | undefined => (hook === REQUEST ? "model" : hook === PROMPT ? "prompt" : [RETRY, IDLE, STEP].includes(hook) ? undefined : "tool")
@@ -166,11 +166,13 @@ const skillOf = async (id: string, { path, text }: Data): Promise<Data> => {
 }
 /** An ID is a pattern in OpenCode's rules, and on Windows a pattern ignores upper and lower case. The same IDs are free on every system. */
 const isSameID = (a: string, b: string) => a.replaceAll("\\", "/").toLowerCase() === b.replaceAll("\\", "/").toLowerCase()
+/** How OpenCode begins the names of the tools of an MCP server. On Windows its rules ignore upper and lower case. */
+const prefixOf = (server: string) => `${server.replace(/[^a-zA-Z0-9_-]/g, "_").toLowerCase()}_`
 /** Why a run cannot go on. */
 const LATER: Record<string, string> = {
-  taken: "because somebody added one with the same ID",
-  forbidden: "because the policy of the server forbids it",
-  different: "because another run uses the ID with another content",
+  taken: "because somebody added one with the same ID.",
+  forbidden: "because the policy of the server forbids it.",
+  different: "because another run uses the ID with another content.",
 }
 const reasonOf = (error: any) => String(error?.message ?? error)
 const HEADING = "Available subagents:"
@@ -234,6 +236,12 @@ export default {
     const { added } = here
     const stale = new Set<Kind>()
     let last = false
+    /** What the rules deny because of an MCP server. It stays until the server has ended, so that nobody else sees a tool of it. */
+    const hidden = new Map<string, Data>()
+    /** Whether OpenCode takes the configuration of each MCP server that the bridge has set. One that is not here has another configuration. */
+    const accepted = new Map<string, boolean>()
+    /** OpenCode shows the tools of a server for a moment after its end. */
+    const prefixes = new Set([...added.mcp.keys()].map(prefixOf))
     let placing: Promise<void> = Promise.resolve()
     /** Counts how often OpenCode has built its providers and models. What was compared once stays true until it builds them again. */
     let builds = 0
@@ -248,6 +256,19 @@ export default {
     })
     await host.skill.transform((editor) => {
       if (last) for (const [id, { content }] of added.skill) if (!editor.get(id)) editor.add(content as never)
+    })
+    await host.mcp.transform((editor) => {
+      accepted.clear()
+      for (const [id, { content }] of last ? added.mcp : [])
+        if (!editor.get(id)) {
+          try {
+            editor.set(id, structuredClone(content.config))
+            accepted.set(id, true)
+          } catch {
+            // Not the error's text: it can repeat a key.
+            accepted.set(id, false)
+          }
+        }
     })
     // The user's own rules for all agents, which the configuration adds, hold for the application's agents too.
     await host.agent.transform((editor) => {
@@ -278,16 +299,17 @@ export default {
         }
         // Only a session with a rule of its own can use them: the one of the run.
         const deny = (action: string, names: Iterable<string>) => [...names].map((resource) => ({ action, resource, effect: "deny" }) as const)
-        const rules = [...deny("skill", added.skill.keys()), ...deny("subagent", added.agent.keys())]
+        const servers = [...hidden.values()].flatMap((rules) => Object.entries(rules).flatMap(([action, resource]) => deny(action, [resource])))
+        const rules = [...deny("skill", added.skill.keys()), ...deny("subagent", added.agent.keys()), ...servers]
         for (const { id } of editor.list()) editor.update(id, (agent) => void agent.permissions.push(...(rules as never[])))
       }).catch((error) => {
         last = false
         throw error
       })
-      stale.add("skill")
+      stale.add("skill").add("mcp")
     }
 
-    const listed = async (kind: "agent" | "skill", id: string) => ((await host[kind].list()).data as readonly Data[]).filter((item) => isSameID(item.id, id))
+    const listed = async (kind: "agent" | "skill" | "mcp", id: string) => ((await host[kind].list()).data as readonly Data[]).filter((item) => isSameID(item.id ?? item.name, id))
     /** An error that says anything else than "not found" does not make the ID free. */
     const exists = async (kind: Kind, id: string) =>
       kind === "provider" ? host.provider.get({ providerID: id }).then(() => true, (error) => !reasonOf(error).includes("not found")) : (await listed(kind, id)).length > 0
@@ -311,16 +333,31 @@ export default {
     /** Whether OpenCode has what the bridge has added, and not an entry of the same ID that came into the configuration later. */
     const isThere = async (kind: Kind, id: string): Promise<boolean> => {
       if (kind === "provider") return isOwn(id)
+      if (kind === "mcp") return accepted.get(id) === true && (await listed(kind, id)).length === 1
       const { body = {}, permissions, ...content } = added[kind].get(id)?.content ?? {}
       const [{ permissions: _, ...found } = {} as Data, other] = await listed(kind, id)
       return !other && plain(found) === plain(kind === "skill" ? content : { id, name: id, mode: "primary", hidden: false, ...content, request: { settings: {}, headers: {}, body } })
     }
+    /**
+     * The rule for the tools of `shop` is `shop_*`. This finds another server, or a tool, that the rule would take from everybody else. It
+     * also finds the server of another run whose rule would give that run the tools of this one.
+     */
+    const clashOf = async (owner: Owner, id: string): Promise<string | undefined> => {
+      const own = prefixOf(id)
+      const others = (await host.mcp.list()).data.map((server) => server.name as string).filter((name) => name !== id && !owner.adds.mcp.has(name))
+      const server = others.find((name) => prefixOf(name).startsWith(own) || (added.mcp.has(name) && own.startsWith(prefixOf(name))))
+      return server ?? (await host.tool.list()).find((tool) => tool.id.toLowerCase().startsWith(own) && !prefixes.has(prefixOf(tool.options?.namespace ?? "")))?.id
+    }
     /** Why a run cannot use here what it adds, or nothing. */
     const problemOf = async (owner: Owner, kind: Kind, id: string) => {
       const entry = added[kind].get(id)
-      if (!entry) return "taken"
+      if (!entry) {
+        const other = kind === "mcp" && !(await exists(kind, id)) ? await clashOf(owner, id) : undefined
+        return other ? `the rules for its tools would also hold for '${other}'. Give your server another name.` : "taken"
+      }
       if (!entry.owners.has(owner)) return "different"
-      return (await isThere(kind, id)) ? undefined : (await exists(kind, id)) ? "taken" : "forbidden"
+      if (await isThere(kind, id)) return undefined
+      return (await exists(kind, id)) ? "taken" : kind === "mcp" && accepted.get(id) === false ? "its configuration is not valid." : "forbidden"
     }
     const problemsOf = async (owner: Owner | undefined) => {
       const problems: { readonly kind: Kind; readonly id: string; readonly reason: string }[] = []
@@ -340,7 +377,7 @@ export default {
       (placing = placing
         .catch(() => {})
         .then(async () => {
-          if (owner && owner.adds.agent.size + owner.adds.skill.size > 0) await placeLast()
+          if (owner && owner.adds.agent.size + owner.adds.skill.size + owner.adds.mcp.size > 0) await placeLast()
           const changes: (() => void)[] = []
           for (const kind of KINDS) {
             const names = new Set([...added[kind].keys(), ...(owner?.adds[kind].keys() ?? [])])
@@ -356,7 +393,8 @@ export default {
               if (updated && others.length > 0) continue
               const users = content && owner ? [...others, owner] : others
               // One that is gone after it was added is forbidden by the server's policy. It stays, so that the policy decides again.
-              const free = users.length > 0 && !logins.has(id) && (updated || !(await exists(kind, id)) || (entry !== undefined && (await isThere(kind, id))))
+              const clash = kind === "mcp" && content && owner && (await clashOf(owner, id))
+              const free = users.length > 0 && !logins.has(id) && !clash && (updated || !(await exists(kind, id)) || (entry !== undefined && (await isThere(kind, id))))
               if (free) changes.push(() => added[kind].set(id, { content: content ?? entry!.content, owners: new Set(users) })) // Without content there is an entry.
               else changes.push(() => added[kind].delete(id))
               if (free === (entry !== undefined) && !updated) continue
@@ -368,7 +406,18 @@ export default {
           if (here.place !== place) return
           // At once, so that nobody sees a skill or an agent without the rule that denies it.
           for (const change of changes) change()
-          await Promise.all([...stale].map((kind) => host[kind].reload().then(() => stale.delete(kind))))
+          for (const [id, { content }] of added.mcp) {
+            if (hidden.has(id)) continue
+            hidden.set(id, content.rules)
+            prefixes.add(prefixOf(id))
+            stale.add("agent")
+          }
+          const reload = (kinds: readonly Kind[]) => Promise.all(kinds.filter((kind) => stale.has(kind)).map((kind) => host[kind].reload().then(() => stale.delete(kind))))
+          await reload(["provider", "agent", "skill"])
+          // A server begins after its rules and ends before them.
+          await reload(["mcp"])
+          for (const id of hidden.keys()) if (!added.mcp.has(id) && hidden.delete(id)) stale.add("agent")
+          await reload(["agent"])
         }))
     here.place = place
 
@@ -381,7 +430,7 @@ export default {
           return { problems: await problemsOf(running(input.registration)) }
         },
         register: async (input: Data) => {
-          const { providers = {}, agents = {}, skills = {} } = input.additions ?? {}
+          const { providers = {}, agents = {}, skills = {}, mcpServers = {} } = input.additions ?? {}
           const skill = new Map<string, Data>()
           for (const [id, file] of Object.entries(skills as Data)) {
             try {
@@ -395,7 +444,7 @@ export default {
           const formers = [owners.get(input.session), old?.owners.get(input.session)]
           for (const former of formers) if (former && !former.gone) lose(former)
           const inherited = new Set(formers.flatMap((former) => [...(former?.left ?? [])]))
-          const adds = { provider: new Map<string, Data>(Object.entries(providers)), agent: new Map<string, Data>(Object.entries(agents)), skill }
+          const adds = { provider: new Map<string, Data>(Object.entries(providers)), agent: new Map<string, Data>(Object.entries(agents)), skill, mcp: new Map<string, Data>(Object.entries(mcpServers)) }
           const owner: Owner = { id: input.registration, session: input.session, hooks: new Set(input.hooks), adds, open: new Map(), waiting: new Set(), inherited, left: inherited, gone: false }
           owners.set(input.session, owner)
           watch(owner)
@@ -461,6 +510,13 @@ export default {
 
     await host.tool.hook("execute.after", async (event) => {
       const { tool, input, codemode, sessionID, agent, messageID, id } = event
+      // OpenCode checks a list of all resources as one, so a rule against a server would refuse everybody else the whole list.
+      if (event.status === "completed" && hidden.size > 0 && tool.replaceAll(".", "_") === "opencode_list_mcp_resources") {
+        const owner = await ownerOf(sessionID)
+        const { resources, templates } = event.result.output as Data
+        const isSeen = ({ server }: Data) => !hidden.has(server) || owner?.adds.mcp.has(server)
+        event.result = { output: { resources: resources.filter(isSeen), templates: templates.filter(isSeen) }, metadata: event.result.metadata }
+      }
       const call = { tool, input, codemode, sessionID, agent, messageID, id }
       if (event.status === "completed") {
         const { content, output, metadata } = event.result
@@ -537,7 +593,7 @@ export default {
       if (!owner || owner.gone) return
       await place(owner)
       const [problem] = await problemsOf(owner)
-      if (problem) throw new Error(`The application's ${problem.kind} '${problem.id}' cannot be used in this directory any more, ${LATER[problem.reason]}.`)
+      if (problem) throw new Error(`The application's ${problem.kind === "mcp" ? "MCP server" : problem.kind} '${problem.id}' cannot be used in this directory any more, ${LATER[problem.reason] ?? `because ${problem.reason}`}`)
       const answer = await ask(STEP, event.sessionID, { sessionID: event.sessionID, first: event.first, messages: event.messages })
       if (answer?.messages) event.messages.splice(0, event.messages.length, ...answer.messages)
     })
