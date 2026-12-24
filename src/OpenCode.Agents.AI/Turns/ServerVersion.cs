@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using OpenCode.Sdk;
 
@@ -17,9 +18,14 @@ internal static class ServerVersion
         {
             name = (await client.Server.GetInfoAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).ServerInfo.Version;
         }
+        catch (OpenCodeException error) when (error is OpenCodeApiException { Status: 404 } or OpenCodeTransportException { InnerException: JsonException })
+        {
+            // OpenCode 1 answers what it does not know with its web page.
+            throw new InvalidOperationException($"This OpenCode does not tell its version, like every one before 2.4.0. This package needs {Oldest} or newer.", error);
+        }
         catch (OpenCodeApiException)
         {
-            // The first versions cannot tell it, and a gateway can refuse the question.
+            // A gateway can refuse the question.
             name = "unknown";
         }
 

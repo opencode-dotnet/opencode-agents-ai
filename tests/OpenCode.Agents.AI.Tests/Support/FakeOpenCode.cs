@@ -159,6 +159,8 @@ internal sealed class FakeOpenCode
     public void Version(string version) => Client.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
         .Returns(new ServerInfoResponse { Status = 200, ServerInfo = new ServerInfo { Version = version, Pid = 1, Urls = [], Paths = new ServerInfoPaths { Tmp = "" } } });
 
+    public void NoVersion(OpenCodeException error) => Client.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<ServerInfoResponse>(error));
+
     public void McpStatuses(IReadOnlyList<McpServer> servers) =>
         McpServers.ListMcpServersAsync(Arg.Any<McpListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new McpListResponse { Status = 200, McpServers = servers, Location = new LocationPublicRef { Directory = "test-directory" } });

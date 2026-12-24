@@ -77,7 +77,8 @@ public sealed class OpenCodeAgentOptions
     /// <summary>Gets or sets whether <see cref="McpServers"/> are only for the run's session and its subagents. The default is false. It needs this package's bridge in the server, as <see cref="Hooks"/> do.</summary>
     /// <remarks>
     /// OpenCode then starts them for the run and stops them at its end. The run fails when the directory has a server with that name already, or one
-    /// whose tools have names that begin in the same way. The prompts of a server are commands in OpenCode, and everybody in the directory can use these during the run.
+    /// whose tools have names that begin in the same way. OpenCode does not ask before such a server is used, also where a rule of its configuration says
+    /// that it should; a rule with <see cref="PermissionEffect.Ask"/> in <see cref="Permissions"/> brings the question back. The prompts of a server are commands in OpenCode, and everybody in the directory can use these during the run.
     /// </remarks>
     public bool McpServersPerSession { get; set; }
 

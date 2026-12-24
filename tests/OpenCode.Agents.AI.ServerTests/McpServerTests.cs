@@ -23,20 +23,29 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
         var directory = await PrepareAsync("theirs");
         var steps = codeMode ? [Script.Code(Code)] : McpProgram.Everything;
         var other = "";
-        var pongs = 0;
+        var (pongs, asked) = (0, 0);
         await using var person = OpenCodeFixture.Agent(client, directory, hooks: null, codeMode);
         await using var agent = await AgentAsync(client, directory, "shop", new OpenCodeHooks
         {
             OnToolExecuteBefore = async (call, token) => other += call.Tool == "write" ? OpenCodeFixture.Results(await person.RunAsync("by a person " + Script.Of(steps), cancellationToken: token)) : "",
             OnToolExecuteAfter = (call, _) => new(call is { Tool: "shop_ping", Error: null } ? Task.FromResult(Interlocked.Increment(ref pongs)) : Task.CompletedTask),
-        }, codeMode);
+        }, codeMode, options =>
+        {
+            // The rule that allows a server in the run's session comes before the application's own.
+            options.Permissions = [.. options.Permissions!, new PermissionRule { Action = "shop_*", Resource = "*", Effect = PermissionEffect.Ask }];
+            options.OnPermissionRequest = (_, _) =>
+            {
+                Interlocked.Increment(ref asked);
+                return new(new SessionPermissionReplyRequest { Decision = PermissionReply.Once });
+            };
+        });
 
         var run = agent.RunAsync(Script.Of([Script.Write("file.txt"), .. steps, Script.Subagent(steps)]));
         // Also while the server starts and ends.
         do { await person.RunAsync("by a person " + Script.Of(steps)); } while (!run.IsCompleted);
 
         await Assert.That(OpenCodeFixture.Results(await run)).Contains("RESOURCE-OF-shop").And.Contains("RESOURCE-OF-theirs").And.Contains("SECRET-OF-shop").And.Contains(codeMode ? "PONG-OF-shop" : "GUIDE-OF-shop");
-        await Assert.That(pongs).IsEqualTo(2);
+        await Assert.That((pongs, asked)).IsEqualTo((2, 2));
         await Assert.That(other).Contains("RESOURCE-OF-theirs").And.Contains("TEMPLATE-OF-theirs");
         await AssertUnseenAsync(directory);
         await Assert.That((await fixture.ShowAsync(directory, "mcp")).Single()).Contains("theirs").And.DoesNotContain("shop"); // The run has ended.

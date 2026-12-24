@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using OpenCode.Agents.AI.Tests.Support;
@@ -132,6 +133,17 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RunAsync_Should_Refuse_An_OpenCode_That_Does_Not_Know_The_Question(bool webPage)
+    {
+        _fake.NoVersion(webPage ? new OpenCodeTransportException("malformed success body", new JsonException()) : new OpenCodeApiException("not found", 404, null, null));
+        await using var agent = Agent(new OpenCodeAgentOptions());
+
+        await Assert.That((await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("hello")))?.Message).IsEqualTo("This OpenCode does not tell its version, like every one before 2.4.0. This package needs 2.6.0 or newer.");
+    }
+
+    [Test]
     [Arguments("2.6.0", null)]
     [Arguments("2.10.0", null)]
     [Arguments("3.0.0-beta.1", null)]
@@ -139,7 +151,7 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
     [Arguments("a gateway that refuses the question", "unknown")]
     public async Task RunAsync_Should_Go_On_With_A_New_OpenCode_And_Warn_When_Nobody_Knows(string version, string? unknown)
     {
-        if (unknown == "unknown") { _fake.Client.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<ServerInfoResponse>(new OpenCodeApiException("not found", 404, null, null))); }
+        if (unknown == "unknown") { _fake.NoVersion(new OpenCodeApiException("forbidden", 403, null, null)); }
         else { _fake.Version(version); }
         await using var agent = Agent(new OpenCodeAgentOptions());
 

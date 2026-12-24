@@ -19,7 +19,7 @@ your machine or another one. This version is built for OpenCode 2.6.7 and was ch
 npm i -g @opencode/cli@2.6.7
 ```
 
-It needs OpenCode 2.6.0 or newer. On an older one, every run fails and names both versions.
+It needs OpenCode 2.6.0 or newer. On an older one, every run fails and says so.
 
 The [OpenCode README](https://github.com/anomalyco/opencode#installation) lists the other ways to
 install it. Then connect a model once and start the server:
@@ -219,7 +219,9 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
   different names.
 - **A server for one session only:** set `McpServersPerSession = true`. OpenCode then runs your servers while a run lasts, and only
   its session and subagents can use them. This needs the bridge ([Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)). The
-  run fails when the directory has a server of that name, or of a similar one: `shop_eu` beside your `shop`. During the run, everybody in
+  run fails when the directory has a server of that name, or of a similar one: `shop_eu` beside your `shop`. OpenCode does not ask before
+  such a server is used, also where your own configuration says that it should. If you want the question, add a rule with
+  `PermissionEffect.Ask` to `Permissions`, as in the example. During the run, everybody in
   the directory can still start a server's prompts, which are commands in OpenCode. When nobody else may use them, give the agent an
   OpenCode server of its own.
 - **When a server cannot start:** the run goes on without its tools and your logger gets a warning.

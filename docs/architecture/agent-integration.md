@@ -13,8 +13,9 @@ newer text. Before 2.6.0 there is no `experimental.step`, the hook with which th
 something has changed (124 pass on 2.5.0 and 2.5.1). When somebody else then adds a skill or an agent with an ID of the
 application, the run goes on without an error. The application's agents are missing after OpenCode has loaded its
 plugins again, and its endpoint after a move to another directory. On 2.4.0 (99 pass), functions and an answer in a
-form fail with "status 404". So a run asks for the version first, and fails on an older one before it creates a session. When the version cannot be
-read, or is that of a build from source, the run goes on with a warning in the log.
+form fail with "status 404". So a run asks for the version first, and fails on an older one before it creates a session. It fails too when the server
+does not know the question: OpenCode before 2.4.0 answers "not found", and OpenCode 1 its web page. When a gateway refuses the question, or the version is
+that of a build from source, the run goes on with a warning in the log.
 
 ## Boundaries
 
@@ -629,6 +630,9 @@ one with a rule of its own to allow everything, and a fork of the run's session.
 - **What is denied to others:** a server's tools, and with them its instructions, its resources, events and skills. OpenCode checks a list of all
   resources as one, so a rule would refuse others the whole list; the bridge takes the server's rows out of the result. The rules come
   before the server starts and go after it has ended, also after a crash of the application.
+- **The user's rules.** The rules that allow a server are the session's, which come after those of the agent. So OpenCode does not ask before a tool of
+  the server runs, a resource is read or a skill is loaded, also when its configuration says `ask` for everything. The application's own `Permissions` come
+  later still: with `Ask` for `shop_*`, OpenCode asks again before each tool of `shop` (tried on 2.6.7).
 - **What stays visible:** the server's name and state, and its prompts as commands. OpenCode checks no permission for a command, and a plugin
   cannot remove one. So another session can start it during the run, and its text comes from the application's server.
 - **Names.** The rule for the tools of `shop` is `shop_*`. So the run fails when that would hold for the tools of somebody else, for example those of

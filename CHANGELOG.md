@@ -13,7 +13,7 @@ Each released version links straight to its GitHub Release tag.
 - `Hooks.OnSessionIdle` can send the agent back to work before it stops, within the same run. It is experimental, as in OpenCode.
 - `Hooks.OnSessionStep` can give the model a message before each step. It is experimental, as in OpenCode.
 - `McpServersPerSession` keeps the servers in `McpServers` to the run's session and its subagents, while a run lasts. It needs the bridge.
-- A run fails on an OpenCode that is older than 2.6.0 and names both versions. Before, some features were missing without an error.
+- A run fails on an OpenCode that is older than 2.6.0 and says so. Before, some features were missing without an error.
 - The bridge has version 2. A run with hooks can go on with a session that version 1 refuses since a crash of the application.
 
 ## [0.1.0-preview.1]
