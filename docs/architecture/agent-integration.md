@@ -226,15 +226,16 @@ Without a callback the run does what the CLI does, with one exception:
 
 **A form of an MCP server** belongs to no session. OpenCode names the server and the directory, but not the call
 that caused it (`core/src/mcp/index.ts`). The run therefore asks the server when such a form comes: the callback
-gets it only while a session of this run, in the form's directory, calls a tool of that MCP server or runs a
-script (Code Mode), which can call every server.
+gets it only while a session of this run, in the form's directory, calls a tool of that MCP server, also in a
+script (Code Mode). OpenCode tells with a delay what a script calls (`session.tool.progress`). So for each script that
+works when the form comes, the run looks once more at its next event: that has a call which caused the form, and a later
+call did not cause it. Only a script that went to the background does not tell what it calls, and then every server's
+form counts. That needs the experimental `full_codemode`.
 
 Limits:
 
 - Two runs that call the same MCP server in the same directory at the same moment both get the form. The first
   answer counts.
-- The name of a tool is the server's name, an underscore and the tool's name. With two servers `docs` and
-  `docs_internal`, a call of the second one looks like a call of the first one too.
 - Without a callback, and in an OpenCode workspace, which the API cannot name there, the run leaves an MCP
   server's form alone. It waits until somebody answers the form or the caller cancels. The CLI cancels it only
   on a server that it started itself.

@@ -71,6 +71,15 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
             case FormCreated created:
                 await forms.RespondAsync(created.Data.Form, created.Location is { WorkspaceId: null } location ? location.Directory : null, cancellationToken).ConfigureAwait(false);
                 break;
+            case SessionToolProgress progress when progress.Data.Metadata.ContainsKey("toolCalls"):
+                await forms.LookAgainAsync(progress.Data.Id, cancellationToken).ConfigureAwait(false);
+                break;
+            case FormReplied replied:
+                forms.Forget(replied.Data.Id);
+                break;
+            case FormCancelled cancelled:
+                forms.Forget(cancelled.Data.Id);
+                break;
             case SessionMoved moved when hooks.IsOpen:
                 if (await ownership.OwnsOrFailsAsync(moved.Data.SessionId, cancellationToken).ConfigureAwait(false)) { await hooks.CheckArrivalAsync(moved.Data.Location.Directory, cancellationToken).ConfigureAwait(false); }
                 break;
