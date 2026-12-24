@@ -262,9 +262,9 @@ var lead = client.AsAIAgent(new OpenCodeAgentOptions
   use `Path.Combine(AppContext.BaseDirectory, "skills")`.
 - **`Agents`** are the model's subagents when their `Mode` is `Subagent` or `All`. To use one for the whole session,
   name it in `Agent`. The permission rules of OpenCode's configuration hold for them too, and their own come after those.
-- **Only your session uses them,** with its subagents, and only while a run lasts. The model of another session does not
-  get to know them and cannot use them, unless that session has a rule of its own that allows everything, is a fork
-  of yours, or belongs to an earlier run that had a skill or an agent with the same ID.
+- **Only your session uses them,** with its subagents, and only while a run lasts. The model of another session cannot use
+  them. It gets to know them only when that session has a rule of its own that allows everything, is a fork of yours, or
+  belongs to an earlier run that had a skill or an agent with the same ID.
 - **Other people can see them.** While the run lasts, OpenCode's lists and its API show them with all they have to
   everybody who works in the same directory, and a person can choose one by hand. So put no secret into `System` or a
   skill. New sessions of other people start with the same agent as before, as long as they have one to start with.
@@ -447,7 +447,8 @@ How to use hooks:
 - **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the session
   stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, with
   `OnSessionPrompt` its prompts, or with `Providers`, `OnSessionModelRequest` or `OnSessionContext` every request to a model. Without the app,
-  fork the session.
+  fork the session. The permission rules of your runs stay in the session, too. After a run with `McpServersPerSession` and a server `shop`, OpenCode
+  uses a person's own server `shop` there without asking, also where their rules say `ask`.
 
 #### Change or refuse a prompt
 

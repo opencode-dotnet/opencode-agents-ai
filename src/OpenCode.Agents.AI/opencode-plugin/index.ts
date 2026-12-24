@@ -285,6 +285,12 @@ export default {
             if (!last) Object.assign(agent, { hidden: true, mode: "primary" })
           })
     })
+    /** What the bridge has added for single sessions, with the rules that somebody needs to use it. */
+    const owned = (): readonly { readonly kind: Kind; readonly id: string; readonly rules: Data }[] => [
+      ...[...added.skill.keys()].map((id) => ({ kind: "skill" as const, id, rules: { skill: id } })),
+      ...[...added.agent.keys()].map((id) => ({ kind: "agent" as const, id, rules: { subagent: id } })),
+      ...[...hidden].map(([id, rules]) => ({ kind: "mcp" as const, id, rules })),
+    ]
     /** This one comes after the configuration, so it is registered with the first agent or skill, and not when the plugin is loaded. */
     const placeLast = async () => {
       if (last) return
@@ -301,9 +307,7 @@ export default {
           })
         }
         // Only a session with a rule of its own can use them: the one of the run.
-        const deny = (action: string, names: Iterable<string>) => [...names].map((resource) => ({ action, resource, effect: "deny" }) as const)
-        const servers = [...hidden.values()].flatMap((rules) => Object.entries(rules).flatMap(([action, resource]) => deny(action, [resource])))
-        const rules = [...deny("skill", added.skill.keys()), ...deny("subagent", added.agent.keys()), ...servers]
+        const rules = owned().flatMap(({ rules }) => Object.entries(rules).map(([action, resource]) => ({ action, resource, effect: "deny" })))
         for (const { id } of editor.list()) editor.update(id, (agent) => void agent.permissions.push(...(rules as never[])))
       }).catch((error) => {
         last = false
@@ -348,8 +352,19 @@ export default {
     const clashOf = async (owner: Owner, id: string): Promise<string | undefined> => {
       const own = prefixOf(id)
       const others = (await host.mcp.list()).data.map((server) => server.name as string).filter((name) => name !== id && !owner.adds.mcp.has(name))
+      const isEnded = (prefix: string) => prefixes.has(prefix) && !others.some((name) => prefixOf(name) === prefix)
       const server = others.find((name) => prefixOf(name).startsWith(own) || (added.mcp.has(name) && own.startsWith(prefixOf(name))))
-      return server ?? (await host.tool.list()).find((tool) => tool.id.toLowerCase().startsWith(own) && !prefixes.has(prefixOf(tool.options?.namespace ?? "")))?.id
+      return server ?? (await host.tool.list()).find((tool) => tool.id.toLowerCase().startsWith(own) && !isEnded(prefixOf(tool.options?.namespace ?? "")))?.id
+    }
+    /**
+     * Whether an action uses something that the run of another session has added. The rules that allow it stay in the session of an earlier run, and a
+     * fork has them too. They must not open what somebody else adds with the same ID.
+     */
+    const isForeign = async (sessionID: string, action: string, resources: readonly string[]) => {
+      const fits = (pattern: string, text: string) => (pattern.endsWith("*") ? text.toLowerCase().startsWith(pattern.slice(0, -1).toLowerCase()) : text === pattern)
+      const used = owned().filter(({ rules }) => Object.entries(rules).some(([name, resource]) => fits(name, action) && resources.some((item) => fits(resource, item))))
+      const owner = used.length > 0 ? await ownerOf(sessionID) : undefined
+      return used.some(({ kind, id }) => !owner?.adds[kind].has(id))
     }
     /** Why a run cannot use here what it adds, or nothing. */
     const problemOf = async (owner: Owner, kind: Kind, id: string) => {
@@ -516,9 +531,10 @@ export default {
       // OpenCode checks a list of all resources as one, so a rule against a server would refuse everybody else the whole list.
       if (event.status === "completed" && hidden.size > 0 && tool.replaceAll(".", "_") === "opencode_list_mcp_resources") {
         const owner = await ownerOf(sessionID)
-        const { resources, templates } = event.result.output as Data
+        const { resources, templates } = (event.result.output ?? {}) as Data
         const isSeen = ({ server }: Data) => !hidden.has(server) || owner?.adds.mcp.has(server)
-        event.result = { output: { resources: resources.filter(isSeen), templates: templates.filter(isSeen) }, metadata: event.result.metadata }
+        // Another plugin can have put a tool of its own there.
+        if (resources && templates) event.result = { output: { resources: resources.filter(isSeen), templates: templates.filter(isSeen) }, metadata: event.result.metadata }
       }
       const call = { tool, input, codemode, sessionID, agent, messageID, id }
       if (event.status === "completed") {
@@ -539,6 +555,7 @@ export default {
 
     await host.permission.hook("evaluate", async (event) => {
       const { sessionID, agent, action, resources, metadata, source, effect, message } = event
+      if (await isForeign(sessionID, action, resources)) return void Object.assign(event, { effect: "deny", message: "This belongs to the run of another session." })
       const answer = await ask("permission.evaluate", sessionID, { sessionID, agent, action, resources, metadata, source, effect, message })
       if (!answer) return
       if (answer.refuse !== undefined) Object.assign(event, { effect: "deny", message: answer.refuse })
@@ -630,7 +647,7 @@ export default {
       if (answer.refuse !== undefined) throw new Error(answer.refuse)
       const changed = JSON.parse(JSON.stringify(answer.context), (_, value) => assets[value?.[ASSET]] ?? value)
       // OpenCode knows a tool that another plugin has renamed only by the object of its definition.
-      for (const name of Object.keys(changed.tools)) if (tools[name]) changed.tools[name] = Object.assign(tools[name], changed.tools[name])
+      for (const name of Object.keys(changed.tools)) if (Object.hasOwn(tools, name)) changed.tools[name] = Object.assign(tools[name], changed.tools[name])
       Object.assign(event, { system: changed.system, messages: changed.messages, tools: changed.tools, options: changed.options })
     })
 

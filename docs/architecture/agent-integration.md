@@ -585,9 +585,9 @@ OpenCode has one list of skills and one of agents for a directory. So the bridge
 - **Rules.** Every agent of the directory gets a rule that denies the application's skills and subagents, and the
   run's session gets one that allows them. A subagent has the rules of its session too. OpenCode leaves a denied skill
   out of the list that the model reads, and refuses a call by name. As all rules of the package, the session's stay in
-  it. There are three exceptions while the run lasts. A session with a rule of its own to allow everything, or all
-  skills, can use them, because its rule comes after the agent's. So can a fork of the run's session, because OpenCode
-  copies the rules, and the session of an earlier run that had a skill or an agent of the same ID, because its rules stay in it.
+  it. So the model of another session can get to know them while the run lasts, but not use them, when that session has a rule of its own to allow
+  everything, is a fork of the run's session, or belongs to an earlier run that had one of the same ID. The bridge refuses each use by a session that does
+  not belong to the run. It looks at the session only when an action names something that a run has added; without that it answers at once.
 - **The list of subagents.** OpenCode writes the subagents into the description of its tool `subagent`, and looks only at
   the agent's rules for that. So the bridge adds the lines for the run's session itself, in OpenCode's own form: no
   `Primary` and no `Hidden` one, and OpenCode's sentence when there is no `Description`.
@@ -632,15 +632,16 @@ What an application can expect of them:
 
 ## MCP servers of one session
 
-With `McpServersPerSession` the bridge adds the servers as it adds skills and agents, with the same two exceptions for other sessions:
-one with a rule of its own to allow everything, and a fork of the run's session.
+With `McpServersPerSession` the bridge adds the servers as it adds skills and agents. As there, a session with rules that allow them can get to know the
+names and descriptions of their tools, but not use them.
 
 - **What is denied to others:** a server's tools, and with them its instructions, its resources, events and skills. OpenCode checks a list of all
   resources as one, so a rule would refuse others the whole list; the bridge takes the server's rows out of the result. The rules come
   before the server starts and go after it has ended, also after a crash of the application.
 - **The user's rules.** The rules that allow a server are the session's, which come after those of the agent. So OpenCode does not ask before a tool of
   the server runs, a resource is read or a skill is loaded, also when its configuration says `ask` for everything. The application's own `Permissions` come
-  later still: with `Ask` for `shop_*`, OpenCode asks again before each tool of `shop` (tried on 2.6.7).
+  later still: with `Ask` for `shop_*`, OpenCode asks again before each tool of `shop` (tried on 2.6.7). The rules stay in the session after the run, also when it has failed because the name was
+  taken. So in that session OpenCode does not ask before it uses the user's own server of that name either.
 - **What stays visible:** the server's name and state, and its prompts as commands. OpenCode checks no permission for a command, and a plugin
   cannot remove one. So another session can start it during the run, and its text comes from the application's server.
 - **Names.** The rule for the tools of `shop` is `shop_*`. So the run fails when that would hold for the tools of somebody else, for example those of
@@ -749,7 +750,8 @@ looks for signs of life, once a second and 15 times:
   the session with a new run.
 - A job without a sign gives a warning in the log, and the run ends without it. One that OpenCode does not list
   any more has ended regularly.
-- When one of these requests fails, the search begins again. A server that starts refuses requests at first.
+- When one of these requests fails, the search begins again. A server that starts refuses requests at first. When
+  one of them fails for ever, the run waits until the caller cancels: it cannot know whether its work lives.
 
 The CLI has no such case: its event stream does not connect again, so it fails at once.
 

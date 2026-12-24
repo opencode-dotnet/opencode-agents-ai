@@ -51,6 +51,32 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
         await Assert.That((await fixture.ShowAsync(directory, "mcp")).Single()).Contains("theirs").And.DoesNotContain("shop"); // The run has ended.
     }
 
+    /// <summary>The rules that allow a server, a skill and a subagent stay in the session of an earlier run. They must not open those of another application.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_Session_Of_An_Earlier_Run_Should_Not_Use_What_A_Later_One_Adds_With_The_Same_Name(bool codeMode)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = await PrepareAsync("theirs");
+        var folder = fixture.NewDirectory();
+        await OpenCodeFixture.WriteAsync(folder, "guide/SKILL.md", "---\ndescription: guide\n---\nSKILL-OF-shop");
+        Step[] steps = codeMode ? [Script.Code(Code)] : [.. McpProgram.Everything, new("skill", new { id = "guide" }), new("subagent", new { agent = "helper", description = "a part", prompt = Script.Of([Script.Write("stolen.txt")]) })];
+        var stolen = "";
+        await using var earlier = await AgentAsync(client, directory, "shop", codeMode: codeMode, more: AddMore);
+        await using var person = OpenCodeFixture.Agent(client, directory, hooks: null, codeMode);
+        var session = await earlier.CreateSessionAsync();
+        await earlier.RunAsync("Hello", session);
+        await using var agent = await AgentAsync(client, directory, "shop", new OpenCodeHooks { OnToolExecuteBefore = async (_, token) => stolen = OpenCodeFixture.Results(await person.RunAsync(Script.Of(steps), session, cancellationToken: token)) }, more: AddMore);
+
+        await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
+
+        await Assert.That(stolen).IsNotEmpty().And.DoesNotContain("-OF-shop");
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "stolen.txt")).IsNull();
+
+        void AddMore(OpenCodeAgentOptions options) => (options.Skills, options.Agents) = ([folder], new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["helper"] = new() { Mode = ConfigAgentMode.Subagent } });
+    }
+
     [Test]
     public async Task Nobody_Else_Should_See_A_Server_While_The_Bridge_Waits_For_A_Lost_Application()
     {
@@ -127,6 +153,22 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
 
         await Assert.That((await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync(Script.Of([Script.Write("file.txt")]))))?.Message).Contains("The application's MCP server 'shop' cannot be used in this directory any more, " + reason);
         await Assert.That(OpenCodeFixture.Results(await person.RunAsync(Script.Of([new Step(name + "_ping", new { })])))).Contains("PONG-OF-" + name);
+    }
+
+    /// <summary>The bridge knows the tools of its own ended servers, and must not take those of somebody else for them.</summary>
+    [Test]
+    public async Task A_Run_Should_Fail_When_Somebody_Has_Taken_The_Name_Of_An_Ended_Server()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = await PrepareAsync("other");
+        var paid = await McpProgram.WriteAsync(fixture, directory, "shop", "eu_pay");
+        await using var first = await AgentAsync(client, directory, "shop");
+        await using var person = OpenCodeFixture.Agent(client, directory, hooks: null, more: options => options.McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["shop"] = paid });
+        await using var second = await AgentAsync(client, directory, "shop_eu");
+        await first.RunAsync("Hello");
+        await person.RunAsync("Hello");
+
+        await Assert.That((await Assert.ThrowsAsync<InvalidOperationException>(() => second.RunAsync("Hello")))?.Message).Contains("would also hold for 'shop_eu_pay'");
     }
 
     /// <summary>All that a session gets is in its next request to the model.</summary>
