@@ -94,6 +94,23 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     [Test]
+    public async Task RunAsync_Should_End_When_A_Queued_Message_Starts_Nothing_While_Another_Session_Works()
+    {
+        _fake.Session.ListInboxAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            _fake.Emit(TurnEvents.Text("other", "ses_other"));
+            return new SessionInboxListResponse { Status = 200, Inbox = [TurnEvents.QueuedWake("queued", FakeOpenCode.SessionId)] };
+        });
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        // Long enough for the other session's event to come first. When it does not, the run ends all the same.
+        await using var agent = Agent(TimeSpan.FromMilliseconds(100));
+
+        var response = await agent.RunAsync("hello");
+
+        await Assert.That(response.Text).IsEqualTo("answer");
+    }
+
+    [Test]
     [Arguments("mine", FakeOpenCode.SessionId, 2, "first|second")]
     [Arguments("of an earlier prompt", FakeOpenCode.SessionId, 0, "first")]
     [Arguments("of another session", "ses_other", 2, "first")]

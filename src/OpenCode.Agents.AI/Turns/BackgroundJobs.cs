@@ -27,6 +27,9 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     /// <summary>The sessions of the subagents that the run's prompt started or continued, also after they reported.</summary>
     public IReadOnlyCollection<string> Subagents => _subagents;
 
+    /// <summary>No check runs, is due or has just ended, so only an event can change something.</summary>
+    public bool WaitsOnlyForEvents => !_due && !_quiet && _idle is null && _grace is null;
+
     /// <summary>Asks for a check, because work of this run may have ended.</summary>
     public void RequestCheck()
     {

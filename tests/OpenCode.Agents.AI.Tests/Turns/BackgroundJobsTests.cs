@@ -755,7 +755,7 @@ public sealed class BackgroundJobsTests
             return true;
         }
 
-        public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default) => events.WaitToReadAsync(cancellationToken);
+        public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default) => _turn.Count > 0 ? new(true) : events.WaitToReadAsync(cancellationToken);
     }
 
     [Test]

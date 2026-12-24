@@ -13,11 +13,13 @@ internal sealed class EventPump : IAsyncDisposable
         "The event stream disconnected and the server did not come back. The session can continue when the server is back.";
 
     private readonly Channel<IEvent> _channel = Channel.CreateUnbounded<IEvent>();
+    private readonly CancellationToken _caller;
     private readonly CancellationTokenSource _lifetime;
     private readonly Task _read;
 
     private EventPump(EventsClient events, CancellationToken cancellationToken)
     {
+        _caller = cancellationToken;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _read = Task.WhenAll(ReadAsync(events), WatchAsync(events));
     }
@@ -26,8 +28,9 @@ internal sealed class EventPump : IAsyncDisposable
 
     public ChannelReader<IEvent> Reader => _channel.Reader;
 
-    /// <summary>Ends the run with an error that does not come from the events.</summary>
-    public void Fail(Exception error) => _channel.Writer.TryComplete(error);
+    /// <summary>Ends the events with an error. After the caller's cancellation it has the caller's own token, so whoever waits for the events needs none.</summary>
+    public void Fail(Exception error) =>
+        _channel.Writer.TryComplete(_caller.IsCancellationRequested ? new OperationCanceledException(error.Message, error, _caller) : error);
 
     public async ValueTask DisposeAsync()
     {
@@ -55,7 +58,7 @@ internal sealed class EventPump : IAsyncDisposable
         }
         catch (Exception error)
         {
-            _channel.Writer.TryComplete(error);
+            Fail(error);
         }
     }
 
@@ -74,7 +77,7 @@ internal sealed class EventPump : IAsyncDisposable
         }
         catch (Exception error)
         {
-            _channel.Writer.TryComplete(error);
+            Fail(error);
         }
     }
 }
