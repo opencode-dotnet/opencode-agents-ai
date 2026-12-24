@@ -513,21 +513,23 @@ export default {
       // A run with hooks asks for this skill, which does not exist. So OpenCode refuses its prompt where no bridge takes it out.
       // It is the one of the session's registration: a prompt that comes late, after its run has ended, must not run without the hooks.
       // It also stays when something that the application adds cannot be used here.
-      const owner = owners.get(event.sessionID)
-      if (owner && !owner.gone) {
+      // OpenCode reads the files of a prompt before it looks for the skills, and can store them. So a refused prompt keeps nothing else.
+      const refuse = (id: string) => void Object.assign(event, { prompt: { text: "", skills: [{ id }] } })
+      const proof = event.prompt.skills?.find((skill) => skill.id.startsWith(`${ID}-`))
+      if (proof) {
+        const owner = owners.get(event.sessionID)
+        if (!owner || owner.gone || proof.id !== `${ID}-${owner.id}`) return refuse(proof.id)
         await place(owner)
-        if ((await problemsOf(owner)).length > 0) return
-        event.prompt.skills = event.prompt.skills?.filter((skill) => skill.id !== `${ID}-${owner.id}`)
+        if ((await problemsOf(owner)).length > 0) return refuse(proof.id)
+        event.prompt.skills = event.prompt.skills?.filter((skill) => skill !== proof)
       }
       const { sessionID, messageID, prompt, metadata, delivery } = event
       const answer = await ask(PROMPT, sessionID, { sessionID, messageID, ...prompt, metadata, delivery })
       if (!answer) return
       // An error would reach the caller without its text, and end the turn of a model that prompts a subagent. A missing skill refuses only the prompt.
-      if (answer.refuse !== undefined) event.prompt.skills = [{ id: `${ID}: ${answer.refuse}` }] as never
-      else {
-        const { text, files, agents, skills, metadata, delivery } = answer.prompt
-        Object.assign(event, { prompt: { text, files, agents, skills }, metadata, delivery })
-      }
+      if (answer.refuse !== undefined) return refuse(`${ID}: ${answer.refuse}`)
+      const { text, files, agents, skills, ...rest } = answer.prompt
+      Object.assign(event, { prompt: { text, files, agents, skills }, metadata: rest.metadata, delivery: rest.delivery })
     })
     // The session can have moved here, and OpenCode looks up the model after this hook. The sessions of others do not depend on this.
     await host.session.hook("experimental.step", async (event) => {

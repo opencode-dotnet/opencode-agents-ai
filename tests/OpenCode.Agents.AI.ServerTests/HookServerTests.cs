@@ -453,6 +453,7 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "second.txt")).IsEqualTo("written");
     }
 
+    /// <summary>The prompt has a file that does not exist. OpenCode must not even look for it when the prompt is refused.</summary>
     [Test]
     [Arguments("a reason", "No secrets.", 0)]
     [Arguments("an error", "The application's hook for this prompt failed, so the prompt was not taken.", 1)]
@@ -462,18 +463,19 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         using var client = fixture.Server.CreateClient();
         using var logger = new RecordingLogger();
         var mark = Guid.NewGuid().ToString("N");
-        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks
+        var directory = fixture.NewDirectory();
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
         {
             OnSessionPrompt = (prompt, _) =>
             {
                 if (why == "a reason") { throw new OpenCodeToolException("No secrets."); }
                 if (why == "an error") { throw new InvalidOperationException("The caller reads this only in the log."); }
-                prompt.Skills = [new PromptInputSkillAttachment { Id = "missing" }];
+                (prompt.Files, prompt.Skills) = (null, [new PromptInputSkillAttachment { Id = "missing" }]);
                 return default;
             },
         }, loggerFactory: logger);
 
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync(mark));
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync([new ChatMessage(ChatRole.User, [new TextContent(mark), new UriContent(new Uri(OpenCodeFixture.FileSystem.Path.Combine(directory, "missing.txt")), "text/plain")])]));
 
         await Assert.That(failure?.Message).Contains(expected);
         await Assert.That(fixture.ModelRequests.Where(request => request.Contains(mark, StringComparison.Ordinal))).IsEmpty();
