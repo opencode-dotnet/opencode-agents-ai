@@ -158,6 +158,13 @@ $env:OPENCODE_CLI = '<path of the OpenCode executable>'
 dotnet run --project tests/OpenCode.Agents.AI.ServerTests --configuration Release --framework net10.0
 ```
 
+## Allocated bytes
+
+`AllocationTests` counts what one turn allocates, with the SDK and Microsoft's library: a question, a question with a C# function, and
+a long answer, on each runtime. It plays a recorded server from memory, so it needs no OpenCode, and it runs with the unit tests in
+each leg. More than `Allocations/allocation-baseline.txt` allows fails, and clearly less fails too, so that a gain is recorded. The
+failure names the measured bytes. Record a new number only for a cause that you can name in the pull request.
+
 ## Continuous integration
 
 This is the decided CI contract; `../ROADMAP.md` records whether it is in place.

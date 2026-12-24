@@ -28,6 +28,8 @@
     <EmbeddedResource Include="../../docs/architecture/agent-integration.md" LogicalName="Fixtures.AgentIntegration.md" />
     <EmbeddedResource Include="../../docs/architecture/feature-parity.md" LogicalName="Fixtures.FeatureParity.md" />
     <EmbeddedResource Include="../../tools/opencode/package.json" LogicalName="Fixtures.ServerTests.json" />
+    <EmbeddedResource Include="Allocations/turn-*.txt" LogicalName="Fixtures.%(Filename).txt" />
+    <EmbeddedResource Include="Allocations/allocation-baseline.txt" LogicalName="Fixtures.AllocationBaseline.txt" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -39,6 +41,7 @@
     <PackageReference Include="System.Diagnostics.DiagnosticSource" />
     <!-- Implicit usings apply only on net6.0+; the net472 leg needs these globally too. -->
     <Using Include="System.Linq" />
+    <Using Include="System.Net.Http" />
     <!-- The test packages bring 10.0.10 on net472, which has known vulnerabilities (CVE-2026-128145). -->
     <PackageReference Include="System.Text.Json"/>
   </ItemGroup>
