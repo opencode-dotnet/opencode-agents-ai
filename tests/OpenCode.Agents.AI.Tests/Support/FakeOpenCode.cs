@@ -33,6 +33,8 @@ internal sealed class FakeOpenCode
         Client.Permissions.Returns(Permissions);
         Permissions.ListRequestsAsync(Arg.Any<PermissionRequestListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new PermissionRequestListResponse { Status = 200, Requests = [], Location = new LocationPublicRef { Directory = "test-directory" } });
+        Client.Server.Returns(Substitute.For<ServerClient>());
+        Version("2.6.7");
         McpServers = Substitute.For<McpServersClient>();
         Client.McpServers.Returns(McpServers);
         McpStatuses([]);
@@ -153,6 +155,9 @@ internal sealed class FakeOpenCode
             Status = 200,
             ResolvedLocation = new LocationPublicInfo { Directory = directory, Project = new LocationPublicInfoProject { Id = projectId, Directory = directory, Canonical = directory } },
         });
+
+    public void Version(string version) => Client.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+        .Returns(new ServerInfoResponse { Status = 200, ServerInfo = new ServerInfo { Version = version, Pid = 1, Urls = [], Paths = new ServerInfoPaths { Tmp = "" } } });
 
     public void McpStatuses(IReadOnlyList<McpServer> servers) =>
         McpServers.ListMcpServersAsync(Arg.Any<McpListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

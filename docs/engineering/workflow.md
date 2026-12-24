@@ -132,7 +132,8 @@ copy is still right. The pull request that raises the SDK does all of this:
    divergence that the maintainer approved, recorded with its reason. "Not checked" is not a result.
 4. **Try it.** Raise `tools/opencode/package.json` and its `bun.lock` to that release, and run the server
    tests (`quality-gates.md`).
-5. **Record it.** `../architecture/agent-integration.md` names the OpenCode release its copied
+5. **The oldest OpenCode.** Raise `Oldest` in `Turns/ServerVersion.cs`, and with it the README and `agent-integration.md`, when this package now needs something that this version does not have.
+6. **Record it.** `../architecture/agent-integration.md` names the OpenCode release its copied
    behaviours were last checked against. That release is always the one of the referenced SDK.
 
 A behaviour newly copied from OpenCode gets an entry in the SDK's source watch, so that its next

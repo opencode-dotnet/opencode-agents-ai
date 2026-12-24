@@ -117,6 +117,39 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
     }
 
     [Test]
+    [Arguments("2.5.1")]
+    [Arguments("1.18.0")]
+    [Arguments("2.5.9-beta.1")]
+    public async Task RunAsync_Should_Refuse_An_OpenCode_That_Is_Too_Old_Before_It_Creates_A_Session(string version)
+    {
+        _fake.Version(version);
+        await using var agent = Agent(new OpenCodeAgentOptions());
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("hello"));
+
+        await Assert.That(failure?.Message).IsEqualTo($"OpenCode {version} is too old for this package. It needs 2.6.0 or newer.");
+        await _fake.Sessions.DidNotReceive().CreateSessionAsync(Arg.Any<SessionCreateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments("2.6.0", null)]
+    [Arguments("2.10.0", null)]
+    [Arguments("3.0.0-beta.1", null)]
+    [Arguments("0.0.0-dev-202612240500", "0.0.0-dev-202612240500")]
+    [Arguments("a gateway that refuses the question", "unknown")]
+    public async Task RunAsync_Should_Go_On_With_A_New_OpenCode_And_Warn_When_Nobody_Knows(string version, string? unknown)
+    {
+        if (unknown == "unknown") { _fake.Client.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<ServerInfoResponse>(new OpenCodeApiException("not found", 404, null, null))); }
+        else { _fake.Version(version); }
+        await using var agent = Agent(new OpenCodeAgentOptions());
+
+        await agent.RunAsync("hello");
+
+        string[] warnings = unknown is null ? [] : [$"The version of OpenCode is '{unknown}', so nobody knows whether it is new enough. This package needs 2.6.0 or newer."];
+        await Assert.That(_logger.Entries.Select(entry => entry.Message)).IsEquivalentTo(warnings);
+    }
+
+    [Test]
     public async Task RunAsync_Should_Warn_And_Go_On_When_An_Mcp_Server_Is_Not_Usable()
     {
         _fake.McpStatuses(

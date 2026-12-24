@@ -42,4 +42,7 @@ internal static partial class Log
 
     [LoggerMessage(13, LogLevel.Warning, "'{Action}' of OpenCode {Outcome}, because the application's function '{Function}' has the same name and a callback could take one for the other. Give the function another name.")]
     public static partial void NameTaken(this ILogger logger, string action, string outcome, string function);
+
+    [LoggerMessage(14, LogLevel.Warning, "The version of OpenCode is '{Version}', so nobody knows whether it is new enough. This package needs {Oldest} or newer.")]
+    public static partial void VersionUnknown(this ILogger logger, string version, Version oldest);
 }

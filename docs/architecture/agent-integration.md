@@ -13,7 +13,8 @@ newer text. Before 2.6.0 there is no `experimental.step`, the hook with which th
 something has changed (124 pass on 2.5.0 and 2.5.1). When somebody else then adds a skill or an agent with an ID of the
 application, the run goes on without an error. The application's agents are missing after OpenCode has loaded its
 plugins again, and its endpoint after a move to another directory. On 2.4.0 (99 pass), functions and an answer in a
-form fail with "status 404". Nothing checks the version yet.
+form fail with "status 404". So a run asks for the version first, and fails on an older one before it creates a session. When the version cannot be
+read, or is that of a build from source, the run goes on with a warning in the log.
 
 ## Boundaries
 

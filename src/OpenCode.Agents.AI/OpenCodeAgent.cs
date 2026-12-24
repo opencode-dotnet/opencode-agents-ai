@@ -183,6 +183,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException($"The provided session type '{session.GetType().Name}' is not compatible with this agent. Only sessions of type '{nameof(OpenCodeAgentSession)}' can be used by this agent.");
         }
 
+        await ServerVersion.CheckAsync(_client, _logger, cancellationToken).ConfigureAwait(false);
         var continues = typedSession.SessionId is not null;
         var sessionId = typedSession.SessionId ??= await CreateServerSessionAsync(cancellationToken).ConfigureAwait(false);
         var tags = new RunTags(activity);
