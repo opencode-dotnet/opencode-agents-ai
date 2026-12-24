@@ -49,11 +49,15 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
     /// <summary>The headers of all requests to the model.</summary>
     internal IEnumerable<NameValueCollection> ModelHeaders => _model.Headers;
 
+    /// <summary>The path of OpenCode's program.</summary>
+    internal string Program { get; private set; } = "";
+
     public async Task InitializeAsync()
     {
         var executable = Environment.GetEnvironmentVariable(Executable) is { Length: > 0 } path && FileSystem.File.Exists(path)
             ? path
             : throw new InvalidOperationException($"Set {Executable} to the path of the OpenCode executable.");
+        Program = executable;
         RefuseConfigurationOfTheMachine();
         foreach (var name in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(name => !Kept.Contains(name)).ToArray()) { Environment.SetEnvironmentVariable(name, null); }
 

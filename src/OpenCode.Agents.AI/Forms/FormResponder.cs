@@ -21,6 +21,9 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
 
     private readonly HashSet<string> _answered = [with(StringComparer.Ordinal)];
 
+    /// <summary>Questions of MCP servers that do not look like this run's, with its scripts that worked when they came and have not told since what they call.</summary>
+    private readonly Dictionary<string, (FormInfo Form, string Directory, HashSet<string> Scripts)> _unclear = [with(StringComparer.Ordinal)];
+
     public async ValueTask ReconcileAsync(CancellationToken cancellationToken)
     {
         var response = await client.Sessions.GetSessionClient(sessionId).ListFormsAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -33,6 +36,21 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
         foreach (var form in response.Forms) { await RespondAsync(form, location.Directory, cancellationToken).ConfigureAwait(false); }
     }
 
+    /// <summary>
+    /// A script tells what it calls. The first time after a question, that has the call that caused it. A later call of the same server did not cause it, so
+    /// the run looks only once for each script. OpenCode changes the stored message before it sends this event.
+    /// </summary>
+    public async ValueTask LookAgainAsync(string script, CancellationToken cancellationToken)
+    {
+        foreach (var (form, directory, scripts) in _unclear.Values.ToArray())
+        {
+            if (scripts.Remove(script)) { await RespondAsync(form, directory, cancellationToken).ConfigureAwait(false); }
+        }
+    }
+
+    /// <summary>Somebody has answered or cancelled the form.</summary>
+    public void Forget(string formId) => _unclear.Remove(formId);
+
     /// <param name="form">The form that somebody has to answer.</param>
     /// <param name="directory">
     /// The directory that the form came from, or null when it is not known or in an OpenCode workspace. OpenCode finds a form without a
@@ -44,7 +62,14 @@ internal sealed class FormResponder(OpenCodeClient client, string sessionId, Ses
         var options = OpenCodeRequestOptions.NoThrow;
         if (form.SessionId == NoSession)
         {
-            if (onFormRequest is null || directory is null || !await origin.IsRunAsync(form, directory, cancellationToken).ConfigureAwait(false)) { return; }
+            if (onFormRequest is null || directory is null) { return; }
+            var scripts = new HashSet<string>(StringComparer.Ordinal);
+            if (!await origin.IsRunAsync(form, directory, scripts, cancellationToken).ConfigureAwait(false))
+            {
+                _unclear.TryAdd(form.Id, (form, directory, scripts));
+                return;
+            }
+
             options = new OpenCodeRequestOptions { ErrorBehavior = ErrorBehavior.NoThrow, Location = new LocationSelector { Directory = directory } };
         }
         else if (!await ownership.OwnsAsync(form.SessionId, cancellationToken).ConfigureAwait(false))

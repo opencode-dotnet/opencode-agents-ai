@@ -109,7 +109,13 @@ public sealed class FormResponderTests
     [Test]
     [Arguments("the server's tool", true)]
     [Arguments("the server's tool in a subagent", true)]
-    [Arguments("a script", true)]
+    [Arguments("a script that calls the server", true)]
+    [Arguments("a script whose call OpenCode tells late", true)]
+    [Arguments("a script that calls the server after the question", false)]
+    [Arguments("a script whose call OpenCode tells after the user has answered", false)]
+    [Arguments("a script that calls another server", false)]
+    [Arguments("a script whose call has ended", false)]
+    [Arguments("a tool of a server with a longer name", false)]
     [Arguments("a script in the background", true)]
     [Arguments("another server's tool", false)]
     [Arguments("a finished tool", false)]
@@ -126,10 +132,18 @@ public sealed class FormResponderTests
         if (caller != FakeOpenCode.SessionId) { _fake.AddSession(caller, caller == "ses_child" ? FakeOpenCode.SessionId : null); }
         if (running.StartsWith("a script in the background", StringComparison.Ordinal)) { _fake.Scripts(TurnEvents.CodeModeJob("job_1", FakeOpenCode.SessionId, started: 1)); }
         else { _fake.Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal) { [caller] = new SessionActive { Type = "busy" } }); }
-        var name = running switch { "a script" => "execute", "another server's tool" => "my_docs2_ask", _ => "my_docs_ask" };
+        var name = running switch { "another server's tool" => "my_docs2_ask", "a tool of a server with a longer name" => "my_docs_internal_ask", _ when running.StartsWith("a script", StringComparison.Ordinal) => "execute", _ => "my_docs_ask" };
+        _fake.McpStatuses([new McpServer { Name = "my docs", Status = new McpStatusConnected() }, new McpServer { Name = "my docs internal", Status = new McpStatusConnected() }]);
         var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        ISessionMessageToolState state = running == "a finished tool" ? new SessionMessageToolStateCompleted { Input = input, Content = [] } : new SessionMessageToolStateRunning { Input = input, Metadata = input };
+        var tool = running == "a script that calls another server" ? "my_docs_internal.ask" : "my_docs.ask";
+        var status = running == "a script whose call has ended" ? "completed" : "running";
+        var calls = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["toolCalls"] = JsonSerializer.SerializeToElement(new[] { new { tool, status } }) };
+        var metadata = name == "execute" ? calls : input;
+        ISessionMessageToolState state = running == "a finished tool" ? new SessionMessageToolStateCompleted { Input = input, Content = [] } : new SessionMessageToolStateRunning { Input = input, Metadata = metadata };
         _fake.Stored(caller, [TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c1", name, state)])]);
+        var late = running.Contains(" tells ", StringComparison.Ordinal) || running.EndsWith("after the question", StringComparison.Ordinal);
+        if (late) { _fake.Stored(caller, [TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c1", name, new SessionMessageToolStateRunning { Input = input, Metadata = input })])]); }
+
         var form = TurnEvents.Form("frm_1", question: false, "global") with { Metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["server"] = JsonSerializer.SerializeToElement("my docs") } };
         var responder = running == "no callback" ? _fake.Forms(onFormRequest: null) : Responder(Answer);
 
@@ -147,6 +161,13 @@ public sealed class FormResponderTests
         }
 
         await responder.RespondAsync(form, running.EndsWith("another directory", StringComparison.Ordinal) ? "elsewhere" : Directory, CancellationToken.None);
+        if (late)
+        {
+            if (running.EndsWith("after the question", StringComparison.Ordinal)) { await responder.LookAgainAsync("c1", CancellationToken.None); }
+            if (running.EndsWith("has answered", StringComparison.Ordinal)) { responder.Forget("frm_1"); }
+            _fake.Stored(caller, [TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c1", name, state)])]);
+            await responder.LookAgainAsync("c1", CancellationToken.None);
+        }
 
         await Assert.That(_asked.Count).IsEqualTo(answered ? 1 : 0);
         if (!answered) { await global.DidNotReceive().ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()); }
