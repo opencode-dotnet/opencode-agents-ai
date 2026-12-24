@@ -101,6 +101,8 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
     [Arguments("ask", "allow", 0, true)]
     [Arguments("allow", "ask", 1, true)]
     [Arguments("allow", "deny", 0, false)]
+    [Arguments("allow", "", 0, false)]
+    [Arguments("allow", "Allow", 0, false)]
     public async Task OnPermissionEvaluate_Should_Decide_Against_The_Rules(string rule, string decision, int asked, bool runs)
     {
         using var client = fixture.Server.CreateClient();
@@ -110,7 +112,7 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         {
             OnPermissionEvaluate = (permission, _) =>
             {
-                permission.Effect = Effect(decision);
+                permission.Effect = decision is "" ? default : PermissionEffect.FromString(decision);
                 permission.Message = "Decided by code.";
                 return default;
             },
@@ -129,7 +131,7 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
 
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt") is not null).IsEqualTo(runs);
         await Assert.That(questions).Count().IsEqualTo(asked);
-        if (!runs) { await Assert.That(OpenCodeFixture.Results(response)).Contains("Decided by code."); }
+        if (!runs) { await Assert.That(OpenCodeFixture.Results(response)).Contains(decision == "deny" ? "Decided by code." : "The application's check of this call failed"); }
     }
 
     [Test]

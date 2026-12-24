@@ -108,6 +108,17 @@ public sealed class HookCallbacksTests
         await Assert.That(answer).IsEqualTo($$$"""{"baseURL":"https://gateway.example.com/v1","headers":{"User-Agent":"o","{{{header}}}":"{{{value}}}","X-Tenant":"changed"}}""");
     }
 
+    /// <summary>OpenCode takes a missing address for "no change", so the request would go to the one that the hook has removed.</summary>
+    [Test]
+    public async Task A_Hook_Should_Not_Remove_The_Address_Of_A_Request()
+    {
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionModelRequest = (request, _) => { request.BaseUrl = null; return default; } });
+        static string Request(string address) => $$$"""{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"p"},"kind":"primary",{{{address}}}"headers":{},"own":false}""";
+
+        await Assert.That(async () => await AskAsync(callbacks, "session.model.request", Request("\"baseURL\":\"https://old.example.com\","))).Throws<InvalidOperationException>();
+        await Assert.That(await AskAsync(callbacks, "session.model.request", Request(""))).IsEqualTo("""{"headers":{}}""");
+    }
+
     [Test]
     [Arguments("other", true, """{"baseURL":"https://other.example.com","headers":{}}""")]
     [Arguments("own", false, "refused")]

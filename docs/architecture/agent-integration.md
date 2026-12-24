@@ -439,7 +439,7 @@ subagents, and only for the hooks that are set.
 - **One open call.** The run keeps a call `next` open, and the bridge answers it with the next hook. A hook stays open
   until its `answer` has arrived. `next` names the hooks that have arrived already, so a lost response brings a hook
   again and no callback runs twice.
-- **No answer means no.** A callback that throws, is cancelled or gives an input without a value refuses the call,
+- **No answer means no.** A callback that throws, is cancelled, or gives an input without a value or an unknown effect refuses the call,
   withholds the result, denies the permission or stops the model request, which fails the run.
 - **When the application is gone.** Without an open `next` for ten seconds the session and its subagents stay refused
   for exactly the things that the hooks were asked about: every tool for a hook of a tool or a permission, and every
@@ -560,9 +560,9 @@ OpenCode has one list of skills and one of agents for a directory. So the bridge
 - **Rules.** Every agent of the directory gets a rule that denies the application's skills and subagents, and the
   run's session gets one that allows them. A subagent has the rules of its session too. OpenCode leaves a denied skill
   out of the list that the model reads, and refuses a call by name. As all rules of the package, the session's stay in
-  it. There are two exceptions while the run lasts. A session with a rule of its own to allow everything, or all
+  it. There are three exceptions while the run lasts. A session with a rule of its own to allow everything, or all
   skills, can use them, because its rule comes after the agent's. So can a fork of the run's session, because OpenCode
-  copies the rules.
+  copies the rules, and the session of an earlier run that had a skill or an agent of the same ID, because its rules stay in it.
 - **The list of subagents.** OpenCode writes the subagents into the description of its tool `subagent`, and looks only at
   the agent's rules for that. So the bridge adds the lines for the run's session itself, in OpenCode's own form: no
   `Primary` and no `Hidden` one, and OpenCode's sentence when there is no `Description`.
