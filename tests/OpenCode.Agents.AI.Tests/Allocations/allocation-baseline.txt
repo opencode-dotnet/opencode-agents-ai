@@ -1,9 +1,9 @@
-.NET 10.0	plain	142773	5
-.NET 10.0	tool	201773	5
-.NET 10.0	long	1261984	5
-.NET 11.0	plain	143713	5
-.NET 11.0	tool	202815	5
-.NET 11.0	long	1286790	5
-.NET Framework 4.7.2	plain	253957	5
-.NET Framework 4.7.2	tool	358203	5
-.NET Framework 4.7.2	long	2418658	5
+.NET 10.0	plain	142129	5
+.NET 10.0	tool	200388	5
+.NET 10.0	long	1151590	5
+.NET 11.0	plain	143627	5
+.NET 11.0	tool	202483	5
+.NET 11.0	long	1175121	5
+.NET Framework 4.7.2	plain	252521	5
+.NET Framework 4.7.2	tool	355331	5
+.NET Framework 4.7.2	long	2284912	5

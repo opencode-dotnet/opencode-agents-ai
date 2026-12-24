@@ -17,6 +17,8 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
     private readonly HashSet<string> _notices = [with(StringComparer.Ordinal)];
     /// <summary>The prompt and the notices that opened a turn or that the stored messages have; their delivery opens no turn again.</summary>
     private readonly HashSet<string> _taken = [with(StringComparer.Ordinal)];
+    /// <summary>The update of the current event. Each event writes over it, because an answer has hundreds of them.</summary>
+    private readonly AgentResponseUpdate[] _update = new AgentResponseUpdate[1];
     /// <summary>The root session's current turn belongs to the response: the prompt or a job's notice started it.</summary>
     private bool _open;
     /// <summary>When the stored messages opened the turn; events still waiting from before belong to another prompt.</summary>
@@ -51,8 +53,9 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
                 _failure ??= ExceptionDispatchInfo.Capture(error);
                 break;
             }
-            foreach (var update in updates)
+            for (var i = 0; i < updates.Count; i++)
             {
+                var update = updates[i];
                 if (update.AdditionalProperties?.TryGetValue(TurnEventMapper.CostKey, out double cost) is true) { tags.StepCost(cost); }
                 yield return update;
             }
@@ -100,7 +103,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         return updates;
     }
 
-    private IReadOnlyList<AgentResponseUpdate> ReadRootEvent(IEvent current, bool ends)
+    private AgentResponseUpdate[] ReadRootEvent(IEvent current, bool ends)
     {
         ObserveInbox(current);
         var created = EventOrigin.Of(current).Created;
@@ -117,7 +120,8 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         }
         if (current is SessionStepStarted stepStarted) { tags.Step(stepStarted.Data.Model); }
         if (ends) { EndTurn(current); }
-        return [mapper.Map(current)];
+        _update[0] = mapper.Map(current);
+        return _update;
     }
 
     private void ObserveInbox(IEvent current)

@@ -1,5 +1,4 @@
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -17,7 +16,8 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
 
     private readonly Dictionary<(string MessageId, string CallId), string> _toolNames = [];
     private readonly Dictionary<(string MessageId, string CallId), string> _openCalls = [];
-    private readonly Dictionary<(bool Reasoning, string MessageId, long Ordinal), StringBuilder> _emitted = [];
+    /// <summary>The pieces of each text as the events brought them, so that a long answer is not copied.</summary>
+    private readonly Dictionary<(bool Reasoning, string MessageId, long Ordinal), List<string>> _emitted = [];
     private readonly HashSet<(bool Reasoning, string MessageId, long Ordinal)> _completed = [];
     private readonly HashSet<(bool Reasoning, string MessageId, long Ordinal)> _streamable = [];
     private readonly HashSet<(string MessageId, string CallId)> _calls = [];
@@ -145,7 +145,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
     private AIContent? Delta((bool Reasoning, string MessageId, long Ordinal) key, string delta)
     {
         if (_recovering && !_streamable.Contains(key)) { return null; }
-        Emitted(key).Append(delta);
+        Emitted(key).Add(delta);
         return key.Reasoning ? new TextReasoningContent(delta) : new TextContent(delta);
     }
 
@@ -154,16 +154,22 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
         _completed.Add(key);
         _streamable.Remove(key);
         var emitted = Emitted(key);
-        var previous = emitted.ToString();
-        if (full.Length == previous.Length || !full.StartsWith(previous, StringComparison.Ordinal)) { return null; }
-        var rest = full[previous.Length..];
-        emitted.Append(rest);
+        var length = 0;
+        foreach (var piece in emitted)
+        {
+            if (string.CompareOrdinal(full, length, piece, 0, piece.Length) != 0) { return null; }
+            length += piece.Length;
+        }
+
+        if (length == full.Length) { return null; }
+        var rest = full[length..];
+        emitted.Add(rest);
         return key.Reasoning ? new TextReasoningContent(rest) : new TextContent(rest);
     }
 
-    private StringBuilder Emitted((bool Reasoning, string MessageId, long Ordinal) key)
+    private List<string> Emitted((bool Reasoning, string MessageId, long Ordinal) key)
     {
-        if (!_emitted.TryGetValue(key, out var emitted)) { _emitted[key] = emitted = new StringBuilder(); }
+        if (!_emitted.TryGetValue(key, out var emitted)) { _emitted[key] = emitted = []; }
         return emitted;
     }
 
