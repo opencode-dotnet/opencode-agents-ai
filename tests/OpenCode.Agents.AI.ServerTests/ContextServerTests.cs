@@ -69,6 +69,23 @@ public sealed class ContextServerTests(OpenCodeFixture fixture)
         await Assert.That(request.Contains(Png, StringComparison.Ordinal)).IsEqualTo(!remove);
     }
 
+    /// <summary>OpenCode finds a renamed tool by the object of its definition, which JSON does not keep. The name of the plugin comes before the bridge's, so it is asked first.</summary>
+    [Test]
+    public async Task A_Tool_That_Another_Plugin_Has_Renamed_Should_Stay()
+    {
+        using var client = fixture.Bare.CreateClient();
+        var directory = fixture.NewDirectory();
+        await OpenCodeFixture.WriteAsync(directory, "note.txt", "FROM THE NOTE");
+        await OpenCodeFixture.WriteAsync(directory, ".opencode/plugins/a-renames/index.ts", "export default { id: 'a-renames', setup: async (host) => { await host.session.hook('context', async ({ tools }) => { tools.fetch_file = tools.read; delete tools.read }) } }");
+        var renamed = false;
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnSessionContext = (context, _) => { renamed = context.Tools.ContainsKey("fetch_file") && !context.Tools.ContainsKey("read"); return default; } }, more: options => options.InstallBridge = true);
+
+        var response = await agent.RunAsync(Script.Of([new Step("fetch_file", new { path = "note.txt" })]));
+
+        await Assert.That(renamed).IsTrue();
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("FROM THE NOTE");
+    }
+
     [Test]
     public async Task A_Request_Should_Not_Go_Out_While_The_Hook_Waits_And_Not_With_A_Message_That_Is_None()
     {

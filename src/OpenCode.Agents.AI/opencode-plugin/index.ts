@@ -629,6 +629,8 @@ export default {
       if (!answer) return
       if (answer.refuse !== undefined) throw new Error(answer.refuse)
       const changed = JSON.parse(JSON.stringify(answer.context), (_, value) => assets[value?.[ASSET]] ?? value)
+      // OpenCode knows a tool that another plugin has renamed only by the object of its definition.
+      for (const name of Object.keys(changed.tools)) if (tools[name]) changed.tools[name] = Object.assign(tools[name], changed.tools[name])
       Object.assign(event, { system: changed.system, messages: changed.messages, tools: changed.tools, options: changed.options })
     })
 

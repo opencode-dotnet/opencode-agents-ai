@@ -489,7 +489,8 @@ What the hooks see:
   before a subagent's first prompt.
 - `OnSessionContext` gets the request of a step as OpenCode has built it, and the model gets what the hook leaves. The bridge sends the JSON of it. OpenCode has an
   image of the user as an object with methods, so that stays in the plugin, and the application gets a reference with its type; an image in a tool's
-  result is there with its bytes. OpenCode knows a tool again by its name, so the hook cannot rename one. It ignores a wrong part of the system prompt, and
+  result is there with its bytes. The hook cannot rename a tool: OpenCode knows one again by
+  the object of its definition or by its name. The bridge puts the changes into the same objects, so that a tool stays which another plugin has renamed. It ignores a wrong part of the system prompt, and
   a wrong message fails the run. Neither harms other sessions.
 - **What `OnSessionContext` does not get.** OpenCode asks other hooks before it compacts a conversation, writes a title or answers `generate`, and these requests carry
   the original. That is OpenCode's own division, and the package keeps to it. `OnSessionModelRequest` is asked about all of them and can refuse by `Kind`. A

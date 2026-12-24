@@ -479,7 +479,7 @@ var hooks = new OpenCodeHooks
     OnSessionContext = (context, _) =>
     {
         context.Options["temperature"] = 0;
-        context.System.Add(new System.Text.Json.Nodes.JsonObject { ["type"] = "text", ["text"] = $"It is {DateTime.Now:t}." });
+        context.Tools.Remove("webfetch"); // The model does not know this tool then.
         return default;
     },
 };
@@ -490,6 +490,8 @@ var hooks = new OpenCodeHooks
   prompt, and with `OnToolExecuteAfter` from a tool's result.
 - **To refuse such a request,** throw in `OnSessionModelRequest` when its `Kind` is `title` or `compaction`. Without its compaction, a conversation that has
   become too long cannot go on: the run fails, and so does every later run in that session.
+- **Keep the beginning the same.** Providers keep the beginning of a request in a cache and charge less for it. When you change the system prompt, the tools or an
+  old message in another way in each step, for example with the time, you pay the full price for the whole conversation each time.
 - **This is OpenCode's own JSON,** without a contract. It can change with every version, and the whole conversation goes to your app and back in each step.
 
 #### Keep the agent working
