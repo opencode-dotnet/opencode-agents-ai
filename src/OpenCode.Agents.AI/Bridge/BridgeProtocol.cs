@@ -17,6 +17,7 @@ internal static class BridgeProtocol
     public const string PermissionEvaluate = "permission.evaluate";
     public const string SessionModelRequest = "session.model.request";
     public const string SessionPrompt = "session.prompt";
+    public const string SessionContext = "session.context";
     public const string SessionRetry = "session.retry";
     public const string SessionIdle = "session.idle";
     public const string SessionStep = "session.step";

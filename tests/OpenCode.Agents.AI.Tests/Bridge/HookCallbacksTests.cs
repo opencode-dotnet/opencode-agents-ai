@@ -132,6 +132,18 @@ public sealed class HookCallbacksTests
     }
 
     [Test]
+    public async Task Context_Should_Give_The_Whole_Request_And_Take_Every_Change()
+    {
+        var seen = new List<string>();
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionContext = (context, _) => { seen.AddRange([context.SessionId, context.Agent, context.Model.Id]); context.Options["temperature"] = 0; context.Tools.Clear(); context.Messages.RemoveAt(0); return default; } });
+
+        var answer = await AskAsync(callbacks, "session.context", """{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"p"},"system":[{"text":"x"}],"messages":[1,{"role":"user","other":null}],"tools":{"read":{}},"options":{}}""");
+
+        await Assert.That(seen).IsEquivalentTo(["s", "a", "m"], CollectionOrdering.Matching);
+        await Assert.That(answer).IsEqualTo("""{"context":{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"p"},"system":[{"text":"x"}],"messages":[{"role":"user","other":null}],"tools":{},"options":{"temperature":0}}}""");
+    }
+
+    [Test]
     public async Task Retry_Should_Be_Decided_By_The_Hook()
     {
         SessionRetryHook? seen = null;

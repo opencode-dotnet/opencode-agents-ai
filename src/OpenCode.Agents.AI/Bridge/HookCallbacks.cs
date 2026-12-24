@@ -20,6 +20,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         .. hooks.OnPermissionEvaluate is null ? Array.Empty<string>() : [BridgeProtocol.PermissionEvaluate],
         .. hooks.OnSessionModelRequest is null && providers.Count == 0 ? Array.Empty<string>() : [BridgeProtocol.SessionModelRequest],
         .. hooks.OnSessionPrompt is null ? Array.Empty<string>() : [BridgeProtocol.SessionPrompt],
+        .. hooks.OnSessionContext is null ? Array.Empty<string>() : [BridgeProtocol.SessionContext],
         .. hooks.OnSessionRetry is null ? Array.Empty<string>() : [BridgeProtocol.SessionRetry],
         .. IdleOf(hooks) is null ? Array.Empty<string>() : [BridgeProtocol.SessionIdle],
         .. StepOf(hooks) is null ? Array.Empty<string>() : [BridgeProtocol.SessionStep],
@@ -34,6 +35,7 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         BridgeProtocol.PermissionEvaluate => AskPermissionAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePermission)!, token),
         BridgeProtocol.SessionModelRequest => AskModelRequestAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeModelRequest)!, token),
         BridgeProtocol.SessionPrompt => AskPromptAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePrompt)!, token),
+        BridgeProtocol.SessionContext => AskContextAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeContext)!, token),
         BridgeProtocol.SessionRetry => AskRetryAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeRetry)!, token),
         BridgeProtocol.SessionIdle => AskIdleAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeIdle)!, token),
         BridgeProtocol.SessionStep => AskStepAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeStep)!, token),
@@ -163,6 +165,13 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         await RunAsync(hooks.OnSessionPrompt, prompt, token).ConfigureAwait(false);
         var files = prompt.Files?.Select(BridgePromptFile.From).ToList();
         return new HookAnswer { Prompt = new BridgePrompt(sent.SessionId, sent.MessageId, prompt.Text + added, files, prompt.Agents, prompt.Skills, prompt.Metadata, prompt.Delivery.Value) };
+    }
+
+    private async Task<HookAnswer> AskContextAsync(BridgeContext sent, CancellationToken token)
+    {
+        var context = new SessionContextHook { SessionId = sent.SessionId, Agent = sent.Agent, Model = sent.Model, System = sent.System, Messages = sent.Messages, Tools = sent.Tools, Options = sent.Options };
+        await RunAsync(hooks.OnSessionContext, context, token).ConfigureAwait(false);
+        return new HookAnswer { Context = sent }; // The hook has changed it in place.
     }
 
     private async Task<HookAnswer> AskRetryAsync(BridgeRetry sent, CancellationToken token)

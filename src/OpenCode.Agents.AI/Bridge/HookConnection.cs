@@ -238,7 +238,7 @@ internal sealed class HookConnection : IAsyncDisposable
         catch (Exception error)
         {
             _logger.HookFailed(error, hook.Name);
-            return new HookAnswer { Refuse = hook.Name switch { BridgeProtocol.ToolExecuteAfter => AfterText(hook), BridgeProtocol.SessionModelRequest => NotSentText, BridgeProtocol.SessionPrompt => NotTakenText, _ => FailedText } };
+            return new HookAnswer { Refuse = hook.Name switch { BridgeProtocol.ToolExecuteAfter => AfterText(hook), BridgeProtocol.SessionModelRequest or BridgeProtocol.SessionContext => NotSentText, BridgeProtocol.SessionPrompt => NotTakenText, _ => FailedText } };
         }
     }
 

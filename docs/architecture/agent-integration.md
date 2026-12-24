@@ -446,7 +446,7 @@ subagents, and only for the hooks that are set.
   `OnSessionIdle` and `OnSessionStep` refuse nothing: without an answer OpenCode goes on by itself, and after a crash the session is free.
 - **When the application is gone.** Without an open `next` for ten seconds the session and its subagents stay refused
   for exactly the things that the hooks were asked about: every tool for a hook of a tool or a permission, every
-  prompt for `OnSessionPrompt`, and every model request for `OnSessionModelRequest` or an own endpoint. In the ten seconds a hook that is asked waits. The
+  prompt for `OnSessionPrompt`, and every model request for `OnSessionModelRequest`, `OnSessionContext` or an own endpoint. In the ten seconds a hook that is asked waits. The
   refusal lasts until the server restarts, because a script, a command or a subagent of the old run can go on in the
   background, and nothing tells the bridge for sure that none does. A run whose hooks ask about the same things works
   there as usual, and the refusal comes back after it. The same holds after a run that could not stop its work.
@@ -487,6 +487,14 @@ What the hooks see:
   that does not exist and has the reason as its name. An exception in OpenCode's hook would reach the caller as "Server
   failed to handle the request", and end the turn of a model that prompts a subagent. OpenCode puts a line of its own
   before a subagent's first prompt.
+- `OnSessionContext` gets the request of a step as OpenCode has built it, and the model gets what the hook leaves. The bridge sends the JSON of it. OpenCode has an
+  image of the user as an object with methods, so that stays in the plugin, and the application gets a reference with its type; an image in a tool's
+  result is there with its bytes. OpenCode knows a tool again by its name, so the hook cannot rename one. It ignores a wrong part of the system prompt, and
+  a wrong message fails the run. Neither harms other sessions.
+- **What `OnSessionContext` does not get.** OpenCode asks other hooks before it compacts a conversation, writes a title or answers `generate`, and these requests carry
+  the original. That is OpenCode's own division, and the package keeps to it. `OnSessionModelRequest` is asked about all of them and can refuse by `Kind`. A
+  refused title changes nothing for the run. After a refused compaction the run fails with the hook's message, and each later run in the session tries to compact
+  first and fails the same way (tried on 2.6.7).
 - `OnSessionRetry` is asked for each failed request of a turn or a compaction, not for the title. It is not asked about a
   request that is too large, a certificate that fails, or OpenCode's last attempt.
 - `OnSessionIdle` is asked when a session has nothing more to do, not after a failure or an interruption. A message that
@@ -508,8 +516,7 @@ and a subagent, a session that the model creates and a fork have them too.
   reads and writes files; only `OnPermissionEvaluate` is asked for these. With the experimental `opencode_api` it can
   call OpenCode's own API, and with it change everything that a client can.
 - **In the background.** OpenCode puts what a command prints there into the session as a message, not as a result. A slow
-  command goes there by itself after two minutes. OpenCode's hook for the messages, `session.context`, is not in this
-  package yet.
+  command goes there by itself after two minutes. `OnToolExecuteAfter` does not get it, and `OnSessionContext` can only take it out of each request.
 - **Plugins and configuration.** One in the project, in a folder above it or in the user's configuration folder can switch
   the bridge off; a plugin with the same ID wins over the one from `AddAgentBridge()`. After a change there, and after the
   update of a plugin, OpenCode loads its plugins again and has no hooks for a moment: new calls wait, but a call or a

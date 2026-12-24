@@ -446,7 +446,7 @@ How to use hooks:
   logger, and the model gets a general text.
 - **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the session
   stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, with
-  `OnSessionPrompt` its prompts, or with `Providers` or `OnSessionModelRequest` every request to a model. Without the app,
+  `OnSessionPrompt` its prompts, or with `Providers`, `OnSessionModelRequest` or `OnSessionContext` every request to a model. Without the app,
   fork the session.
 
 #### Change or refuse a prompt
@@ -467,6 +467,30 @@ var hooks = new OpenCodeHooks
 
 Throw an `OpenCodeToolException` to refuse a prompt. Your own run then fails with its message. For a subagent, the model
 gets an error and goes on. A prompt has its files too: look at `Files` when they can have what must not go out.
+
+#### Change what the model reads in one step
+
+`Hooks.OnSessionContext` gets everything that the model is about to read: the system prompt, the conversation, the tools and the settings. A change holds
+for this one request, and OpenCode does not store it:
+
+```csharp
+var hooks = new OpenCodeHooks
+{
+    OnSessionContext = (context, _) =>
+    {
+        context.Options["temperature"] = 0;
+        context.System.Add(new System.Text.Json.Nodes.JsonObject { ["type"] = "text", ["text"] = $"It is {DateTime.Now:t}." });
+        return default;
+    },
+};
+```
+
+- **It does not keep a secret out for good.** The conversation still has the original, and so have the requests in which OpenCode writes a title or
+  compacts a long conversation; it does not ask this hook about those. Take a secret out before OpenCode stores it: with `OnSessionPrompt` from a
+  prompt, and with `OnToolExecuteAfter` from a tool's result.
+- **To refuse such a request,** throw in `OnSessionModelRequest` when its `Kind` is `title` or `compaction`. Without its compaction, a conversation that has
+  become too long cannot go on: the run fails, and so does every later run in that session.
+- **This is OpenCode's own JSON,** without a contract. It can change with every version, and the whole conversation goes to your app and back in each step.
 
 #### Keep the agent working
 

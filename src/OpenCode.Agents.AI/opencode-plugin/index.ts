@@ -20,9 +20,12 @@ const WITHHELD = "The tool ran, but its result is withheld because the applicati
 const FAILED = "The tool failed, and its error is withheld because the application did not answer."
 const REQUEST = "session.model.request"
 const PROMPT = "session.prompt"
+const CONTEXT = "session.context"
 const RETRY = "session.retry"
 const IDLE = "session.idle"
 const STEP = "session.step"
+/** Stands for an image or another file in what the application gets of a request. OpenCode has an object with methods there, so that stays here. */
+const ASSET = `${ID}-asset`
 /** The address of every provider that the bridge adds. Nothing answers there, so a session without the application reaches nobody. */
 const NOWHERE = "http://127.0.0.1:9/opencode-agents-ai-bridge"
 /** For a comparison: without the order of the fields, and without those that are not set. */
@@ -35,7 +38,7 @@ type Kind = (typeof KINDS)[number]
 const each = <T>(make: () => T): Record<Kind, T> => ({ provider: make(), agent: make(), skill: make(), mcp: make() })
 /** What hooks are asked about. After a crash the session stays refused for exactly that. A hook that only says how OpenCode goes on refuses nothing. */
 type Part = "tool" | "model" | "prompt"
-const partOf = (hook: string): Part | undefined => (hook === REQUEST ? "model" : hook === PROMPT ? "prompt" : [RETRY, IDLE, STEP].includes(hook) ? undefined : "tool")
+const partOf = (hook: string): Part | undefined => ([REQUEST, CONTEXT].includes(hook) ? "model" : hook === PROMPT ? "prompt" : [RETRY, IDLE, STEP].includes(hook) ? undefined : "tool")
 type Hook = { readonly id: string; readonly name: string; readonly content: Data; readonly settle: (answer: Data) => void }
 type Owner = {
   readonly id: string
@@ -610,6 +613,24 @@ export default {
       if (lines.length > 0) tool.description = [tool.description, ...(tool.description.includes(HEADING) ? [] : ["", HEADING]), ...lines].join("\n")
     }
     for (const name of ["context", "compaction", "generate"] as const) await host.session.hook(name, listSubagents as never)
+
+    // After the list of subagents, so that the application gets the whole request.
+    await host.session.hook("context", async (event) => {
+      const { sessionID, agent, model, system, messages, tools, options } = event
+      // A session that is refused without this hook is refused a moment later, in `model.request`.
+      if (!(await ownerOf(sessionID))?.hooks.has(CONTEXT)) return
+      const assets: unknown[] = []
+      const content = JSON.stringify({ sessionID, agent, model, system, messages, tools, options }, function (this: Data, name, value) {
+        const original = this[name]
+        const isAsset = original?.source && Object.getPrototypeOf(original) !== Object.prototype
+        return isAsset ? { [ASSET]: assets.push(original) - 1, mediaType: original.mediaType } : value
+      })
+      const answer = await ask(CONTEXT, sessionID, JSON.parse(content))
+      if (!answer) return
+      if (answer.refuse !== undefined) throw new Error(answer.refuse)
+      const changed = JSON.parse(JSON.stringify(answer.context), (_, value) => assets[value?.[ASSET]] ?? value)
+      Object.assign(event, { system: changed.system, messages: changed.messages, tools: changed.tools, options: changed.options })
+    })
 
     // The registrations stay when OpenCode loads the bridge again. The application's next call goes to the new copy, or its time runs out.
   },

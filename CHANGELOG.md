@@ -9,6 +9,7 @@ Each released version links straight to its GitHub Release tag.
   turn fails with an `InvalidOperationException`, and a subagent or a shell in the background gives a warning in the log
   beside the answer. Before, the run waited until it was cancelled.
 - `Hooks.OnSessionPrompt` can change or refuse a prompt before OpenCode stores it, also one that the model writes for a subagent.
+- `Hooks.OnSessionContext` can change what the model reads in one step: the system prompt, the conversation, the tools and the settings.
 - `Hooks.OnSessionRetry` decides whether OpenCode sends a failed request to a model again, and after which time.
 - `Hooks.OnSessionIdle` can send the agent back to work before it stops, within the same run. It is experimental, as in OpenCode.
 - `Hooks.OnSessionStep` can give the model a message before each step. It is experimental, as in OpenCode.

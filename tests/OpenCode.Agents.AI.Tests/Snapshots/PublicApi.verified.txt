@@ -46,6 +46,7 @@
     {
         public OpenCodeHooks() { }
         public System.Func<OpenCode.Agents.AI.PermissionEvaluateHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnPermissionEvaluate { get; set; }
+        public System.Func<OpenCode.Agents.AI.SessionContextHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionContext { get; set; }
         [System.Diagnostics.CodeAnalysis.Experimental("OPENCODE001", UrlFormat="https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/master/docs/guide/exp" +
             "erimental.md#opencode001")]
         public System.Func<OpenCode.Agents.AI.SessionIdleHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionIdle { get; set; }
@@ -90,6 +91,17 @@
         public required System.Collections.Generic.IReadOnlyList<string> Resources { get; init; }
         public required string SessionId { get; init; }
         public OpenCode.Sdk.Models.PermissionSourceTool? Source { get; init; }
+    }
+    public sealed class SessionContextHook
+    {
+        public SessionContextHook() { }
+        public required string Agent { get; init; }
+        public required System.Text.Json.Nodes.JsonArray Messages { get; init; }
+        public required OpenCode.Sdk.Models.ModelRef Model { get; init; }
+        public required System.Text.Json.Nodes.JsonObject Options { get; init; }
+        public required string SessionId { get; init; }
+        public required System.Text.Json.Nodes.JsonArray System { get; init; }
+        public required System.Text.Json.Nodes.JsonObject Tools { get; init; }
     }
     public sealed class SessionIdleBackground : System.IEquatable<OpenCode.Agents.AI.SessionIdleBackground>
     {

@@ -62,6 +62,17 @@ public sealed class OpenCodeHooks
     /// </remarks>
     public Func<SessionPromptHook, CancellationToken, ValueTask>? OnSessionPrompt { get; set; }
 
+    /// <summary>Gets or sets the hook before each step of the agent that gets everything the model is about to read. It can change it for this one request.</summary>
+    /// <remarks>
+    /// <para>
+    /// OpenCode stores nothing of the change. The next step has the original again, and so have the requests that compact the conversation or write its
+    /// title, for which this hook is not asked. To keep a secret out for good, take it out before OpenCode stores it: with <see cref="OnSessionPrompt"/>
+    /// from a prompt, and with <see cref="OnToolExecuteAfter"/> from a tool's result.
+    /// </para>
+    /// <para>An exception stops the request, and the run fails. The whole conversation goes to the application and back in every step.</para>
+    /// </remarks>
+    public Func<SessionContextHook, CancellationToken, ValueTask>? OnSessionContext { get; set; }
+
     /// <summary>Gets or sets the hook after a request to a model failed. It decides whether OpenCode tries again, and after which time.</summary>
     /// <remarks>
     /// OpenCode asks it also for an error after which it would give up, for example a token that has expired, and before each of up to ten

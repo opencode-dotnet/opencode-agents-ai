@@ -14,6 +14,7 @@ namespace OpenCode.Agents.AI.Bridge;
 [JsonSerializable(typeof(BridgePermission))]
 [JsonSerializable(typeof(BridgeModelRequest))]
 [JsonSerializable(typeof(BridgePrompt))]
+[JsonSerializable(typeof(BridgeContext))]
 [JsonSerializable(typeof(BridgeRetry))]
 [JsonSerializable(typeof(BridgeIdle))]
 [JsonSerializable(typeof(BridgeStep))]

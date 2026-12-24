@@ -131,21 +131,23 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
     }
 
     [Test]
-    [Arguments("a reason", "No token today.")]
-    [Arguments("an error", "The application's hook for this model request failed, so the request was not sent.")]
-    public async Task OnSessionModelRequest_Should_Stop_The_Request_When_It_Fails(string problem, string expected)
+    [MatrixDataSource]
+    public async Task A_Hook_For_A_Request_Should_Stop_It_When_It_Fails([Matrix("a reason", "an error")] string problem, [Matrix(true, false)] bool context)
     {
         using var client = fixture.Server.CreateClient();
         await using var endpoint = new ScriptedModel();
         await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks
         {
-            OnSessionModelRequest = (_, _) => problem == "a reason" ? throw new OpenCodeToolException("No token today.") : throw new InvalidOperationException("a secret"),
+            OnSessionModelRequest = context ? null : (_, _) => throw Problem(),
+            OnSessionContext = context ? (_, _) => throw Problem() : null,
         }, more: options => Use(options, "own-stopped", Provider(endpoint, "application-key")));
 
         var failure = await Assert.ThrowsAsync<Exception>(() => agent.RunAsync("Hello"));
 
-        await Assert.That(failure?.Message).Contains(expected);
-        await Assert.That(endpoint.Requests).IsEmpty();
+        await Assert.That(failure?.Message).Contains(problem == "a reason" ? "No token today." : "The application's hook for this model request failed, so the request was not sent.").And.DoesNotContain("a secret");
+        await Assert.That(endpoint.Requests.Any(request => request.Contains("\"tools\"", StringComparison.Ordinal))).IsFalse(); // OpenCode asks only one of the hooks about the title.
+
+        Exception Problem() => problem == "a reason" ? new OpenCodeToolException("No token today.") : new InvalidOperationException("a secret");
     }
 
     [Test]
@@ -172,13 +174,15 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
     }
 
     [Test]
-    public async Task After_A_Crash_The_Session_Should_Stay_Refused_Only_For_What_Its_Hook_Was_Asked()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task After_A_Crash_The_Session_Should_Stay_Refused_Only_For_What_Its_Hook_Was_Asked(bool context)
     {
         using var connection = new FaultyConnection { InnerHandler = new HttpClientHandler { MaxConnectionsPerServer = 100 } };
         using var client = FaultyConnection.Connect(connection, fixture.Server);
         using var healthy = fixture.Server.CreateClient();
         var directory = fixture.NewDirectory();
-        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnSessionModelRequest = (_, _) => default }, codeMode: true);
+        await using var agent = OpenCodeFixture.Agent(client, directory, context ? new() { OnSessionContext = (_, _) => default } : new() { OnSessionModelRequest = (_, _) => default }, codeMode: true);
         var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
         var late = $"await tools.write({{path: 'started.txt', content: 'x'}}); const end = Date.now() + 13000; while (Date.now() < end) {{ await fetch('{fixture.EmptyPage}') }} await tools.write({{path: 'late.txt', content: 'x'}}); return await tools.write({{path: 'end.txt', content: 'x'}})";
 
