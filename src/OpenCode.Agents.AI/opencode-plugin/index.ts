@@ -356,6 +356,8 @@ export default {
       const server = others.find((name) => prefixOf(name).startsWith(own) || (added.mcp.has(name) && own.startsWith(prefixOf(name))))
       return server ?? (await host.tool.list()).find((tool) => tool.id.toLowerCase().startsWith(own) && !isEnded(prefixOf(tool.options?.namespace ?? "")))?.id
     }
+    /** Whether it is there for this run. What the run has asked for is not enough: after a crash, somebody else can have added the same ID. */
+    const isFor = (owner: Owner | undefined, kind: Kind, id: string) => owner !== undefined && added[kind].get(id)?.owners.has(owner) === true
     /**
      * Whether an action uses something that the run of another session has added. The rules that allow it stay in the session of an earlier run, and a
      * fork has them too. They must not open what somebody else adds with the same ID.
@@ -364,7 +366,7 @@ export default {
       const fits = (pattern: string, text: string) => (pattern.endsWith("*") ? text.toLowerCase().startsWith(pattern.slice(0, -1).toLowerCase()) : text === pattern)
       const used = owned().filter(({ rules }) => Object.entries(rules).some(([name, resource]) => fits(name, action) && resources.some((item) => fits(resource, item))))
       const owner = used.length > 0 ? await ownerOf(sessionID) : undefined
-      return used.some(({ kind, id }) => !owner?.adds[kind].has(id))
+      return used.some(({ kind, id }) => !isFor(owner, kind, id))
     }
     /** Why a run cannot use here what it adds, or nothing. */
     const problemOf = async (owner: Owner, kind: Kind, id: string) => {
@@ -532,7 +534,7 @@ export default {
       if (event.status === "completed" && hidden.size > 0 && tool.replaceAll(".", "_") === "opencode_list_mcp_resources") {
         const owner = await ownerOf(sessionID)
         const { resources, templates } = (event.result.output ?? {}) as Data
-        const isSeen = ({ server }: Data) => !hidden.has(server) || owner?.adds.mcp.has(server)
+        const isSeen = ({ server }: Data) => !hidden.has(server) || isFor(owner, "mcp", server)
         // Another plugin can have put a tool of its own there.
         if (resources && templates) event.result = { output: { resources: resources.filter(isSeen), templates: templates.filter(isSeen) }, metadata: event.result.metadata }
       }
