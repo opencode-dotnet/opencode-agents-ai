@@ -51,4 +51,7 @@ internal static partial class Log
 
     [LoggerMessage(16, LogLevel.Warning, "The MCP server '{Server}' asks for input, and the run leaves that to other clients: the tool that it runs can belong to '{Server}' or to '{Other}', and another session uses '{Server}' at the same time. Rename one of the two servers, so that neither name begins like the other.")]
     public static partial void FormOriginUnclear(this ILogger logger, string server, string other);
+
+    [LoggerMessage(17, LogLevel.Warning, "The permission rule '{Rule}' does not hold for the application's function '{Function}'. For the function, write '*_{Name}'.")]
+    public static partial void RuleMissesFunction(this ILogger logger, string rule, string function, string name);
 }

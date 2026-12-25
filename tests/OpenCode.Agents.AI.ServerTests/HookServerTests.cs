@@ -298,7 +298,10 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
         await Assert.That(OpenCodeFixture.Results(response)).Contains("the application has a function of its own with this name").And.Contains("from my function");
         await Assert.That(asked).IsEquivalentTo(["edit"]);
-        await Assert.That(logger.Entries.Single().Message).StartsWith("'edit' of OpenCode was refused");
+        // The rule is meant for OpenCode's own tool, and the agent says that it does not hold for the function.
+        await Assert.That(logger.Entries).Count().IsEqualTo(2);
+        await Assert.That(logger.Entries[0].Message).StartsWith("The permission rule 'edit' does not hold for the application's function 'edit'.");
+        await Assert.That(logger.Entries[1].Message).StartsWith("'edit' of OpenCode was refused");
     }
 
     /// <summary>Nobody stops the tool before it runs, so the model must not read that it was refused: it would do the work again.</summary>

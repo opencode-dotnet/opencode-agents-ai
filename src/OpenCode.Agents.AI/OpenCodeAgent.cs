@@ -71,6 +71,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         _options = options;
         _tools = new AgentTools(options.Tools);
         _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<OpenCodeAgent>();
+        _tools.WarnAboutPlainNames(options.Permissions ?? [], _logger);
 #pragma warning disable OPENCODE001 // The SDK marks its client-hosted tools as experimental.
         ConnectTools = client.Experimental.ConnectClientMcp;
 #pragma warning restore OPENCODE001

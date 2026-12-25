@@ -253,6 +253,20 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     }
 
     [Test]
+    [Arguments("*=ask")]
+    [Arguments("*_get_weather=ask")]
+    [Arguments("get_weather=ask", "get_weather")]
+    [Arguments("get_weather=deny", "get_weather")]
+    [Arguments("get_*=ask", "get_*")]
+    public async Task Agent_Should_Warn_About_A_Rule_For_The_Plain_Name_Of_A_Function(string rule, string? named = null)
+    {
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Tools = [Weather()], Permissions = Rules(rule) }, loggerFactory: _logger);
+
+        (LogLevel, string)[] expected = named is null ? [] : [(LogLevel.Warning, $"The permission rule '{named}' does not hold for the application's function 'get_weather'. For the function, write '*_get_weather'.")];
+        await Assert.That(_logger.Entries).IsEquivalentTo(expected);
+    }
+
+    [Test]
     public async Task AsAIAgent_Should_Refuse_Two_Tools_With_The_Same_Name()
     {
         await Assert.That(() => _fake.Client.AsAIAgent(tools: [Weather(), AIFunctionFactory.Create(() => "", "Get weather")]))
