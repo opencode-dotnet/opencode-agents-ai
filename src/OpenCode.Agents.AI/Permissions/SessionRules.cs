@@ -9,8 +9,8 @@ namespace OpenCode.Agents.AI.Permissions;
 /// <summary>Puts the application's permission rules, and those that its functions need, into the session.</summary>
 internal static class SessionRules
 {
-    /// <summary>Returns the session with the rules that count for the run, or null when the application asks for none.</summary>
-    public static async Task<SessionInfo?> ApplyAsync(OpenCodeClient client, string sessionId, IReadOnlyList<PermissionRule>? wanted,
+    /// <summary>Returns the rules that count for the run and those of before, or null when the application asks for none.</summary>
+    public static async Task<AppliedRules?> ApplyAsync(OpenCodeClient client, string sessionId, IReadOnlyList<PermissionRule>? wanted,
         AgentTools tools, ILogger logger, CancellationToken cancellationToken)
     {
         if (wanted is not { Count: > 0 } && tools.Functions.Count == 0) { return null; }
@@ -19,20 +19,20 @@ internal static class SessionRules
         var existing = info.Permissions ?? [];
         var rules = tools.CompleteRules(sessionId, wanted is { Count: > 0 } ? Merge(existing, wanted, sessionId, tools) : existing, logger);
         if (wanted is { Count: > 0 }) { rules = WithoutRepetition(rules); }
-        if (tools.Answer is { } answer) { answer.HasRule = rules.Exists(rule => tools.IsAnswer(sessionId, rule.Action)); }
+        if (tools.Answer is { } answer) { answer.HasRule = rules.Contains(AgentTools.AnswerRule(sessionId, answer)); }
         if (!rules.SequenceEqual(existing))
         {
             await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules }, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        return info with { Permissions = rules };
+        return new AppliedRules(info with { Permissions = rules }, existing);
     }
 
     /// <summary>Takes back the rule that a run needed only for its answer.</summary>
-    public static async Task WithdrawAsync(SessionClient session, string action, CancellationToken cancellationToken)
+    public static async Task WithdrawAsync(SessionClient session, PermissionRule added, CancellationToken cancellationToken)
     {
         var rules = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session.Permissions ?? [];
-        await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules.Where(rule => rule.Action != action).ToList() }, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules.Where(rule => rule != added).ToList() }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Puts the application's rules at the end, where they win over the others, unless they are there already.</summary>

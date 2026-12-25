@@ -19,7 +19,7 @@ your machine or another one. This version is built for OpenCode 2.6.7 and was ch
 npm i -g @opencode/cli@2.6.7
 ```
 
-It needs OpenCode 2.6.0 or newer: on an older one, some features are missing without an error.
+It needs OpenCode 2.6.0 or newer. On an older one, every run fails and says so.
 
 The [OpenCode README](https://github.com/anomalyco/opencode#installation) lists the other ways to
 install it. Then connect a model once and start the server:
@@ -217,6 +217,14 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
 - **An MCP server belongs to a directory:** OpenCode runs it on its own machine, and every session in the same
   directory can use it, also after your run. A server with the same name is replaced, so give different servers
   different names.
+- **A server for one session only:** set `McpServersPerSession = true`. OpenCode then runs your servers while a run lasts, and only
+  its session and subagents can use them. This needs the bridge ([Rules, and hooks for each tool call](#rules-and-hooks-for-each-tool-call)). The
+  run fails when the directory has a server of that name, or of a similar one: `shop_eu` beside your `shop`. OpenCode does not ask before
+  such a server is used, also where your own configuration says that it should. If you want the question, add a rule with
+  `PermissionEffect.Ask` to `Permissions`, as in the example. During the run, everybody in
+  the directory can still start a server's prompts, which are commands in OpenCode, and attach its skills to a prompt. A session of an
+  earlier run with a server of the same name also gets the instructions of the new one. When nobody else may have any of this, give the
+  agent an OpenCode server of its own.
 - **When a server cannot start:** the run goes on without its tools and your logger gets a warning.
   `client.McpServers.ListMcpServersAsync` returns the reason. The next run does not try it again, unless
   you changed its configuration or restarted OpenCode.
@@ -255,12 +263,14 @@ var lead = client.AsAIAgent(new OpenCodeAgentOptions
   use `Path.Combine(AppContext.BaseDirectory, "skills")`.
 - **`Agents`** are the model's subagents when their `Mode` is `Subagent` or `All`. To use one for the whole session,
   name it in `Agent`. The permission rules of OpenCode's configuration hold for them too, and their own come after those.
-- **Only your session uses them,** with its subagents, and only while a run lasts. The model of another session does not
-  get to know them and cannot use them, unless that session has a rule of its own that allows everything, is a fork
-  of yours, or belongs to an earlier run that had a skill or an agent with the same ID.
+- **Only your session uses them,** with its subagents, and only while a run lasts. The model of another session cannot use
+  them. It gets to know them only when that session has a rule of its own that allows everything, is a fork of yours, or
+  belongs to an earlier run that had a skill or an agent with the same ID.
 - **Other people can see them.** While the run lasts, OpenCode's lists and its API show them with all they have to
-  everybody who works in the same directory, and a person can choose one by hand. So put no secret into `System` or a
-  skill. New sessions of other people start with the same agent as before, as long as they have one to start with.
+  everybody who works in the same directory, and a person can choose one by hand. A model that knows an agent's name can
+  start a new session with it (`opencode_session_create`). So put no secret into `System` or a
+  skill. New sessions of other people start with the same agent as before, as long as they have one to start with and
+  `default_agent` in OpenCode's configuration does not name one that only your app brings.
 - **A session keeps the name of its agent.** When a person goes on in a session with one of your agents, OpenCode says
   "Agent not found" until they choose another one. The run ends with the same error when such a session is moved to
   another directory.
@@ -309,6 +319,18 @@ var coder = client.AsAIAgent(new OpenCodeAgentOptions
 
   Ask for the provider first, as here. The hook also runs when a subagent uses another provider, which would get your
   token otherwise.
+- **When a request fails,** `Hooks.OnSessionRetry` decides whether OpenCode tries again. OpenCode asks it even after an
+  error that it would not repeat, for example an expired token. The next attempt asks `OnSessionModelRequest` again:
+
+  ```csharp
+  OnSessionRetry = (retry, _) =>
+  {
+      if (retry.Error.Status == 401 && retry.Attempt == 2) { retry.Decision = new SessionRetryDecision { Retry = true }; }
+      return default;
+  },
+  ```
+
+  `SessionRetryDecision.Stop` gives up at once. OpenCode's own limit stays: ten more attempts, or an hour without a network.
 - **`Package`** names the protocol of your endpoint. Under `@opencode/ai/providers/` it is `openai-compatible`,
   `openai`, `anthropic-compatible`, `anthropic`, `google` or `azure`, or one of these: `openai-compatible/responses`,
   `openai/chat`, `openai/responses`, `google/interactions`, `azure/chat`, `azure/responses`, `azure/messages`. With
@@ -358,7 +380,7 @@ returns no reply, the agent rejects the request and the run throws your exceptio
 ### Rules, and hooks for each tool call
 
 `Permissions` says what the agent may do at all. `Hooks` runs your code before a tool runs, after it, and when
-OpenCode decides a permission. This agent may only read, and it never sees a key that is in a file:
+OpenCode decides a permission. This agent may only read, and one text is replaced before the agent sees it:
 
 ```csharp
 using OpenCode.Sdk.Models;
@@ -398,7 +420,8 @@ What you can rely on:
 
 - Your hook is asked before a tool runs, after it, for a permission, and before each request to a model: in this
   session, in its subagents and in scripts, while your run lasts.
-- When your hook fails or your app is gone, this is refused, withheld or not sent.
+- When your hook fails or your app is gone, this is refused, withheld or not sent. Only `OnSessionRetry`,
+  `OnSessionIdle` and `OnSessionStep` refuse nothing: OpenCode then goes on by itself.
 - It is not asked in other sessions, in automations, or for what a command prints in the background.
 - It is not asked after the session was moved to a directory without the bridge. The run then ends with an error, but a
   tool can start and a request can go out before that.
@@ -425,8 +448,115 @@ How to use hooks:
 - **Throw to refuse.** The model reads the message of an `OpenCodeToolException`; any other exception goes to your
   logger, and the model gets a general text.
 - **Give the agent sessions of its own,** not one that people also use by hand. After a crash of your app, the session
-  stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, or
-  with `Providers` or `OnSessionModelRequest` every request to a model. Without the app, fork the session.
+  stays refused for exactly the things that your hooks were asked about, until the app runs there again: its tools, with
+  `OnSessionPrompt` its prompts, or with `Providers`, `OnSessionModelRequest` or `OnSessionContext` every request to a model. Without the app,
+  fork the session. The permission rules of your runs stay in the session, too. After a run with `McpServersPerSession` and a server `shop`, OpenCode
+  uses a person's own server `shop` there without asking, also where their rules say `ask`.
+
+#### Change or refuse a prompt
+
+`Hooks.OnSessionPrompt` runs before OpenCode stores a prompt: yours, one that the model writes for a subagent, or one of
+another client in the session. What it takes out is never stored, and no model reads it:
+
+```csharp
+var hooks = new OpenCodeHooks
+{
+    OnSessionPrompt = (prompt, _) =>
+    {
+        prompt.Text = System.Text.RegularExpressions.Regex.Replace(prompt.Text, "CUST-[0-9]+", "CUST-***");
+        return default;
+    },
+};
+```
+
+Throw an `OpenCodeToolException` to refuse a prompt. Your own run then fails with its message. For a subagent, the model
+gets an error and goes on. A prompt has its files too: look at `Files` when they can have what must not go out.
+
+#### Change what the model reads in one step
+
+`Hooks.OnSessionContext` gets everything that the model is about to read: the system prompt, the conversation, the tools and the settings. A change holds
+for this one request, and OpenCode does not store it:
+
+```csharp
+var hooks = new OpenCodeHooks
+{
+    OnSessionContext = (context, _) =>
+    {
+        context.Options["temperature"] = 0;
+        context.Tools.Remove("webfetch"); // The model does not know this tool then.
+        return default;
+    },
+};
+```
+
+- **It does not keep a secret out for good.** The conversation still has the original, and so have the requests in which OpenCode writes a title or
+  compacts a long conversation; it does not ask this hook about those. Take a secret out before OpenCode stores it: with `OnSessionPrompt` from a
+  prompt, and with `OnToolExecuteAfter` from a tool's result.
+- **To refuse such a request,** throw in `OnSessionModelRequest` when its `Kind` is `title` or `compaction`. Without its compaction, a conversation that has
+  become too long cannot go on: the run fails, and so does every later run in that session.
+- **Keep the beginning the same.** Providers keep the beginning of a request in a cache and charge less for it. When you change the system prompt, the tools or an
+  old message in another way in each step, for example with the time, you pay the full price for the whole conversation each time.
+- **This is OpenCode's own JSON,** without a contract. It can change with every version.
+- **The whole request goes to your app in each step,** and what you changed goes back. When you only want to add a message, use
+  [`OnSessionStep`](#tell-the-agent-something-while-it-works): it is asked in each step too, and the message then stays in the conversation.
+
+#### Keep the agent working
+
+The agent stops when it thinks that it is done. The plain way to send it back is a loop of runs:
+
+```csharp
+var response = await agent.RunAsync("Repair the failing tests.", session);
+for (var round = 0; round < 5 && await TestsFailAsync(); round++) { response = await agent.RunAsync("The tests still fail.", session); }
+```
+
+`Hooks.OnSessionIdle` does it inside one run, so you get one response. It needs the bridge, as all hooks do:
+
+```csharp
+var rounds = 0; // Set it back before the next run.
+#pragma warning disable OPENCODE001 // OpenCode marks this hook as experimental and can change it in every version.
+var hooks = new OpenCodeHooks
+{
+    OnSessionIdle = async (idle, token) =>
+    {
+        // Subagents stop too. One of this session that still works can change the result, and its report starts this session again.
+        if (idle.SessionId != session.SessionId || idle.Background.Any(work => work.Kind == "subagent" && work.SessionId == idle.SessionId)) { return; }
+        if (rounds++ < 5 && await TestsFailAsync())
+        {
+            await client.Sessions.GetSessionClient(idle.SessionId).AddSyntheticMessageAsync(new() { Text = "The tests still fail." }, cancellationToken: token);
+        }
+    },
+};
+#pragma warning restore OPENCODE001
+```
+
+**Always set a limit, as here.** OpenCode has none: after each message it asks again, and an agent that cannot do it works,
+and costs money, until you cancel the run.
+
+#### Tell the agent something while it works
+
+`Hooks.OnSessionStep` runs before each step and can give the model a message, also when no tool ran. The message stays in
+the session, so add one only when there is something new:
+
+```csharp
+var clock = System.Diagnostics.Stopwatch.StartNew();
+var told = false;
+#pragma warning disable OPENCODE001 // OpenCode marks this hook as experimental and can change it in every version.
+var hooks = new OpenCodeHooks
+{
+    OnSessionStep = (step, _) =>
+    {
+        // Subagents take steps too, and only the one that takes this step reads the message.
+        if (!told && step.SessionId == session.SessionId && clock.Elapsed > TimeSpan.FromMinutes(10))
+        {
+            told = true;
+            step.Messages.Add(new("Ten minutes are over. Finish what you have."));
+        }
+
+        return default;
+    },
+};
+#pragma warning restore OPENCODE001
+```
 
 ### Questions and forms
 
@@ -468,6 +598,10 @@ other request for input is cancelled and fails the run, except for the two below
   searches, put `"websearch": { "provider": "random" }` into OpenCode's configuration, or answer in the callback. The
   words of a search then go to a service outside.
 - **An MCP server's own form** is left to other clients, and the run waits for it.
+
+With the callback you get an MCP server's form while your run calls that server. OpenCode does not say whose call caused it, so do not
+use two servers of which one name begins like the other, such as `shop` and `shop_eu`: a run could then answer a form of
+somebody else, or leave its own to others.
 
 ### Show an image that a tool returned
 
@@ -515,10 +649,10 @@ If the server goes away, the SDK reconnects and the run goes on with the stored 
 failed attempts in a row (about 5 to 15 seconds after a drop) the run ends with an
 `InvalidOperationException`, and you can continue the session when the server is back. If the network
 fails without closing the connection, the SDK needs up to 45 seconds to notice. A managed OpenCode
-service resumes a turn that its restart interrupted. A plain `opencode serve` does not, and the run
-then waits until you cancel it. The same happens with a subagent or a shell in the background: when an
-OpenCode that runs on its own crashes and is started again, for example in a container, it lists that
-work as running for ever and the run does not end. So give each run a time limit there; cancelling works at once.
+service resumes a turn that its restart interrupted. A plain `opencode serve` does not: about 15 seconds
+after it is back, the run ends with an `InvalidOperationException`. When only a subagent or a shell in the
+background has died with it, you get the answer, and the log has a warning. For a script in the background nothing
+shows that it has died, so give each run a time limit when your server can restart by itself.
 When the server goes away exactly while the run waits for the answer to one of its own requests, for example at the end of
 a turn, the run does not go on: it ends with an `OpenCodeTransportException`, and you can continue the session.
 
@@ -559,6 +693,8 @@ activity. With no current activity or no input text, it adds no tags.
   middleware works.
 - Reconnect recovery cannot guarantee complete text or reasoning. A turn can continue while
   some output is missing.
+- When a model ends a text or its reasoning with something else than it streamed, the answer keeps what was streamed. The final text
+  is in the `RawRepresentation` of the update for `session.text.ended` or `session.reasoning.ended`.
 
 ## Build & Test Matrix
 

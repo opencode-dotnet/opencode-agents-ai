@@ -115,7 +115,9 @@ public sealed class FormResponderTests
     [Arguments("a script whose call OpenCode tells after the user has answered", false)]
     [Arguments("a script that calls another server", false)]
     [Arguments("a script whose call has ended", false)]
-    [Arguments("a tool of a server with a longer name", false)]
+    [Arguments("a tool that a longer name fits, too", true)]
+    [Arguments("a tool that a longer name fits, too, and another session calls the server", false)]
+    [Arguments("the tool of the longer name, and another session calls it", true)]
     [Arguments("a script in the background", true)]
     [Arguments("another server's tool", false)]
     [Arguments("a finished tool", false)]
@@ -132,7 +134,7 @@ public sealed class FormResponderTests
         if (caller != FakeOpenCode.SessionId) { _fake.AddSession(caller, caller == "ses_child" ? FakeOpenCode.SessionId : null); }
         if (running.StartsWith("a script in the background", StringComparison.Ordinal)) { _fake.Scripts(TurnEvents.CodeModeJob("job_1", FakeOpenCode.SessionId, started: 1)); }
         else { _fake.Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal) { [caller] = new SessionActive { Type = "busy" } }); }
-        var name = running switch { "another server's tool" => "my_docs2_ask", "a tool of a server with a longer name" => "my_docs_internal_ask", _ when running.StartsWith("a script", StringComparison.Ordinal) => "execute", _ => "my_docs_ask" };
+        var name = running switch { "another server's tool" => "my_docs2_ask", _ when running.Contains(" longer name", StringComparison.Ordinal) => "my_docs_internal_ask", _ when running.StartsWith("a script", StringComparison.Ordinal) => "execute", _ => "my_docs_ask" };
         _fake.McpStatuses([new McpServer { Name = "my docs", Status = new McpStatusConnected() }, new McpServer { Name = "my docs internal", Status = new McpStatusConnected() }]);
         var input = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var tool = running == "a script that calls another server" ? "my_docs_internal.ask" : "my_docs.ask";
@@ -144,8 +146,17 @@ public sealed class FormResponderTests
         var late = running.Contains(" tells ", StringComparison.Ordinal) || running.EndsWith("after the question", StringComparison.Ordinal);
         if (late) { _fake.Stored(caller, [TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c1", name, new SessionMessageToolStateRunning { Input = input, Metadata = input })])]); }
 
-        var form = TurnEvents.Form("frm_1", question: false, "global") with { Metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["server"] = JsonSerializer.SerializeToElement("my docs") } };
-        var responder = running == "no callback" ? _fake.Forms(onFormRequest: null) : Responder(Answer);
+        if (running.Contains("another session calls", StringComparison.Ordinal))
+        {
+            _fake.AddSession("ses_other", parentId: null);
+            _fake.Active(new Dictionary<string, SessionActive>(StringComparer.Ordinal) { [caller] = new SessionActive { Type = "busy" }, ["ses_other"] = new SessionActive { Type = "busy" } });
+            _fake.Stored("ses_other", [TurnEvents.StoredAssistant("a", [TurnEvents.StoredTool("c2", name, state)])]);
+        }
+
+        var server = running.StartsWith("the tool of the longer name", StringComparison.Ordinal) ? "my docs internal" : "my docs";
+        var form = TurnEvents.Form("frm_1", question: false, "global") with { Metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["server"] = JsonSerializer.SerializeToElement(server) } };
+        using var log = new RecordingLogger();
+        var responder = running == "no callback" ? _fake.Forms(onFormRequest: null) : Responder(Answer, log);
 
         // Only a request that does not throw gets the error as an answer from the SDK.
         var gone = new SessionNotFoundError { SessionId = FakeOpenCode.SessionId, Message = "gone" };
@@ -170,6 +181,7 @@ public sealed class FormResponderTests
         }
 
         await Assert.That(_asked.Count).IsEqualTo(answered ? 1 : 0);
+        await Assert.That(log.Entries.Count(entry => entry.Message.Contains("belong to 'my docs' or to 'my docs internal'", StringComparison.Ordinal))).IsEqualTo(running.EndsWith("too, and another session calls the server", StringComparison.Ordinal) ? 1 : 0);
         if (!answered) { await global.DidNotReceive().ReplyToFormAsync(Arg.Any<string>(), Arg.Any<SessionFormReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()); }
         await global.Received(answered ? 1 : 0).ReplyToFormAsync("frm_1", Answer,
             Arg.Is<OpenCodeRequestOptions>(options => options.ErrorBehavior == ErrorBehavior.NoThrow && options.Location!.Directory == Directory), Arg.Any<CancellationToken>());
@@ -188,5 +200,5 @@ public sealed class FormResponderTests
         await Assert.That(failure?.Status).IsEqualTo(500);
     }
 
-    private FormResponder Responder(SessionFormReplyRequest? reply) => _fake.Forms((form, _) => { _asked.Add(form.Id); return new(reply); });
+    private FormResponder Responder(SessionFormReplyRequest? reply, RecordingLogger? log = null) => _fake.Forms((form, _) => { _asked.Add(form.Id); return new(reply); }, log);
 }

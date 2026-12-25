@@ -74,6 +74,12 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
         if (FileSystem.Directory.Exists(_root)) { FileSystem.Directory.Delete(_root, recursive: true); }
     }
 
+    /// <summary>How many requests to the model wait for an answer that does not come.</summary>
+    internal int SilentRequests => _model.Silent;
+
+    /// <summary>One more server for a test that ends it. The next one goes on with its data.</summary>
+    internal Task<OpenCodeServer> StartAnotherAsync() => StartAsync(Program, "another", options => options);
+
     /// <summary>A new directory for one test.</summary>
     internal string NewDirectory() => FileSystem.Directory.CreateDirectory(FileSystem.Path.Combine(_root, "work", Guid.NewGuid().ToString("N"))).FullName;
 
@@ -148,6 +154,8 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cancellationToken));
         using var end = cancellationToken.Register(response.Dispose);
         while (await reader.ReadLineAsync(CancellationToken.None) is { } line) { events.Enqueue(line); }
+        // A response that is disposed of during a read fails the read or ends it.
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     /// <summary>The files of the servers that have a text, also those that a server holds open. A server locks its lock file and the index of its database, which has no content.</summary>

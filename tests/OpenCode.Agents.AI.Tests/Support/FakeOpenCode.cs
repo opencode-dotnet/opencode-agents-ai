@@ -33,6 +33,8 @@ internal sealed class FakeOpenCode
         Client.Permissions.Returns(Permissions);
         Permissions.ListRequestsAsync(Arg.Any<PermissionRequestListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(new PermissionRequestListResponse { Status = 200, Requests = [], Location = new LocationPublicRef { Directory = "test-directory" } });
+        Client.Server.Returns(Substitute.For<ServerClient>());
+        Version("2.6.7");
         McpServers = Substitute.For<McpServersClient>();
         Client.McpServers.Returns(McpServers);
         McpStatuses([]);
@@ -128,10 +130,10 @@ internal sealed class FakeOpenCode
     public PermissionResponder Responder(Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest, ILogger? logger = null) =>
         new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, Callback(logger));
 
-    public FormResponder Forms(Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? onFormRequest = null)
+    public FormResponder Forms(Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? onFormRequest = null, ILogger? logger = null)
     {
         var ownership = new SessionOwnership(Sessions, SessionId);
-        return new(Client, SessionId, ownership, new FormOrigin(Client, SessionId, ownership), onFormRequest, Callback(logger: null), NullLogger.Instance);
+        return new(Client, SessionId, ownership, new FormOrigin(Client, SessionId, ownership, logger ?? NullLogger.Instance), onFormRequest, Callback(logger: null), NullLogger.Instance);
     }
 
     public static FormDetail FormDetail(string id, string sessionId, IFormState state) => new() { Id = id, SessionId = sessionId, Title = "Which one?", Fields = [], State = state };
@@ -153,6 +155,11 @@ internal sealed class FakeOpenCode
             Status = 200,
             ResolvedLocation = new LocationPublicInfo { Directory = directory, Project = new LocationPublicInfoProject { Id = projectId, Directory = directory, Canonical = directory } },
         });
+
+    public void Version(string version) => Client.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+        .Returns(new ServerInfoResponse { Status = 200, ServerInfo = new ServerInfo { Version = version, Pid = 1, Urls = [], Paths = new ServerInfoPaths { Tmp = "" } } });
+
+    public void NoVersion(OpenCodeException error) => Client.Server.GetInfoAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<ServerInfoResponse>(error));
 
     public void McpStatuses(IReadOnlyList<McpServer> servers) =>
         McpServers.ListMcpServersAsync(Arg.Any<McpListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
@@ -269,6 +276,11 @@ internal sealed class FakeOpenCode
             .Returns(new SessionPermissionListResponse { Status = 200, Requests = requests });
 
 #pragma warning disable OPENCODE001 // ExperimentalClient.ListJobsAsync, its request and response arrange the job snapshot.
+    /// <summary>Asks again for every request.</summary>
+    public void Jobs(Func<IReadOnlyList<IJobInfo>> list) =>
+        Experimental.ListJobsAsync(Arg.Any<ExperimentalJobListRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new ExperimentalJobListResponse { Status = 200, Jobs = list() });
+
     public void Jobs(IReadOnlyList<IJobInfo> jobs, string? sessionId = null) =>
         Experimental.ListJobsAsync(Arg.Is<ExperimentalJobListRequest>(request => sessionId == null
             || (request.SessionId == sessionId && request.Descendants == true)), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())

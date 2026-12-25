@@ -435,7 +435,7 @@ public sealed class BackgroundJobsTests
             events.Writer.TryComplete();
             return [TurnEvents.SubagentJob("job", FakeOpenCode.SessionId, "child", 100, JobStatus.Cancelled)];
         });
-        await using var jobs = new BackgroundJobs(_fake.Client, Prompt, TimeSpan.Zero, CancellationToken.None);
+        await using var jobs = new BackgroundJobs(_fake.Client, Prompt, TimeSpan.Zero, TimeSpan.FromHours(1), NullLogger.Instance, CancellationToken.None);
         jobs.FollowJobs();
 
         var error = await WaitOutcomeAsync(jobs, Responder(), events.Reader, CancellationToken.None);
@@ -701,7 +701,7 @@ public sealed class BackgroundJobsTests
     /// <summary>With a grace that no test waits for.</summary>
     private BackgroundJobs Jobs(CancellationToken cancellationToken = default)
     {
-        var jobs = new BackgroundJobs(_fake.Client, Prompt, TimeSpan.FromHours(1), cancellationToken);
+        var jobs = new BackgroundJobs(_fake.Client, Prompt, TimeSpan.FromHours(1), TimeSpan.FromHours(1), NullLogger.Instance, cancellationToken);
         jobs.FollowJobs();
         return jobs;
     }

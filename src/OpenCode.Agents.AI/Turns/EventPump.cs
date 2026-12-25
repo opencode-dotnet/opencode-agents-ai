@@ -21,7 +21,8 @@ internal sealed class EventPump : IAsyncDisposable
     {
         _caller = cancellationToken;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _read = Task.WhenAll(ReadAsync(events), WatchAsync(events));
+        // The loops only fill the channel. Without the caller's context, .NET Framework does not copy it at each of their waits.
+        using (ExecutionContext.IsFlowSuppressed() ? null : (AsyncFlowControl?)ExecutionContext.SuppressFlow()) { _read = Task.WhenAll(ReadAsync(events), WatchAsync(events)); }
     }
 
     public static EventPump Start(EventsClient events, CancellationToken cancellationToken) => new(events, cancellationToken);

@@ -39,6 +39,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     /// <summary>How long a queued message may wait for its turn to start; OpenCode's own client waits as long.</summary>
     internal TimeSpan InboxGrace { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long the run's work may show no sign of life after the connection was lost.</summary>
+    internal TimeSpan LifeLimit { get; init; } = TimeSpan.FromSeconds(15);
+
     /// <summary>How long a server that is gone or stuck may hold a run that has to stop.</summary>
     internal TimeSpan StopLimit { get; init; } = TimeSpan.FromSeconds(10);
 
@@ -160,7 +163,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         finally
         {
             // After a crash the rule stays, and the next run of this kind takes it back.
-            if (answer.HasRule && session is OpenCodeAgentSession { SessionId: { } sessionId }) { await WithdrawAsync(sessionId, AgentTools.OfferedName(sessionId, answer.Name)).ConfigureAwait(false); }
+            if (answer.HasRule && session is OpenCodeAgentSession { SessionId: { } sessionId }) { await WithdrawAsync(sessionId, AgentTools.AnswerRule(sessionId, answer)).ConfigureAwait(false); }
         }
 
         yield return new AgentResponseUpdate(ChatRole.Assistant, answer.Json ?? throw answer.Missing()) { AgentId = Id, ResponseId = last?.ResponseId, MessageId = $"{last?.ResponseId}-answer", CreatedAt = last?.CreatedAt };
@@ -180,6 +183,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             throw new InvalidOperationException($"The provided session type '{session.GetType().Name}' is not compatible with this agent. Only sessions of type '{nameof(OpenCodeAgentSession)}' can be used by this agent.");
         }
 
+        await ServerVersion.CheckAsync(_client, _logger, cancellationToken).ConfigureAwait(false);
         var continues = typedSession.SessionId is not null;
         var sessionId = typedSession.SessionId ??= await CreateServerSessionAsync(cancellationToken).ConfigureAwait(false);
         var tags = new RunTags(activity);
@@ -197,19 +201,19 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
 
         await SwitchAsync(_client.Sessions.GetSessionClient(sessionId), cancellationToken).ConfigureAwait(false);
         await SetInstructionsAsync(sessionId, cancellationToken).ConfigureAwait(false);
-        await McpServerSetup.AddAsync(_client, sessionId, _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
+        await McpServerSetup.AddAsync(_client, sessionId, _options.McpServersPerSession ? null : _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
         var additions = await BridgeAdditions.FromAsync(_options, cancellationToken).ConfigureAwait(false);
-        var configured = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], functions, _logger, cancellationToken).ConfigureAwait(false);
-        var tools = await ToolConnection.OpenAsync(_client, functions, sessionId, configured, ConnectTools, PreviousRunLimit, _logger, cancellationToken).ConfigureAwait(false);
+        var applied = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], functions, _logger, cancellationToken).ConfigureAwait(false);
+        var tools = await OrRulesAsBeforeAsync(applied, () => ToolConnection.OpenAsync(_client, functions, sessionId, applied?.Session, ConnectTools, PreviousRunLimit, _logger, cancellationToken)).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
-        var hooks = await HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld")), additions, pump.Fail, _logger, cancellationToken).ConfigureAwait(false);
-        await using var hooksLifetime = hooks.ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
+        var answerRequest = functions.Answer?.Request(sessionId, AgentTools.UsesCodeMode(applied?.Session.Permissions ?? []), again);
         var promptId = $"msg_{Guid.NewGuid():N}";
-        var prompt = await SendAsync(sessionId, hooks, new SessionPromptRequest
+        var hooks = await OrRulesAsBeforeAsync(applied, () => HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld"), answerRequest is null ? null : (promptId, answerRequest)), additions, pump.Fail, _logger, cancellationToken)).ConfigureAwait(false);
+        await using var hooksLifetime = hooks.ConfigureAwait(false);
+        var prompt = await SendAsync(sessionId, applied, hooks, new SessionPromptRequest
         {
             Id = promptId,
-            Text = string.Join('\n', functions.Answer is { } answer ? texts.Append(answer.Request(sessionId, AgentTools.UsesCodeMode(configured?.Permissions ?? []), again)) : texts),
+            Text = string.Join('\n', answerRequest is null ? texts : texts.Append(answerRequest)),
             Files = files,
             Skills = hooks.Proof,
             Delivery = SessionInboxDelivery.Queue,
@@ -217,9 +221,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
         var callback = new CallerCallback(StopLimit, _logger);
         var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback, name => functions.IsAnswer(sessionId, name), name => functions.NameToDecideBy(sessionId, name, _logger));
-        var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership), _options.OnFormRequest, callback, _logger);
+        var forms = new FormResponder(_client, sessionId, ownership, new FormOrigin(_client, sessionId, ownership, _logger), _options.OnFormRequest, callback, _logger);
         var mapper = new TurnEventMapper(Id, promptId, name => functions.DisplayName(sessionId, name));
-        var jobs = new BackgroundJobs(_client, prompt, InboxGrace, cancellationToken);
+        var jobs = new BackgroundJobs(_client, prompt, InboxGrace, LifeLimit, _logger, cancellationToken);
         var reader = new TurnReader(prompt, mapper, permissions, forms, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, ownership, hooks, tags);
         try
         {
@@ -227,6 +231,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             await permissions.ReconcileAsync(cancellationToken).ConfigureAwait(false);
             await forms.ReconcileAsync(cancellationToken).ConfigureAwait(false);
+            // The bridge has started them before OpenCode took the prompt.
+            await McpServerSetup.CheckAsync(_client, sessionId, additions.McpServers.Keys, _logger, cancellationToken).ConfigureAwait(false);
             await foreach (var update in reader.ReadAsync(pump.Reader, cancellationToken).ConfigureAwait(false))
             {
                 yield return update;
@@ -240,16 +246,48 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         }
     }
 
-    private async Task WithdrawAsync(string sessionId, string action)
+    private async Task WithdrawAsync(string sessionId, PermissionRule added)
     {
         using var limit = new CancellationTokenSource(StopLimit);
         try
         {
-            await SessionRules.WithdrawAsync(_client.Sessions.GetSessionClient(sessionId), action, limit.Token).ConfigureAwait(false);
+            await SessionRules.WithdrawAsync(_client.Sessions.GetSessionClient(sessionId), added, limit.Token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is OpenCodeException or OperationCanceledException)
         {
-            _logger.AnswerRuleLeft(error, sessionId, action);
+            _logger.AnswerRuleLeft(error, sessionId, added.Action);
+        }
+    }
+
+    /// <summary>A step before the prompt. When it fails, the run leaves no rule.</summary>
+    private async Task<T> OrRulesAsBeforeAsync<T>(AppliedRules? applied, Func<Task<T>> step)
+    {
+        try
+        {
+            return await step().ConfigureAwait(false);
+        }
+        catch
+        {
+            await RestoreRulesAsync(applied).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Only for a run whose prompt OpenCode certainly does not have: otherwise the turn could go on without the application's rules. A rule for a
+    /// skill or an agent that stays would open somebody else's, whose ID was the reason for the refusal.
+    /// </summary>
+    private async Task RestoreRulesAsync(AppliedRules? applied)
+    {
+        if (applied is null || applied.Before.SequenceEqual(applied.Session.Permissions ?? [])) { return; }
+        using var limit = new CancellationTokenSource(StopLimit);
+        try
+        {
+            await _client.Sessions.GetSessionClient(applied.Session.Id).UpdateAsync(new SessionUpdateRequest { Permissions = applied.Before.ToList() }, cancellationToken: limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is OpenCodeException or OperationCanceledException)
+        {
+            _logger.RulesLeft(error, applied.Session.Id);
         }
     }
 
@@ -262,8 +300,10 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         if (stop.Failed) { hooks.RefuseFromNowOn(); }
     }
 
-    private async Task<RunPrompt> SendAsync(string sessionId, HookConnection hooks, SessionPromptRequest request, CancellationToken cancellationToken)
+    private async Task<RunPrompt> SendAsync(string sessionId, AppliedRules? applied, HookConnection hooks, SessionPromptRequest request, CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested) { await RestoreRulesAsync(applied).ConfigureAwait(false); }
+        cancellationToken.ThrowIfCancellationRequested();
         using var limit = new CancellationTokenSource();
         try
         {
@@ -281,14 +321,17 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             var admission = await sending.ConfigureAwait(false);
             return new RunPrompt(sessionId, request.Id.Value!, admission.Prompt.Time.Created); // The caller of this method sets the id.
         }
-        catch (OpenCodeApiException error) when (error.Error is InvalidRequestError { Field: "skills" })
+        catch (OpenCodeApiException error) when (error.Status < 500)
         {
-            // The only skill that a prompt names is the one of the bridge.
-            throw new InvalidOperationException(await hooks.ExplainRefusalAsync(cancellationToken).ConfigureAwait(false), error);
+            await RestoreRulesAsync(applied).ConfigureAwait(false);
+            if (error.Error is not InvalidRequestError { Field: "skills" }) { throw; }
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new InvalidOperationException(await hooks.ExplainRefusalAsync(error.Message, cancellationToken).ConfigureAwait(false), error);
         }
         catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException or OpenCodeApiException { Status: >= 500 })
         {
             // The server can have taken the prompt although its answer was lost, also behind a gateway. Its stored message then has the time.
+            // So the application's rules stay, too.
             await StopAsync(new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), delivered: false, [], hooks).ConfigureAwait(false); // As above.
             cancellationToken.ThrowIfCancellationRequested();
             throw;

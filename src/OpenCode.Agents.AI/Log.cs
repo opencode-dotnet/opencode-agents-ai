@@ -34,6 +34,21 @@ internal static partial class Log
     [LoggerMessage(10, LogLevel.Warning, "OpenCode asked whether it may search the web, and nobody answers that here, so the session '{Session}' goes on without the search. To allow searches, set \"websearch\": {{ \"provider\": \"random\" }} in OpenCode's configuration, or answer in OnFormRequest.")]
     public static partial void WebSearchNotAllowed(this ILogger logger, string session);
 
+    [LoggerMessage(11, LogLevel.Warning, "The OpenCode server was started again and does not go on with the {Kind} '{Job}' that the run had started in the background. The run does not wait for it.")]
+    public static partial void JobDied(this ILogger logger, string kind, string job);
+
+    [LoggerMessage(12, LogLevel.Error, "The hook '{Hook}' failed, so OpenCode went on as without it.")]
+    public static partial void HookIgnored(this ILogger logger, Exception error, string hook);
+
     [LoggerMessage(13, LogLevel.Warning, "'{Action}' of OpenCode {Outcome}, because the application's function '{Function}' has the same name and a callback could take one for the other. Give the function another name.")]
     public static partial void NameTaken(this ILogger logger, string action, string outcome, string function);
+
+    [LoggerMessage(14, LogLevel.Warning, "The version of OpenCode is '{Version}', so nobody knows whether it is new enough. This package needs {Oldest} or newer.")]
+    public static partial void VersionUnknown(this ILogger logger, string version, Version oldest);
+
+    [LoggerMessage(15, LogLevel.Warning, "The run ended before its prompt, and its permission rules could not be taken back from the session '{Session}'. They hold there until you remove them.")]
+    public static partial void RulesLeft(this ILogger logger, Exception error, string session);
+
+    [LoggerMessage(16, LogLevel.Warning, "The MCP server '{Server}' asks for input, and the run leaves that to other clients: the tool that it runs can belong to '{Server}' or to '{Other}', and another session uses '{Server}' at the same time. Rename one of the two servers, so that neither name begins like the other.")]
+    public static partial void FormOriginUnclear(this ILogger logger, string server, string other);
 }

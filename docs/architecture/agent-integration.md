@@ -13,7 +13,9 @@ newer text. Before 2.6.0 there is no `experimental.step`, the hook with which th
 something has changed (124 pass on 2.5.0 and 2.5.1). When somebody else then adds a skill or an agent with an ID of the
 application, the run goes on without an error. The application's agents are missing after OpenCode has loaded its
 plugins again, and its endpoint after a move to another directory. On 2.4.0 (99 pass), functions and an answer in a
-form fail with "status 404". Nothing checks the version yet.
+form fail with "status 404". So a run asks for the version first, and fails on an older one before it creates a session. It fails too when the server
+does not know the question: OpenCode before 2.4.0 answers "not found", and OpenCode 1 its web page. When a gateway refuses the question, or the version is
+that of a build from source, the run goes on with a warning in the log.
 
 ## Boundaries
 
@@ -236,6 +238,11 @@ Limits:
 
 - Two runs that call the same MCP server in the same directory at the same moment both get the form. The first
   answer counts.
+- **Two servers whose names begin alike.** The tool `shop_eu_order` can be `order` of the server `shop_eu` or `eu_order` of
+  `shop`, and OpenCode does not say which. A form of `shop_eu` counts as the run's, because the longest name is nearly
+  always the right one. A form of `shop` does so only when no other session in the directory calls something that fits
+  `shop`. Otherwise the run leaves it to other clients and logs a warning with both names. A script in the background of
+  another session is not seen.
 - Without a callback, and in an OpenCode workspace, which the API cannot name there, the run leaves an MCP
   server's form alone. It waits until somebody answers the form or the caller cancels. The CLI cancels it only
   on a server that it started itself.
@@ -283,7 +290,7 @@ move.
   path.
 
 An MCP server that an application adds belongs to a directory, because OpenCode's API adds one only there.
-An OpenCode plugin could limit its tools to a session; this package has none. This is a difference from Microsoft's
+With `McpServersPerSession` the bridge keeps it to one session: [MCP servers of one session](#mcp-servers-of-one-session). Without it, this is a difference from Microsoft's
 provider, approved on 2026-12-22, and it has consequences:
 
 - Every session in the directory can use the server. The run never removes it, because another session can be
@@ -306,7 +313,7 @@ OpenCode reads skills and custom agents from `.opencode/skills`, `.claude/skills
 and the user's configuration, and notices a change without a restart. An application that starts the server
 itself can also give them in the server's configuration. The options `Skills` and `Agents` add some for the
 agent's sessions only: [The application's skills and agents](#the-applications-skills-and-agents). An MCP server
-can serve skills too, also one from `McpServers`; that is from OpenCode's source and was not tried here.
+can serve skills too, also one from `McpServers`.
 
 ### What OpenCode can do beside a run
 
@@ -365,7 +372,7 @@ application's own:
 The permission callback and the hooks get the function's own name, because they decide by it. OpenCode, an MCP server or
 a plugin can have a tool or an action with the same name: everything that writes a file is an `edit`. A callback that
 allows its function would then allow that one, too. OpenCode's name for the function has the connection's name in it, so
-the run can tell them apart. It refuses the other one before anybody is asked, also in a hook, and logs a warning. Where
+the run can tell them apart, also from a tool whose name differs only in case. It refuses the other one before anybody is asked, also in a hook, and logs a warning. Where
 only `OnToolExecuteAfter` is set, the other one is over already, so its result or its error is withheld, and the model reads
 whether it ran or failed. A list
 of forbidden names for functions would not do: nobody knows the names of the MCP servers and plugins beforehand. Without
@@ -415,8 +422,8 @@ because another agent can have used the session in between. An agent without ins
 
 ## Hooks
 
-`OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after`, `permission.evaluate` and
-`session.model.request`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this
+`OpenCodeHooks` has OpenCode's plugin hooks `tool.execute.before`, `tool.execute.after`, `permission.evaluate`,
+`session.model.request`, `session.prompt`, `session.retry`, `session.experimental.idle` and `session.experimental.step`. They need a plugin inside the server, the bridge: `opencode-plugin/index.ts` in this
 package. There are two ways to load it:
 
 - **`AddAgentBridge()`** for a server that the application starts. It adds the plugin's folder beside the application to
@@ -440,10 +447,11 @@ subagents, and only for the hooks that are set.
   until its `answer` has arrived. `next` names the hooks that have arrived already, so a lost response brings a hook
   again and no callback runs twice.
 - **No answer means no.** A callback that throws, is cancelled, or gives an input without a value or an unknown effect refuses the call,
-  withholds the result, denies the permission or stops the model request, which fails the run.
+  withholds the result, denies the permission, refuses the prompt or stops the model request, which fails the run. `OnSessionRetry`,
+  `OnSessionIdle` and `OnSessionStep` refuse nothing: without an answer OpenCode goes on by itself, and after a crash the session is free.
 - **When the application is gone.** Without an open `next` for ten seconds the session and its subagents stay refused
-  for exactly the things that the hooks were asked about: every tool for a hook of a tool or a permission, and every
-  model request for `OnSessionModelRequest` or an own endpoint. In the ten seconds a hook that is asked waits. The
+  for exactly the things that the hooks were asked about: every tool for a hook of a tool or a permission, every
+  prompt for `OnSessionPrompt`, and every model request for `OnSessionModelRequest`, `OnSessionContext` or an own endpoint. In the ten seconds a hook that is asked waits. The
   refusal lasts until the server restarts, because a script, a command or a subagent of the old run can go on in the
   background, and nothing tells the bridge for sure that none does. A run whose hooks ask about the same things works
   there as usual, and the refusal comes back after it. The same holds after a run that could not stop its work.
@@ -451,6 +459,9 @@ subagents, and only for the hooks that are set.
     the session itself does not even answer a plain question.
   - A break that ends in time is no crash: when the run can still stop its work, it releases the session.
   - So an application gives its agent sessions of its own, not one that people also use by hand.
+- **The nearest application with the hook answers.** The bridge looks from the session upwards. A registration without the
+  hook, or one whose application is gone, does not hide the one of a session above. What a gone one still refuses is
+  refused first.
 - **In every directory.** OpenCode loads a plugin once for each directory. The bridge keeps its registrations for the
   whole server process, so a copy in another directory knows them, also after the plugin was loaded again. The model,
   another session, another client or a person can move the session, also together with its parent. The run then looks
@@ -479,6 +490,30 @@ What the hooks see:
   writes the output of a shell command also to a file on the server, which no hook changes.
 - A script gets the cause of a failed call and the model the tool's own message. The hook gets the one that is used.
 - `OnPermissionEvaluate` is not asked when a rule denies the action already.
+- `OnSessionPrompt` gets a prompt before OpenCode stores it. It does not see what the package adds to the run's own one: the
+  skill that proves the bridge, and the request for the answer of `RunAsync<T>`. The bridge refuses a prompt by a skill
+  that does not exist. Its name is the reason and a random part, so that no real skill can have it. An exception in OpenCode's hook would reach the caller as "Server
+  failed to handle the request", and end the turn of a model that prompts a subagent. OpenCode puts a line of its own
+  before a subagent's first prompt.
+- `OnSessionContext` gets the request of a step as OpenCode has built it, and the model gets what the hook leaves. The bridge sends the JSON of it and gets
+  back only those of the four parts whose text the hook has changed; a part that is missing in the answer stays as OpenCode has it. OpenCode has an
+  image of the user as an object with methods, so that stays in the plugin, and the application gets a reference with its type; an image in a tool's
+  result is there with its bytes. The hook cannot rename a tool: OpenCode knows one again by
+  the object of its definition or by its name. The bridge puts the changes into the same objects, so that a tool stays which another plugin has renamed. It ignores a wrong part of the system prompt, and
+  a wrong message fails the run. Neither harms other sessions.
+- **What `OnSessionContext` does not get.** OpenCode asks other hooks before it compacts a conversation, writes a title or answers `generate`, and these requests carry
+  the original. That is OpenCode's own division, and the package keeps to it. `OnSessionModelRequest` is asked about all of them and can refuse by `Kind`. A
+  refused title changes nothing for the run. After a refused compaction the run fails with the hook's message, and each later run in the session tries to compact
+  first and fails the same way (tried on 2.6.7).
+- `OnSessionRetry` is asked for each failed request of a turn or a compaction, not for the title. It is not asked about a
+  request that is too large, a certificate that fails, or OpenCode's last attempt.
+- `OnSessionIdle` is asked when a session has nothing more to do, not after a failure or an interruption. A message that
+  it adds belongs to the same run, and `RunAsync<T>` returns the last answer. OpenCode has no limit for this, and each
+  message sets the step counter of the agent back; its own goal plugin stops after 50 rounds, or after three without progress.
+- `OnSessionStep` is asked before each step, and once more when OpenCode has compacted the session inside a step. Its
+  messages go into the history, before the prompt that the step delivers, and are no part of the response.
+- OpenCode accepts the name of a hook that it does not know without an error, and never calls it. So when a later version
+  renames an experimental hook, the run does not fail, and only the server tests with that version show it.
 
 Limits. OpenCode promises no protection by hooks, and its `SECURITY.md` calls the permission rules no isolation
 either. The README says what an application can rely on. Rules hold more than hooks: OpenCode enforces them itself,
@@ -491,8 +526,7 @@ and a subagent, a session that the model creates and a fork have them too.
   reads and writes files; only `OnPermissionEvaluate` is asked for these. With the experimental `opencode_api` it can
   call OpenCode's own API, and with it change everything that a client can.
 - **In the background.** OpenCode puts what a command prints there into the session as a message, not as a result. A slow
-  command goes there by itself after two minutes. OpenCode's hook for the messages, `session.context`, is not in this
-  package yet.
+  command goes there by itself after two minutes. `OnToolExecuteAfter` does not get it, and `OnSessionContext` can only take it out of each request.
 - **Plugins and configuration.** One in the project, in a folder above it or in the user's configuration folder can switch
   the bridge off; a plugin with the same ID wins over the one from `AddAgentBridge()`. After a change there, and after the
   update of a plugin, OpenCode loads its plugins again and has no hooks for a moment: new calls wait, but a call or a
@@ -521,7 +555,8 @@ endpoint repeats the key in it. Then `OnSessionModelRequest` runs, if it is set.
   comparison, within one request.
 - **No key of the server goes to the application's address.** The bridge's provider says `apiKey: false`, because some
   of OpenCode's packages take a key from the environment otherwise. It has an integration ID of its own, because
-  OpenCode attaches a login that has the provider's ID. And only a closed list of packages is allowed, the ones for
+  OpenCode attaches a login that has the provider's ID. That ID is new in each server process: OpenCode stores a login under
+  any name, so somebody could have stored one under a fixed ID. And only a closed list of packages is allowed, the ones for
   OpenAI, Anthropic, Google, Azure and compatible endpoints: another package, or one that OpenCode adds later, can use
   a login in its own way, as `amazon-bedrock` and `google-vertex` do. For these, the way is a provider in the server's
   configuration, with `OnSessionModelRequest`. A hook that gives such a provider another address sends the server's
@@ -536,8 +571,7 @@ endpoint repeats the key in it. Then `OnSessionModelRequest` runs, if it is set.
 - **Another run with the same ID** may use another address and another key, because each session gets its own. With
   another package or other models it fails while the first run lasts, because OpenCode has one list for the directory.
 - **After the run,** and about ten seconds after a crash of the application, the provider is gone, and OpenCode tells a
-  session that names it that the model is not available. In another directory to which the session was moved, it stays
-  without address and key.
+  session that names it that the model is not available. The same holds in another directory to which the session was moved.
 - **The key's header** is the one of the package: `Authorization: Bearer` for `openai-compatible` and `openai`,
   `x-api-key` for `anthropic-compatible`, `anthropic` and `azure/messages`, `x-goog-api-key` for `google`, and
   `api-key` for the rest of `azure`. A server test compares it with what OpenCode sends for a provider of its
@@ -560,20 +594,21 @@ OpenCode has one list of skills and one of agents for a directory. So the bridge
 - **Rules.** Every agent of the directory gets a rule that denies the application's skills and subagents, and the
   run's session gets one that allows them. A subagent has the rules of its session too. OpenCode leaves a denied skill
   out of the list that the model reads, and refuses a call by name. As all rules of the package, the session's stay in
-  it. There are three exceptions while the run lasts. A session with a rule of its own to allow everything, or all
-  skills, can use them, because its rule comes after the agent's. So can a fork of the run's session, because OpenCode
-  copies the rules, and the session of an earlier run that had a skill or an agent of the same ID, because its rules stay in it.
+  it. So the model of another session can get to know them while the run lasts, but not use them, when that session has a rule of its own to allow
+  everything, is a fork of the run's session, or belongs to an earlier run that had one of the same ID. The bridge refuses each use by a session that does
+  not belong to the run. It looks at the session only when an action names something that a run has added; without that it answers at once.
 - **The list of subagents.** OpenCode writes the subagents into the description of its tool `subagent`, and looks only at
   the agent's rules for that. So the bridge adds the lines for the run's session itself, in OpenCode's own form: no
   `Primary` and no `Hidden` one, and OpenCode's sentence when there is no `Description`.
 - **New sessions.** Without `default_agent` and without `build`, OpenCode starts a session with the first agent of its
   list that a person can select. The application's agents stand at the end of the list, so that this stays the same
-  one. Only where no other agent can be selected, and OpenCode has none to start with, it takes the application's.
+  one. Only where no other agent can be selected, and OpenCode has none to start with, it takes the application's. It
+  also does when `default_agent` names an agent that only the application brings.
 - **What stays visible.** OpenCode's API and its lists show the skills and agents to everybody in the directory, with
-  `System` and the skill's text, and a person can choose one by hand. OpenCode has no place for something that only
+  `System` and the skill's text, and a person can choose one by hand. So can a model that knows an agent's name, for a new
+  session: `opencode_session_create` does not ask the rules for subagents. OpenCode has no place for something that only
   one session can see. They are gone when the run has ended, and about ten seconds after a crash of the application.
-  In another directory to which the session was moved, they stay until the next run that uses the bridge there, or
-  until the server restarts, with the rules and at the same place in the list.
+  The same holds in another directory to which the session was moved.
 
 What an application can expect of them:
 
@@ -584,7 +619,9 @@ What an application can expect of them:
   others too. On Windows, OpenCode's rules ignore upper and lower case. So two IDs that differ only in that count as
   the same one, on every system.
 - **A taken ID.** When the directory has a skill or an agent of that ID, the run fails before the prompt and names it. The
-  same holds for one that the policy forbids. The bridge asks again before each step, and compares what OpenCode has with
+  session then has the rules of before the run, because the application's would open the other one. The
+  same holds for one that the policy forbids. When only the answer to the prompt is lost, the run's rules stay: OpenCode can have the prompt, and its
+  turn must not go on without them. The bridge asks again before each step, and compares what OpenCode has with
   what it has added. So when somebody adds a skill or an agent of that ID during the run, theirs counts from then on, and
   the run fails. Two runs in one directory can use the same ID at the same time only
   with the same content.
@@ -604,6 +641,27 @@ What an application can expect of them:
 - **When OpenCode loads its plugins again** during a run, the session's agent and the providers are there at once. The
   skills and the subagents are back with the run's next step, when the bridge can put its rules behind the
   configuration again.
+
+## MCP servers of one session
+
+With `McpServersPerSession` the bridge adds the servers as it adds skills and agents. As there, a session with rules that allow them can get to know the
+names and descriptions of their tools and the instructions of the servers, but not use them.
+
+- **What is denied to others:** a server's tools, its resources, events and skills. The instructions go with the tools: a session that sees a tool gets them, too. OpenCode checks a list of all
+  resources as one, so a rule would refuse others the whole list; the bridge takes the server's rows out of the result. It also withholds a resource
+  and a list of events that somebody has allowed before the server was there, because OpenCode does not ask again. The rules come
+  before the server starts and go after it has ended, also after a crash of the application.
+- **The user's rules.** The rules that allow a server are the session's, which come after those of the agent. So OpenCode does not ask before a tool of
+  the server runs, a resource is read or a skill is loaded, also when its configuration says `ask` for everything. The application's own `Permissions` come
+  later still: with `Ask` for `shop_*`, OpenCode asks again before each tool of `shop` (tried on 2.6.7). The rules stay in the session after the run, also when it has failed because the name was
+  taken. So in that session OpenCode does not ask before it uses the user's own server of that name either.
+- **What stays visible:** the server's name and state, and its prompts as commands. OpenCode checks no permission for a command, and a plugin
+  cannot remove one. So another session can start it during the run, and its text comes from the application's server. In the same way a person or another client
+  can attach one of the server's skills to a prompt by its ID. No model does that by itself.
+- **Names.** The rule for the tools of `shop` is `shop_*`. So the run fails when that would hold for the tools of somebody else, for example those of
+  a server `shop_eu`. Your `shop_eu` beside a server `shop` works, unless that one has a tool such as `eu_pay`. The bridge asks again before each step.
+- **When OpenCode loads its plugins again** during a run, the server ends and starts anew with the run's next step. OpenCode has read the list of
+  tools before that, so in this one step the model does not have the server's tools: a call fails with "No tool named", and the next step has them.
 
 ## An answer in a form
 
@@ -629,7 +687,7 @@ tool, `structured_output`, and this package does the same with a function of the
 - **Nobody else is asked.** The function is no tool of the application. No permission callback and no hook is asked
   about it, except for the script that calls it. Only a call of the run's own session counts; a subagent gets an
   error.
-- **A session that denies everything** gets a rule that allows exactly this function, and the run takes it back at its
+- **A session that denies everything** gets a rule that allows exactly this function, and the run takes back this one rule at its
   end. After a crash the rule stays until the next run of this kind in the session. It names a function that no other
   session has.
 
@@ -693,19 +751,26 @@ Limit: subagents whose job events were lost. A subagent whose job started and en
 known, and neither is a subagent that such a subagent started. The run does not wait when one of them works
 again after its report.
 
-Limit: a turn that a server restart interrupted. A managed OpenCode service resumes it, while a plain
-`opencode serve` never does, and the run cannot see which one it talks to. An idle session proves
-nothing either: a restarted service accepts requests before it resumes the turn. In five kills of a
-service it answered 20 to 31 times that the session was idle, and resumed the turn 116 to 231
-milliseconds after its first answer. The run therefore waits for the end of an open turn, and with a
-plain server it lasts until the caller cancels it.
+**Work that died with the server.** A managed OpenCode service resumes its work after a restart. A plain
+`opencode serve` never does, but lists the jobs as `running` and sends no event for them. The run cannot see
+which one it talks to, and an idle session proves nothing at first: a service resumed a turn 116 to 231
+milliseconds after its first answer, and subagents after up to 2.8 seconds. So after every reconnect the run
+looks for signs of life, once a second and 15 times:
 
-Limit: a job in the background whose server crashed. After its restart a plain `opencode serve` lists the
-subagent or the shell as `running` for ever and sends no event for it, so the run does not end until the
-caller cancels it; then it ends at once. This needs an OpenCode that runs on its own and is started again: a server
-that the application started itself does not come back, and the run fails. The CLI does not wait there,
-because its event stream does not connect again and it fails at once
-([issue 44](https://github.com/opencode-dotnet/opencode-agents-ai/issues/44)).
+- The session's turn and a subagent live when their session is active, a shell when OpenCode lists it in the
+  directory of its session. One sign is enough. A turn that waits for a permission or for the next try of a model
+  request is active, too, so a user who answers slowly does not lose the run.
+- A turn without a sign fails the run, also when the prompt still waits in the queue. The caller can continue
+  the session with a new run.
+- A job without a sign gives a warning in the log, and the run ends without it. One that OpenCode does not list
+  any more has ended regularly.
+- When one of these requests fails, the search begins again. A server that starts refuses requests at first. When
+  one of them fails for ever, the run waits until the caller cancels: it cannot know whether its work lives.
+
+The CLI has no such case: its event stream does not connect again, so it fails at once.
+
+Limit: a script, an image and a video show no sign of life. The run waits for one that died until the caller cancels.
+And a service that needs more than 15 seconds to go on counts as dead.
 
 Limit: a server that goes away during one of the run's own requests. That request fails, and the run ends with its
 `OpenCodeTransportException`. Waiting for the reconnect instead is not safe: when only the request failed, the
@@ -742,7 +807,7 @@ moves") says when to do it again. Paths are below `packages/`; the CLI is
 | Behaviour | Source | Here |
 |---|---|---|
 | The agent, then the model, are selected before each prompt | CLI 241–242 | Same |
-| MCP servers are added at the same time and never removed | `cli/src/acp/sessions.ts` 164–184 | Same, with a warning for one that is not usable |
+| MCP servers are added at the same time and never removed | `cli/src/acp/sessions.ts` 164–184 | Same, with a warning for one that is not usable. With `McpServersPerSession` they end with the run |
 | A session belongs to the run when its parents lead to it | CLI 89–100 | Same; a failed lookup is not remembered |
 | Requests and forms are answered before events are filtered by session | CLI 158–181 | Same |
 | Pending requests and forms are read after the prompt is admitted | CLI 254–265 | Same |

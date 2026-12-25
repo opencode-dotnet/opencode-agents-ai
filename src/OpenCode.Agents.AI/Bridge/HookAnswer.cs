@@ -24,4 +24,12 @@ internal sealed record HookAnswer
     public string? BaseUrl { get; init; }
 
     public IReadOnlyDictionary<string, string>? Headers { get; init; }
+
+    public BridgePrompt? Prompt { get; init; }
+
+    public BridgeContextChanges? Context { get; init; }
+
+    public BridgeRetryDecision? Decision { get; init; }
+
+    public IEnumerable<SessionStepMessage>? Messages { get; init; }
 }

@@ -1,3 +1,4 @@
+GET /api/info 200	{"version":"2.6.7","pid":1,"hostname":"server","urls":["http://127.0.0.1:1"],"paths":{"tmp":"/work/tmp"},"capabilities":{"persistentPty":true}}
 POST /api/session 200	{"data":{"id":"ses_d56386e53ffeI6ODSZI4eOXtTP","projectID":"1cf1c24f5e90a75fed7ad6b46f79b8596b5d12ca","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1798144758195,"updated":1798144758195},"location":{"directory":"/work"}}}
 event	{"id":"evt_2a9c791b8001FMmql1FKH0taEC","type":"server.connected","data":{"stream":"0cd6b04c-bb9c-4fc6-b111-09f714c2220f"}}
 event	{"id":"evt_2a9c791cb001R4QbDvhr3xzRNI","created":1798144758219,"type":"session.permissions","data":{"sessionID":"ses_d56386e53ffeI6ODSZI4eOXtTP","permissions":[{"action":"execute","resource":"*","effect":"deny"}]},"durable":{"aggregateID":"ses_d56386e53ffeI6ODSZI4eOXtTP","seq":1,"version":1}}

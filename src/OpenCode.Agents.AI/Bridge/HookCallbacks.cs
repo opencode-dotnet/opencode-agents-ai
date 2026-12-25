@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace OpenCode.Agents.AI.Bridge;
 
@@ -9,7 +10,8 @@ namespace OpenCode.Agents.AI.Bridge;
 /// <param name="offeredName">Gives the name that OpenCode uses for the application's own name of a function.</param>
 /// <param name="isAnswer">Whether this is the package's own function that takes the run's answer. The application's hooks are not asked about it.</param>
 /// <param name="displayNameAfter">The same as <paramref name="displayName"/> for a call that is over, and whether it failed.</param>
-internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null, Func<string, bool, string>? displayNameAfter = null)
+/// <param name="answerRequest">What the package adds to the run's prompt when the answer has a form, and the ID of that prompt. The application's hook does not see it.</param>
+internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null, Func<string, bool, string>? displayNameAfter = null, (string PromptId, string Text)? answerRequest = null)
 {
     /// <summary>The bridge asks only for the hooks that the application has set, and for an endpoint's address and key.</summary>
     public IReadOnlyList<string> Names { get; } =
@@ -18,6 +20,11 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         .. hooks.OnToolExecuteAfter is null ? Array.Empty<string>() : [BridgeProtocol.ToolExecuteAfter],
         .. hooks.OnPermissionEvaluate is null ? Array.Empty<string>() : [BridgeProtocol.PermissionEvaluate],
         .. hooks.OnSessionModelRequest is null && providers.Count == 0 ? Array.Empty<string>() : [BridgeProtocol.SessionModelRequest],
+        .. hooks.OnSessionPrompt is null ? Array.Empty<string>() : [BridgeProtocol.SessionPrompt],
+        .. hooks.OnSessionContext is null ? Array.Empty<string>() : [BridgeProtocol.SessionContext],
+        .. hooks.OnSessionRetry is null ? Array.Empty<string>() : [BridgeProtocol.SessionRetry],
+        .. IdleOf(hooks) is null ? Array.Empty<string>() : [BridgeProtocol.SessionIdle],
+        .. StepOf(hooks) is null ? Array.Empty<string>() : [BridgeProtocol.SessionStep],
     ];
 
     /// <summary>Returns what the hook changed. Its exception is the caller's to handle.</summary>
@@ -28,8 +35,18 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         BridgeProtocol.ToolExecuteAfter => AskAfterAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeToolCall)!, token),
         BridgeProtocol.PermissionEvaluate => AskPermissionAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePermission)!, token),
         BridgeProtocol.SessionModelRequest => AskModelRequestAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeModelRequest)!, token),
+        BridgeProtocol.SessionPrompt => AskPromptAsync(hook.Content.Deserialize(BridgeJson.Default.BridgePrompt)!, token),
+        BridgeProtocol.SessionContext => AskContextAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeContext)!, token),
+        BridgeProtocol.SessionRetry => AskRetryAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeRetry)!, token),
+        BridgeProtocol.SessionIdle => AskIdleAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeIdle)!, token),
+        BridgeProtocol.SessionStep => AskStepAsync(hook.Content.Deserialize(BridgeJson.Default.BridgeStep)!, token),
         _ => throw new InvalidOperationException($"The bridge asks for the hook '{hook.Name}', which this package does not know."),
     };
+
+#pragma warning disable OPENCODE001 // This package marks these hooks as experimental, because OpenCode does.
+    private static Func<SessionIdleHook, CancellationToken, ValueTask>? IdleOf(OpenCodeHooks hooks) => hooks.OnSessionIdle;
+    private static Func<SessionStepHook, CancellationToken, ValueTask>? StepOf(OpenCodeHooks hooks) => hooks.OnSessionStep;
+#pragma warning restore OPENCODE001
 
     /// <summary>Also a callback that blocks its thread does not hold up the end of the run.</summary>
     private static Task RunAsync<THook>(Func<THook, CancellationToken, ValueTask>? callback, THook hook, CancellationToken token) =>
@@ -128,5 +145,66 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
         if (hooks.OnSessionModelRequest is not null) { await RunAsync(hooks.OnSessionModelRequest, request, token).ConfigureAwait(false); }
         if (hasAddress && request.BaseUrl is null) { throw new InvalidOperationException($"The hook removed '{nameof(request.BaseUrl)}'. OpenCode would send the request to the old address, with these headers."); }
         return new HookAnswer { BaseUrl = request.BaseUrl?.OriginalString, Headers = headers };
+    }
+
+    private async Task<HookAnswer> AskPromptAsync(BridgePrompt sent, CancellationToken token)
+    {
+        // The reminder for the answer is a prompt of the package's own.
+        var request = answerRequest is { } own && own.PromptId == sent.MessageId ? own.Text : null;
+        if (sent.Text == request) { return new HookAnswer { Prompt = sent }; }
+        var added = request is not null && sent.Text.EndsWith("\n" + request, StringComparison.Ordinal) ? "\n" + request : "";
+        var prompt = new SessionPromptHook
+        {
+            SessionId = sent.SessionId,
+            MessageId = sent.MessageId,
+            Text = sent.Text[..^added.Length],
+            Files = sent.Files?.Select(file => file.ToSdk()).ToList(),
+            Agents = sent.Agents,
+            Skills = sent.Skills,
+            Metadata = sent.Metadata,
+            Delivery = sent.Delivery,
+        };
+        await RunAsync(hooks.OnSessionPrompt, prompt, token).ConfigureAwait(false);
+        var files = prompt.Files?.Select(BridgePromptFile.From).ToList();
+        return new HookAnswer { Prompt = new BridgePrompt(sent.SessionId, sent.MessageId, prompt.Text + added, files, prompt.Agents, prompt.Skills, prompt.Metadata, prompt.Delivery.Value) };
+    }
+
+    private async Task<HookAnswer> AskContextAsync(BridgeContext sent, CancellationToken token)
+    {
+        var context = new SessionContextHook { SessionId = sent.SessionId, Agent = sent.Agent, Model = sent.Model, System = sent.System, Messages = sent.Messages, Tools = sent.Tools, Options = sent.Options };
+        // The hook changes the parts in place, so only their text tells which ones.
+        var (system, messages, tools, options) = (sent.System.ToJsonString(), sent.Messages.ToJsonString(), sent.Tools.ToJsonString(), sent.Options.ToJsonString());
+        await RunAsync(hooks.OnSessionContext, context, token).ConfigureAwait(false);
+        return new HookAnswer { Context = new BridgeContextChanges(Changed(sent.System, system), Changed(sent.Messages, messages), Changed(sent.Tools, tools), Changed(sent.Options, options)) };
+
+        static T? Changed<T>(T part, string before) where T : JsonNode => part.ToJsonString() == before ? null : part;
+    }
+
+    private async Task<HookAnswer> AskRetryAsync(BridgeRetry sent, CancellationToken token)
+    {
+        var retry = new SessionRetryHook
+        {
+            SessionId = sent.SessionId,
+            Agent = sent.Agent,
+            Model = sent.Model,
+            Error = sent.Error,
+            Attempt = sent.Attempt,
+            Decision = new SessionRetryDecision { Retry = sent.Decision.Retry, Delay = TimeSpan.FromMilliseconds(sent.Decision.Delay) },
+        };
+        await RunAsync(hooks.OnSessionRetry, retry, token).ConfigureAwait(false);
+        return new HookAnswer { Decision = new BridgeRetryDecision(retry.Decision.Retry, retry.Decision.Delay.TotalMilliseconds) };
+    }
+
+    private async Task<HookAnswer> AskIdleAsync(BridgeIdle sent, CancellationToken token)
+    {
+        await RunAsync(IdleOf(hooks), new SessionIdleHook { SessionId = sent.SessionId, Background = sent.Background }, token).ConfigureAwait(false);
+        return new HookAnswer();
+    }
+
+    private async Task<HookAnswer> AskStepAsync(BridgeStep sent, CancellationToken token)
+    {
+        var step = new SessionStepHook { SessionId = sent.SessionId, First = sent.First, Messages = [.. sent.Messages] };
+        await RunAsync(StepOf(hooks), step, token).ConfigureAwait(false);
+        return new HookAnswer { Messages = step.Messages };
     }
 }

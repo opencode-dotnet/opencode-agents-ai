@@ -26,6 +26,7 @@
         public bool InstallBridge { get; set; }
         public string? Instructions { get; set; }
         public System.Collections.Generic.IReadOnlyDictionary<string, OpenCode.Sdk.Models.IMcpServerConfig>? McpServers { get; set; }
+        public bool McpServersPerSession { get; set; }
         public OpenCode.Sdk.Models.ModelRef? Model { get; set; }
         public System.Func<OpenCode.Sdk.Models.FormInfo, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<OpenCode.Sdk.Models.SessionFormReplyRequest?>>? OnFormRequest { get; set; }
         public System.Func<OpenCode.Sdk.Models.PermissionRequest, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<OpenCode.Sdk.Models.SessionPermissionReplyRequest>>? OnPermissionRequest { get; set; }
@@ -45,7 +46,16 @@
     {
         public OpenCodeHooks() { }
         public System.Func<OpenCode.Agents.AI.PermissionEvaluateHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnPermissionEvaluate { get; set; }
+        public System.Func<OpenCode.Agents.AI.SessionContextHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionContext { get; set; }
+        [System.Diagnostics.CodeAnalysis.Experimental("OPENCODE001", UrlFormat="https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/master/docs/guide/exp" +
+            "erimental.md#opencode001")]
+        public System.Func<OpenCode.Agents.AI.SessionIdleHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionIdle { get; set; }
         public System.Func<OpenCode.Agents.AI.SessionModelRequestHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionModelRequest { get; set; }
+        public System.Func<OpenCode.Agents.AI.SessionPromptHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionPrompt { get; set; }
+        public System.Func<OpenCode.Agents.AI.SessionRetryHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionRetry { get; set; }
+        [System.Diagnostics.CodeAnalysis.Experimental("OPENCODE001", UrlFormat="https://github.com/opencode-dotnet/opencode-sdk-dotnet/blob/master/docs/guide/exp" +
+            "erimental.md#opencode001")]
+        public System.Func<OpenCode.Agents.AI.SessionStepHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnSessionStep { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteAfterHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteAfter { get; set; }
         public System.Func<OpenCode.Agents.AI.ToolExecuteBeforeHook, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? OnToolExecuteBefore { get; set; }
     }
@@ -82,6 +92,37 @@
         public required string SessionId { get; init; }
         public OpenCode.Sdk.Models.PermissionSourceTool? Source { get; init; }
     }
+    public sealed class SessionContextHook
+    {
+        public SessionContextHook() { }
+        public required string Agent { get; init; }
+        public required System.Text.Json.Nodes.JsonArray Messages { get; init; }
+        public required OpenCode.Sdk.Models.ModelRef Model { get; init; }
+        public required System.Text.Json.Nodes.JsonObject Options { get; init; }
+        public required string SessionId { get; init; }
+        public required System.Text.Json.Nodes.JsonArray System { get; init; }
+        public required System.Text.Json.Nodes.JsonObject Tools { get; init; }
+    }
+    public sealed class SessionIdleBackground : System.IEquatable<OpenCode.Agents.AI.SessionIdleBackground>
+    {
+        public SessionIdleBackground() { }
+        public string? Agent { get; init; }
+        public string? ChildSessionId { get; init; }
+        public string? Command { get; init; }
+        public string? Description { get; init; }
+        public string? JobId { get; init; }
+        public required string Kind { get; init; }
+        public string? Model { get; init; }
+        public string? Path { get; init; }
+        public required string SessionId { get; init; }
+        public string? ShellId { get; init; }
+    }
+    public sealed class SessionIdleHook
+    {
+        public SessionIdleHook() { }
+        public required System.Collections.Generic.IReadOnlyList<OpenCode.Agents.AI.SessionIdleBackground> Background { get; init; }
+        public required string SessionId { get; init; }
+    }
     public sealed class SessionModelRequestHook
     {
         public SessionModelRequestHook() { }
@@ -91,6 +132,49 @@
         public required string Kind { get; init; }
         public required OpenCode.Sdk.Models.ModelRef Model { get; init; }
         public required string SessionId { get; init; }
+    }
+    public sealed class SessionPromptHook
+    {
+        public SessionPromptHook() { }
+        public System.Collections.Generic.IReadOnlyList<OpenCode.Sdk.Models.PromptAgentAttachment>? Agents { get; set; }
+        public required OpenCode.Sdk.Models.SessionInboxDelivery Delivery { get; set; }
+        public System.Collections.Generic.IReadOnlyList<OpenCode.Sdk.Models.PromptInputFileAttachment>? Files { get; set; }
+        public required string MessageId { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement>? Metadata { get; set; }
+        public required string SessionId { get; init; }
+        public System.Collections.Generic.IReadOnlyList<OpenCode.Sdk.Models.PromptInputSkillAttachment>? Skills { get; set; }
+        public required string Text { get; set; }
+    }
+    public sealed class SessionRetryDecision : System.IEquatable<OpenCode.Agents.AI.SessionRetryDecision>
+    {
+        public SessionRetryDecision() { }
+        public System.TimeSpan Delay { get; init; }
+        public required bool Retry { get; init; }
+        public static OpenCode.Agents.AI.SessionRetryDecision Stop { get; }
+    }
+    public sealed class SessionRetryHook
+    {
+        public SessionRetryHook() { }
+        public required string Agent { get; init; }
+        public required int Attempt { get; init; }
+        public required OpenCode.Agents.AI.SessionRetryDecision Decision { get; set; }
+        public required OpenCode.Sdk.Models.SessionStructuredError Error { get; init; }
+        public required OpenCode.Sdk.Models.ModelRef Model { get; init; }
+        public required string SessionId { get; init; }
+    }
+    public sealed class SessionStepHook
+    {
+        public SessionStepHook() { }
+        public required bool First { get; init; }
+        public required System.Collections.Generic.IList<OpenCode.Agents.AI.SessionStepMessage> Messages { get; init; }
+        public required string SessionId { get; init; }
+    }
+    public sealed class SessionStepMessage : System.IEquatable<OpenCode.Agents.AI.SessionStepMessage>
+    {
+        public SessionStepMessage(string Text) { }
+        public string? Description { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement>? Metadata { get; init; }
+        public string Text { get; init; }
     }
     public sealed class ToolExecuteAfterError : System.IEquatable<OpenCode.Agents.AI.ToolExecuteAfterError>
     {

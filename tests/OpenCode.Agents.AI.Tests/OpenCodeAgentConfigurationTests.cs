@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using OpenCode.Agents.AI.Tests.Support;
@@ -117,6 +118,50 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
     }
 
     [Test]
+    [Arguments("2.5.1")]
+    [Arguments("1.18.0")]
+    [Arguments("2.5.9-beta.1")]
+    public async Task RunAsync_Should_Refuse_An_OpenCode_That_Is_Too_Old_Before_It_Creates_A_Session(string version)
+    {
+        _fake.Version(version);
+        await using var agent = Agent(new OpenCodeAgentOptions());
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("hello"));
+
+        await Assert.That(failure?.Message).IsEqualTo($"OpenCode {version} is too old for this package. It needs 2.6.0 or newer.");
+        await _fake.Sessions.DidNotReceive().CreateSessionAsync(Arg.Any<SessionCreateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RunAsync_Should_Refuse_An_OpenCode_That_Does_Not_Know_The_Question(bool webPage)
+    {
+        _fake.NoVersion(webPage ? new OpenCodeTransportException("malformed success body", new JsonException()) : new OpenCodeApiException("not found", 404, null, null));
+        await using var agent = Agent(new OpenCodeAgentOptions());
+
+        await Assert.That((await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("hello")))?.Message).IsEqualTo("This OpenCode does not tell its version, like every one before 2.4.0. This package needs 2.6.0 or newer.");
+    }
+
+    [Test]
+    [Arguments("2.6.0", null)]
+    [Arguments("2.10.0", null)]
+    [Arguments("3.0.0-beta.1", null)]
+    [Arguments("0.0.0-dev-202612240500", "0.0.0-dev-202612240500")]
+    [Arguments("a gateway that refuses the question", "unknown")]
+    public async Task RunAsync_Should_Go_On_With_A_New_OpenCode_And_Warn_When_Nobody_Knows(string version, string? unknown)
+    {
+        if (unknown == "unknown") { _fake.NoVersion(new OpenCodeApiException("forbidden", 403, null, null)); }
+        else { _fake.Version(version); }
+        await using var agent = Agent(new OpenCodeAgentOptions());
+
+        await agent.RunAsync("hello");
+
+        string[] warnings = unknown is null ? [] : [$"The version of OpenCode is '{unknown}', so nobody knows whether it is new enough. This package needs 2.6.0 or newer."];
+        await Assert.That(_logger.Entries.Select(entry => entry.Message)).IsEquivalentTo(warnings);
+    }
+
+    [Test]
     public async Task RunAsync_Should_Warn_And_Go_On_When_An_Mcp_Server_Is_Not_Usable()
     {
         _fake.McpStatuses(
@@ -159,6 +204,25 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         added.SetResult(new ExperimentalMcpAddResponse { Status = 204 });
         await Task.WhenAny(adding);
         await Assert.That(adding.Exception?.InnerException).IsTypeOf<NotSupportedException>();
+    }
+
+    /// <summary>When the answer is lost, OpenCode can have the prompt. Without the application's rules, its turn could then do what they deny.</summary>
+    [Test]
+    [Arguments(null, "webfetch")]
+    [Arguments(502, "webfetch")]
+    [Arguments(400, "")]
+    public async Task RunAsync_Should_Take_Its_Rules_Back_Only_When_OpenCode_Refused_The_Prompt(int? status, string left)
+    {
+        var rules = "none";
+        _fake.Session.When(session => session.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(call => rules = string.Join(' ', call.Arg<SessionUpdateRequest>().Permissions.Value!.Select(rule => rule.Action)));
+        _fake.Session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<SessionPromptResponse>(status is { } code ? new OpenCodeApiException("failed", code, error: null, rawBody: null) : new OpenCodeTransportException("lost")));
+        await using var agent = Agent(new OpenCodeAgentOptions { Permissions = [new PermissionRule { Action = "webfetch", Resource = "*", Effect = PermissionEffect.Deny }] });
+
+        await Assert.That(async () => await agent.RunAsync("hello")).Throws<OpenCodeException>();
+
+        await Assert.That(rules).IsEqualTo(left);
     }
 
     private void SessionIn(string directory, string destination, Func<bool> moved) =>

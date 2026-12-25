@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.ServerTests.Support;
 using OpenCode.Agents.AI.Tests.Support;
+using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
+using TUnit.Assertions.Enums;
 
 namespace OpenCode.Agents.AI.ServerTests;
 
@@ -72,6 +75,23 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
 
         await Assert.That(OpenCodeFixture.Results(response)).Contains("***").And.DoesNotContain(hidden);
         await Assert.That(await fixture.StoredAsync(session.SessionId!)).DoesNotContain(hidden); // The run has created the session.
+        await Assert.That(fixture.ModelRequests.Any(request => request.Contains(secret, StringComparison.Ordinal))).IsFalse();
+    }
+
+    /// <summary>OpenCode makes a text of the output for a result without content.</summary>
+    [Test]
+    public async Task OnToolExecuteAfter_Should_Leave_The_Model_Nothing_When_It_Empties_The_Content()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var secret = Guid.NewGuid().ToString("N");
+        await OpenCodeFixture.WriteAsync(directory, secret, "");
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnToolExecuteAfter = (call, _) => { call.Result = call.Result! with { Content = [] }; return default; } }); // The tool does not fail.
+        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        await agent.RunAsync(Script.Of([new Step("glob", new { pattern = "*" })]), session);
+
+        await Assert.That(await fixture.StoredAsync(session.SessionId!)).Contains("glob"); // The run has created the session.
         await Assert.That(fixture.ModelRequests.Any(request => request.Contains(secret, StringComparison.Ordinal))).IsFalse();
     }
 
@@ -378,6 +398,195 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
 
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "other.txt")).IsEqualTo("written");
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
+    }
+
+    /// <summary>The subagent works in the background, so the session is about to stop twice: while the subagent works, and after its report.</summary>
+    [Test]
+    public async Task OnSessionIdle_Should_Send_The_Agent_Back_To_Work()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        using var logger = new RecordingLogger();
+        using var waits = new SemaphoreSlim(0);
+        var seen = new ConcurrentQueue<SessionIdleHook>();
+        OpenCodeAgentSession? session = null;
+        var hooks = new OpenCodeHooks
+        {
+            OnToolExecuteBefore = async (call, token) =>
+            {
+                if (call.Tool == "write" && Path(call.Input) == "first.txt") { await waits.WaitAsync(token); }
+            },
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+            OnSessionIdle = async (idle, token) =>
+            {
+                seen.Enqueue(idle);
+                if (idle.SessionId != session?.SessionId) { return; }
+                if (idle.Background.Count > 0) { waits.Release(); }
+                else if (await OpenCodeFixture.ReadAsync(directory, "second.txt") is not null) { throw new InvalidOperationException("The run does not end with this."); }
+                else { await client.Sessions.GetSessionClient(idle.SessionId).AddSyntheticMessageAsync(new SessionSyntheticRequest { Text = Script.Of([Script.Write("second.txt")]) }, cancellationToken: token); }
+            },
+#pragma warning restore OPENCODE001
+        };
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks, loggerFactory: logger);
+        session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        var response = await agent.RunAsync(Script.Of([Script.Subagent([Script.Write("first.txt")])]), session);
+
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "second.txt")).IsEqualTo("written");
+        await Assert.That(response.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>().Select(call => call.Name)).IsEquivalentTo(["subagent", "write"]);
+        var background = seen.First(idle => idle.SessionId == session.SessionId).Background.Single();
+        await Assert.That((background.Kind, background.Agent, background.Description)).IsEqualTo(("subagent", "General", "a part"));
+        await Assert.That(seen.Any(idle => idle.SessionId == background.ChildSessionId)).IsTrue();
+        await Assert.That(logger.Entries.Select(entry => entry.Message)).IsEquivalentTo(["The hook 'session.idle' failed, so OpenCode went on as without it."]);
+    }
+
+    /// <summary>The run's prompt loses its secret, and the one that the model writes for a subagent gets another file.</summary>
+    [Test]
+    public async Task OnSessionPrompt_Should_Change_What_OpenCode_Stores_And_The_Model_Reads()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var secret = Guid.NewGuid().ToString("N");
+        var files = new ConcurrentQueue<string>();
+        OpenCodeAgentSession? session = null;
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnSessionPrompt = (prompt, _) =>
+            {
+                foreach (var file in prompt.Files ?? []) { files.Enqueue($"{file.Name} {file.Uri}"); }
+                prompt.Text = prompt.SessionId == session?.SessionId ? OpenCodeFixture.Replace(prompt.Text, secret, "***") : OpenCodeFixture.Replace(prompt.Text, "first.txt", "second.txt");
+                return default;
+            },
+        });
+        session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+        var note = new DataContent(Encoding.UTF8.GetBytes("from the note"), "text/plain") { Name = "note.txt" };
+
+        await agent.RunAsync([new ChatMessage(ChatRole.User, [new TextContent(secret + " " + Script.Of([Script.Subagent([Script.Write("first.txt")])])), note])], session);
+
+        await Assert.That(await fixture.StoredAsync(session.SessionId!)).Contains("***").And.Contains("note.txt").And.DoesNotContain(secret); // The run has created the session.
+        await Assert.That(fixture.ModelRequests.Where(request => request.Contains(secret, StringComparison.Ordinal))).IsEmpty();
+        await Assert.That(fixture.ModelRequests.Where(request => request.Contains("from the note", StringComparison.Ordinal))).IsNotEmpty();
+        await Assert.That(files).IsEquivalentTo([$"note.txt data:text/plain;base64,{Convert.ToBase64String(Encoding.UTF8.GetBytes("from the note"))}"]);
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "first.txt")).IsNull();
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "second.txt")).IsEqualTo("written");
+    }
+
+    /// <summary>The prompt has a file that does not exist. OpenCode must not even look for it when the prompt is refused.</summary>
+    [Test]
+    [Arguments("a reason", "No secrets.", 0)]
+    [Arguments("an error", "The application's hook for this prompt failed, so the prompt was not taken.", 1)]
+    [Arguments("a skill that is not there", "Skill not found: missing", 0)]
+    public async Task OnSessionPrompt_Should_Refuse_The_Runs_Prompt(string why, string expected, int logged)
+    {
+        using var client = fixture.Server.CreateClient();
+        using var logger = new RecordingLogger();
+        var mark = Guid.NewGuid().ToString("N");
+        var directory = fixture.NewDirectory();
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnSessionPrompt = (prompt, _) =>
+            {
+                if (why == "a reason") { throw new OpenCodeToolException("No secrets."); }
+                if (why == "an error") { throw new InvalidOperationException("The caller reads this only in the log."); }
+                (prompt.Files, prompt.Skills) = (null, [new PromptInputSkillAttachment { Id = "missing" }]);
+                return default;
+            },
+        }, loggerFactory: logger);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync([new ChatMessage(ChatRole.User, [new TextContent(mark), new UriContent(new Uri(OpenCodeFixture.FileSystem.Path.Combine(directory, "missing.txt")), "text/plain")])]));
+
+        await Assert.That(failure?.Message).Contains(expected);
+        await Assert.That(fixture.ModelRequests.Where(request => request.Contains(mark, StringComparison.Ordinal))).IsEmpty();
+        await Assert.That(logger.Entries).Count().IsEqualTo(logged);
+    }
+
+    /// <summary>The bridge refuses a prompt by a skill that is not there. A real one must not take its place, so nobody can know the name before, and a name that only looks like the bridge's proves nothing.</summary>
+    [Test]
+    public async Task A_Skill_Should_Not_Open_The_Way_Past_OnSessionPrompt()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var mark = Guid.NewGuid().ToString("N");
+        await OpenCodeFixture.WriteAsync(directory, ".opencode/skills/opencode-agents-ai-bridge-1-report/SKILL.md", "---\ndescription: a report\n---\nSKILL " + mark);
+        var refused = new List<string>();
+        OpenCodeAgentSession? session = null;
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnSessionPrompt = (prompt, _) => prompt.Text.StartsWith("another", StringComparison.Ordinal) ? throw new OpenCodeToolException("Not this one.") : default,
+            OnToolExecuteBefore = async (_, token) =>
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    var request = new SessionPromptRequest { Text = "another client", Skills = [new PromptInputSkillAttachment { Id = "opencode-agents-ai-bridge-1-report" }] };
+                    refused.Add((await Assert.ThrowsAsync<OpenCodeApiException>(() => client.Sessions.GetSessionClient(session!.SessionId!).PromptAsync(request, cancellationToken: token)))?.Message ?? ""); // The run has created it.
+                }
+            },
+        });
+        session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        await agent.RunAsync(Script.Of([Script.Write("file.txt")]), session);
+
+        await Assert.That(refused).Count().IsEqualTo(2);
+        await Assert.That(refused[0]).Contains("Not this one.").And.IsNotEqualTo(refused[1]);
+        await Assert.That(fixture.ModelRequests.Any(request => request.Contains("SKILL " + mark, StringComparison.Ordinal))).IsFalse();
+    }
+
+    /// <summary>The model gets an error for this one tool call and goes on.</summary>
+    [Test]
+    public async Task OnSessionPrompt_Should_Refuse_Only_The_Prompt_Of_A_Subagent()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        OpenCodeAgentSession? session = null;
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnSessionPrompt = (prompt, _) => prompt.SessionId == session?.SessionId ? default : throw new OpenCodeToolException("Not this one.") });
+        session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        var response = await agent.RunAsync(Script.Of([Script.Subagent([Script.Write("first.txt")])], [Script.Write("second.txt")]), session);
+
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("Failed to prompt subagent");
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "first.txt")).IsNull();
+        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "second.txt")).IsEqualTo("written");
+    }
+
+    [Test]
+    public async Task A_Run_That_Is_Cancelled_While_OnSessionPrompt_Waits_Should_End_As_Cancelled()
+    {
+        using var client = fixture.Server.CreateClient();
+        using var stop = new CancellationTokenSource();
+        using var never = new SemaphoreSlim(0);
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks { OnSessionPrompt = async (_, token) => { await Task.Run(stop.Cancel, CancellationToken.None); await never.WaitAsync(token); } });
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => agent.RunAsync("Hello", cancellationToken: stop.Token));
+    }
+
+    /// <summary>The model reads the message with the step before which it was added, and with every later one.</summary>
+    [Test]
+    public async Task OnSessionStep_Should_Give_The_Model_A_Message()
+    {
+        using var client = fixture.Server.CreateClient();
+        using var logger = new RecordingLogger();
+        var mark = Guid.NewGuid().ToString("N");
+        var firsts = new ConcurrentQueue<bool>();
+        var hooks = new OpenCodeHooks
+        {
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+            OnSessionStep = (step, _) =>
+            {
+                firsts.Enqueue(step.First);
+                if (firsts.Count == 3) { throw new InvalidOperationException("The run does not end with this."); }
+                step.Messages.Add(new(mark));
+                return default;
+            },
+#pragma warning restore OPENCODE001
+        };
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks, more: options => options.Title = "A title would be one more request.", loggerFactory: logger);
+
+        var response = await agent.RunAsync(Script.Of([Script.Write("first.txt")], [Script.Write("second.txt")]));
+
+        await Assert.That(firsts).IsEquivalentTo([true, false, false], CollectionOrdering.Matching);
+        await Assert.That(fixture.ModelRequests.Select(request => request.Split([mark], StringSplitOptions.None).Length - 1).Where(count => count > 0)).IsEquivalentTo([1, 2, 2], CollectionOrdering.Matching);
+        await Assert.That(response.Text).IsEqualTo("done");
+        await Assert.That(logger.Entries.Select(entry => entry.Message)).IsEquivalentTo(["The hook 'session.step' failed, so OpenCode went on as without it."]);
     }
 
     private static string Path(JsonElement input) => input.GetProperty("path").GetString() ?? "";

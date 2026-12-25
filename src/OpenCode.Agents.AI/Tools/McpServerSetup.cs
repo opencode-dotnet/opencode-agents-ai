@@ -22,10 +22,17 @@ internal static class McpServerSetup
         await Task.WhenAll(servers.Select(async server => await client.Experimental.AddMcpServerAsync(server.Key,
             new ExperimentalMcpAddRequest { Config = server.Value, Location = location }, cancellationToken: cancellationToken).ConfigureAwait(false))).ConfigureAwait(false);
 #pragma warning restore OPENCODE001
+        await CheckAsync(client, sessionId, servers.Keys, logger, cancellationToken).ConfigureAwait(false);
+    }
 
-        // The answer to the call above is a success even when the server could not start.
+    /// <summary>Logs which servers could not start. OpenCode adds such a server without an error.</summary>
+    public static async Task CheckAsync(OpenCodeClient client, string sessionId, IEnumerable<string> servers, ILogger logger, CancellationToken cancellationToken)
+    {
+        if (!servers.Any()) { return; }
+        var info = await client.Sessions.GetSessionClient(sessionId).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        var location = new LocationSelector { Directory = info.Session.Location.Directory };
         var listed = await client.McpServers.ListMcpServersAsync(new McpListRequest { Location = location }, cancellationToken: cancellationToken).ConfigureAwait(false);
-        foreach (var server in listed.McpServers.Where(server => servers.Keys.Contains(server.Name, StringComparer.Ordinal)))
+        foreach (var server in listed.McpServers.Where(server => servers.Contains(server.Name, StringComparer.Ordinal)))
         {
             // Not OpenCode's own text: it can repeat the configured URL or the server's output, and with them a key.
             var problem = server.Status switch

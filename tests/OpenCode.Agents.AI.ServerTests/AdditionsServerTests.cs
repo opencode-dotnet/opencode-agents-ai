@@ -178,9 +178,14 @@ public sealed class AdditionsServerTests(OpenCodeFixture fixture)
             else { options.Skills = [folder]; }
         });
 
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("Hello"));
+        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("Hello", session));
 
         await Assert.That(failure?.Message).StartsWith(expected);
+        // A rule that stays would open the project's own skill or agent, for example where the session's rules deny it.
+        var rules = (await client.Sessions.GetSessionClient(session.SessionId!).GetAsync()).Session.Permissions; // The run has created it.
+        await Assert.That(rules?.Select(rule => rule.Action)).IsEquivalentTo(["execute"]); // The session was created with this one.
     }
 
     /// <summary>A directory has one list, so two runs cannot give one name two meanings there.</summary>
@@ -265,7 +270,10 @@ public sealed class AdditionsServerTests(OpenCodeFixture fixture)
         await Assert.That(await OpenCodeFixture.ReadAsync(elsewhere, "file.txt")).IsNull();
     }
 
-    /// <summary>OpenCode then loads the bridge again, too, and the new copy has no rules before the run's next step.</summary>
+    /// <summary>
+    /// OpenCode then loads the bridge again, too, and the new copy has no rules before the run's next step. The other session asks at that
+    /// moment. It does not ask while OpenCode is still loading: when that happens, the time decides.
+    /// </summary>
     [Test]
     public async Task A_Plugin_That_Is_Installed_During_The_Run_Should_Change_Nothing()
     {
@@ -274,6 +282,7 @@ public sealed class AdditionsServerTests(OpenCodeFixture fixture)
         var folder = fixture.NewDirectory();
         var mark = Guid.NewGuid().ToString("N");
         await OpenCodeFixture.WriteAsync(folder, "own-guide/SKILL.md", $"---\ndescription: {mark}\n---\nGUIDE");
+        var server = await McpProgram.WriteAsync(fixture, directory, "shop");
         var other = new ConcurrentQueue<string>();
         await using var person = OpenCodeFixture.Agent(client, directory, hooks: null);
         await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
@@ -289,22 +298,23 @@ public sealed class AdditionsServerTests(OpenCodeFixture fixture)
                     while (!(await client.Plugins.ListPluginsAsync(list, cancellationToken: token)).Plugins.Any(plugin => plugin.Id == "a-new-one" && plugin.State is PluginStateActive)) { await Task.Yield(); }
                 }
 
-                other.Enqueue(OpenCodeFixture.Results(await person.RunAsync("by a person " + Script.Of([Start("own-helper", Script.Write("person.txt")), new Step("skill", new { id = "own-guide" })]), cancellationToken: token)));
+                other.Enqueue(OpenCodeFixture.Results(await person.RunAsync("by a person " + Script.Of([Start("own-helper", Script.Write("person.txt")), new Step("skill", new { id = "own-guide" }), .. McpProgram.Everything]), cancellationToken: token)));
             },
         }, more: options =>
         {
             options.InstallBridge = true;
             options.Skills = [folder];
+            (options.McpServersPerSession, options.McpServers) = (true, new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["shop"] = server });
             options.Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["own-helper"] = new() { Mode = ConfigAgentMode.Subagent, Description = mark }, [Lead] = new() };
             options.Agent = Lead;
         });
 
-        var response = await agent.RunAsync("by the run " + Script.Of([Script.Write("file.txt")], [Script.Write("next.txt")], [Start("own-helper", Script.Write("helper.txt")), new Step("skill", new { id = "own-guide" })]));
+        var response = await agent.RunAsync("by the run " + Script.Of([Script.Write("file.txt")], [Script.Write("next.txt")], [Start("own-helper", Script.Write("helper.txt")), new Step("skill", new { id = "own-guide" }), .. McpProgram.Everything]));
 
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "helper.txt")).IsEqualTo("written");
-        await Assert.That(OpenCodeFixture.Results(response)).Contains("GUIDE");
+        await Assert.That(OpenCodeFixture.Results(response)).Contains("GUIDE").And.Contains("PONG-OF-shop");
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "person.txt")).IsNull();
-        await Assert.That(string.Join('\n', other)).DoesNotContain("GUIDE");
+        await Assert.That(string.Join('\n', other)).DoesNotContain("GUIDE").And.DoesNotContain("-OF-shop");
         await Assert.That(fixture.ModelRequests.Any(request => request.Contains("by a person", StringComparison.Ordinal) && request.Contains(mark, StringComparison.Ordinal))).IsFalse();
     }
 

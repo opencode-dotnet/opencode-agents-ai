@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenCode.Agents.AI.ServerTests.Support;
+using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk.Models;
 
 namespace OpenCode.Agents.AI.ServerTests;
@@ -89,6 +91,20 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
         }
     }
 
+    /// <summary>OpenCode takes a login by the integration of the provider, and stores one under any name.</summary>
+    [Test]
+    public async Task A_Login_Under_The_Name_Of_The_Bridge_Should_Not_Reach_The_Applications_Endpoint()
+    {
+        using var client = fixture.Server.CreateClient();
+        await using var endpoint = new ScriptedModel();
+        await client.Credentials.CreateCredentialAsync(new CredentialCreateRequest { IntegrationId = "opencode-agents-ai-bridge-1", Value = new CredentialKey { Key = "server-key" } });
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks: null, more: options => Use(options, "own-open", Provider(endpoint, key: null)));
+
+        await agent.RunAsync("Hello");
+
+        await Assert.That(Keys(endpoint)).IsEquivalentTo(["none"]);
+    }
+
     /// <summary>The new directory has a provider of the same ID, with a key of its own.</summary>
     [Test]
     public async Task A_Move_Should_Not_Send_The_Key_Of_Another_Provider_To_The_Applications_Endpoint()
@@ -129,21 +145,23 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
     }
 
     [Test]
-    [Arguments("a reason", "No token today.")]
-    [Arguments("an error", "The application's hook for this model request failed, so the request was not sent.")]
-    public async Task OnSessionModelRequest_Should_Stop_The_Request_When_It_Fails(string problem, string expected)
+    [MatrixDataSource]
+    public async Task A_Hook_For_A_Request_Should_Stop_It_When_It_Fails([Matrix("a reason", "an error")] string problem, [Matrix(true, false)] bool context)
     {
         using var client = fixture.Server.CreateClient();
         await using var endpoint = new ScriptedModel();
         await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks
         {
-            OnSessionModelRequest = (_, _) => problem == "a reason" ? throw new OpenCodeToolException("No token today.") : throw new InvalidOperationException("a secret"),
+            OnSessionModelRequest = context ? null : (_, _) => throw Problem(),
+            OnSessionContext = context ? (_, _) => throw Problem() : null,
         }, more: options => Use(options, "own-stopped", Provider(endpoint, "application-key")));
 
         var failure = await Assert.ThrowsAsync<Exception>(() => agent.RunAsync("Hello"));
 
-        await Assert.That(failure?.Message).Contains(expected);
-        await Assert.That(endpoint.Requests).IsEmpty();
+        await Assert.That(failure?.Message).Contains(problem == "a reason" ? "No token today." : "The application's hook for this model request failed, so the request was not sent.").And.DoesNotContain("a secret");
+        await Assert.That(endpoint.Requests.Any(request => request.Contains("\"tools\"", StringComparison.Ordinal))).IsFalse(); // OpenCode asks only one of the hooks about the title.
+
+        Exception Problem() => problem == "a reason" ? new OpenCodeToolException("No token today.") : new InvalidOperationException("a secret");
     }
 
     [Test]
@@ -170,13 +188,15 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
     }
 
     [Test]
-    public async Task After_A_Crash_The_Session_Should_Stay_Refused_Only_For_What_Its_Hook_Was_Asked()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task After_A_Crash_The_Session_Should_Stay_Refused_Only_For_What_Its_Hook_Was_Asked(bool context)
     {
         using var connection = new FaultyConnection { InnerHandler = new HttpClientHandler { MaxConnectionsPerServer = 100 } };
         using var client = FaultyConnection.Connect(connection, fixture.Server);
         using var healthy = fixture.Server.CreateClient();
         var directory = fixture.NewDirectory();
-        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnSessionModelRequest = (_, _) => default }, codeMode: true);
+        await using var agent = OpenCodeFixture.Agent(client, directory, context ? new() { OnSessionContext = (_, _) => default } : new() { OnSessionModelRequest = (_, _) => default }, codeMode: true);
         var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
         var late = $"await tools.write({{path: 'started.txt', content: 'x'}}); const end = Date.now() + 13000; while (Date.now() < end) {{ await fetch('{fixture.EmptyPage}') }} await tools.write({{path: 'late.txt', content: 'x'}}); return await tools.write({{path: 'end.txt', content: 'x'}})";
 
@@ -477,6 +497,38 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
         var shown = string.Join('\n', events.Append(await fixture.StoredAsync(session.SessionId!)).Append(failure?.Message)); // The run has created the session.
         await Assert.That(shown).Contains(endpoint.Address.Authority).And.DoesNotContain(key);
         await Assert.That(await fixture.FilesWithAsync(key)).IsEmpty();
+    }
+
+    /// <summary>The endpoint refuses only the first request. After a hook that fails, OpenCode goes its own way: it tries again.</summary>
+    [Test]
+    [Arguments("again", HttpStatusCode.BadRequest, 2)]
+    [Arguments("stop", HttpStatusCode.ServiceUnavailable, 1)]
+    [Arguments("fails", HttpStatusCode.ServiceUnavailable, 2)]
+    public async Task OnSessionRetry_Should_Decide_Whether_OpenCode_Tries_Again(string decision, HttpStatusCode refusal, int requests)
+    {
+        using var client = fixture.Server.CreateClient();
+        await using var endpoint = new ScriptedModel { Refuses = true, Refusal = refusal };
+        using var logger = new RecordingLogger();
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), new OpenCodeHooks
+        {
+            OnSessionRetry = (retry, _) =>
+            {
+                endpoint.Refuses = false;
+                if (decision == "fails") { throw new OpenCodeToolException("Nobody reads this."); }
+                retry.Decision = decision == "stop" ? SessionRetryDecision.Stop : new SessionRetryDecision { Retry = true };
+                return default;
+            },
+        }, more: options =>
+        {
+            Use(options, "own-retry", Provider(endpoint, "application-key"));
+            options.Title = "A title would be one more request.";
+        }, loggerFactory: logger);
+
+        if (decision == "stop") { await Assert.ThrowsAsync<Exception>(() => agent.RunAsync("Hello")); }
+        else { await Assert.That((await agent.RunAsync("Hello")).Text).IsEqualTo("done"); }
+
+        await Assert.That(endpoint.Requests).Count().IsEqualTo(requests);
+        await Assert.That(logger.Entries.Count(entry => entry.Message == "The hook 'session.retry' failed, so OpenCode went on as without it.")).IsEqualTo(decision == "fails" ? 1 : 0);
     }
 
     [Test]

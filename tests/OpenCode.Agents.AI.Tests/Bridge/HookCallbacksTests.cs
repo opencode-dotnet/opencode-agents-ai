@@ -47,6 +47,23 @@ public sealed class HookCallbacksTests
         await Assert.That(answer).IsEqualTo("""{"result":{"content":[{"type":"text","text":"***"},{"type":"file","uri":"data:,x","mime":"text/plain","name":"n"}],"metadata":{"k":1}}}""");
     }
 
+    /// <summary>Another client can send the package's own words. Only the prompt of the run itself has them hidden, and only the package's reminder goes past the hook.</summary>
+    [Test]
+    [Arguments("msg_run", "Hello\nANSWER", "Hello")]
+    [Arguments("msg_run", "ANSWER", null)]
+    [Arguments("msg_other", "Hello\nANSWER", "Hello\nANSWER")]
+    [Arguments("msg_other", "ANSWER", "ANSWER")]
+    public async Task Prompt_Should_Hide_The_Request_For_The_Answer_Only_In_The_Runs_Own(string message, string text, string? expected)
+    {
+        string? seen = null;
+        var callbacks = new HookCallbacks(new OpenCodeHooks { OnSessionPrompt = (prompt, _) => { seen = prompt.Text; return default; } }, new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => name, name => name, answerRequest: ("msg_run", "ANSWER"));
+
+        var answer = await AskAsync(callbacks, "session.prompt", JsonSerializer.Serialize(new { sessionID = "s", messageID = message, text, delivery = "queue" }));
+
+        await Assert.That(seen).IsEqualTo(expected);
+        await Assert.That(Json(answer).GetProperty("prompt").GetProperty("text").GetString()).IsEqualTo(text);
+    }
+
     [Test]
     [Arguments(false, "{}")]
     [Arguments(true, """{"error":{"message":"***"}}""")]
@@ -129,6 +146,69 @@ public sealed class HookCallbacksTests
 
         if (sent) { await Assert.That(await AskAsync(callbacks, "session.model.request", request)).IsEqualTo(expected); }
         else { await Assert.That(async () => await AskAsync(callbacks, "session.model.request", request)).Throws<OpenCodeToolException>().WithMessage(BridgeProblem.TakenText("provider", "own"), StringComparison.Ordinal); }
+    }
+
+    [Test]
+    public async Task Context_Should_Give_The_Whole_Request_And_Take_Only_What_Changed()
+    {
+        var seen = new List<string>();
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionContext = (context, _) => { seen.AddRange([context.SessionId, context.Agent, context.Model.Id]); context.Options["temperature"] = 0; context.Tools.Clear(); context.Messages.RemoveAt(0); return default; } });
+
+        var answer = await AskAsync(callbacks, "session.context", """{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"p"},"system":[{"text":"x"}],"messages":[1,{"role":"user","other":null}],"tools":{"read":{}},"options":{}}""");
+
+        await Assert.That(seen).IsEquivalentTo(["s", "a", "m"], CollectionOrdering.Matching);
+        await Assert.That(answer).IsEqualTo("""{"context":{"messages":[{"role":"user","other":null}],"tools":{},"options":{"temperature":0}}}""");
+    }
+
+    [Test]
+    public async Task Retry_Should_Be_Decided_By_The_Hook()
+    {
+        SessionRetryHook? seen = null;
+        SessionRetryDecision? proposed = null;
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionRetry = (retry, _) => { (seen, proposed) = (retry, retry.Decision); retry.Decision = new SessionRetryDecision { Retry = true, Delay = TimeSpan.FromSeconds(1) }; return default; } });
+
+        var answer = await AskAsync(callbacks, "session.retry", """{"sessionID":"s","agent":"a","model":{"id":"m","providerID":"p"},"error":{"type":"provider.auth","message":"expired","status":401},"attempt":2,"decision":{"retry":false}}""");
+
+        await Assert.That((seen!.SessionId, seen.Agent, seen.Model.Id, seen.Error.Status, seen.Attempt)).IsEqualTo(("s", "a", "m", 401L, 2)); // The hook has run.
+        await Assert.That(proposed).IsEqualTo(SessionRetryDecision.Stop);
+        await Assert.That(answer).IsEqualTo("""{"decision":{"retry":true,"delay":1000}}""");
+    }
+
+    /// <summary>Also of a kind that a later OpenCode brings.</summary>
+    [Test]
+    public async Task Idle_Should_Tell_What_Still_Runs()
+    {
+        SessionIdleHook? seen = null;
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionIdle = (idle, _) => { seen = idle; return default; } });
+#pragma warning restore OPENCODE001
+
+        await AskAsync(callbacks, "session.idle", """{"sessionID":"s","background":[{"kind":"shell","sessionID":"s","shellID":"sh","command":"npm test"},{"kind":"codemode","sessionID":"child","jobID":"j"},{"kind":"subagent","sessionID":"s","childSessionID":"child","agent":"general","description":"look"},{"kind":"image","sessionID":"s","path":"a.png","model":"p/m"},{"kind":"future","sessionID":"s","size":{"x":1}}]}""");
+
+        await Assert.That(seen!.SessionId).IsEqualTo("s"); // The hook has run.
+        await Assert.That(seen.Background).IsEquivalentTo(
+        [
+            new SessionIdleBackground { Kind = "shell", SessionId = "s", ShellId = "sh", Command = "npm test" },
+            new SessionIdleBackground { Kind = "codemode", SessionId = "child", JobId = "j" },
+            new SessionIdleBackground { Kind = "subagent", SessionId = "s", ChildSessionId = "child", Agent = "general", Description = "look" },
+            new SessionIdleBackground { Kind = "image", SessionId = "s", Path = "a.png", Model = "p/m" },
+            new SessionIdleBackground { Kind = "future", SessionId = "s" },
+        ], CollectionOrdering.Matching);
+    }
+
+    /// <summary>What a plugin of the server has added stays.</summary>
+    [Test]
+    public async Task Step_Should_Add_A_Message()
+    {
+        SessionStepHook? seen = null;
+#pragma warning disable OPENCODE001 // The hook is marked as experimental.
+        var callbacks = Callbacks(new OpenCodeHooks { OnSessionStep = (step, _) => { seen = step; step.Messages.Add(new("new") { Description = "shown" }); return default; } });
+#pragma warning restore OPENCODE001
+
+        var answer = await AskAsync(callbacks, "session.step", """{"sessionID":"s","first":true,"messages":[{"text":"old","metadata":{"goal":1}}]}""");
+
+        await Assert.That((seen!.SessionId, seen.First)).IsEqualTo(("s", true)); // The hook has run.
+        await Assert.That(answer).IsEqualTo("""{"messages":[{"text":"old","metadata":{"goal":1}},{"text":"new","description":"shown"}]}""");
     }
 
     private static Dictionary<string, OpenCodeProvider> Own(string package) => new(StringComparer.Ordinal)
