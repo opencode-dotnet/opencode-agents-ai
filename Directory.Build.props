@@ -57,9 +57,10 @@
 
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'OpenCode.Agents.AI'">
     <EnablePackageValidation>true</EnablePackageValidation>
-    <!-- The baseline stays empty until the first published release.
-         Without it, validation still compares package assets. -->
-    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
+    <!-- The last published version. The name is in lower case because the .NET SDK lowers it with the language of the machine,
+         and in Turkish "AI" becomes "aı", which is no folder of the package cache. -->
+    <PackageValidationBaselineName>opencodedotnet.agents.ai</PackageValidationBaselineName>
+    <PackageValidationBaselineVersion>0.1.0-preview.1</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
