@@ -217,7 +217,7 @@ This is the decided CI contract; `../ROADMAP.md` records whether it is in place.
   and the jobs run on ephemeral hosted runners. Test listings stay in the job log.
   Upload failures remain blocking and never turn a failed test green. The only `continue-on-error`
   steps are the test reporter for fork pull requests, which lack the permission, and the BadgeSmith
-  steps. The BadgeSmith steps run on master pushes only; the update step reads
+  steps. The BadgeSmith steps run on master pushes only, for each operating system and for the server tests; the update step reads
   `secrets.TESTDATASECRET` and posts the test counts. A failed badge post never fails CI.
 - **Actions.** Most actions are referenced by major version tag (`actions/checkout@v7`,
   `actions/setup-dotnet@v6`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`,
