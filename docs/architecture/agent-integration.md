@@ -340,7 +340,8 @@ client-hosted MCP connection, which each run opens and closes.
   characters made from the session ID, so concurrent runs do not mix. The updates show the function's
   own name.
 - Only the run's session and the sessions below it, its subagents, can call the functions. Another
-  session in the directory sees them while the run lasts and gets an error when it calls one.
+  session in the directory gets an error when it calls one. The bridge takes them out of what its model
+  reads; without the bridge, and in Code Mode, that model sees them while the run lasts and calls them, too.
 - A function can return text and images. The SDK's client-hosted connection has only these two, and so has
   OpenCode's own client library. The server takes more on such a connection: it reads audio, embedded files
   and resource links there as from every MCP server.

@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.ServerTests.Support;
 using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk;
@@ -13,6 +16,46 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
 {
     private const string Theirs = """{"policies":[{"action":"mcp.use","resource":"forbidden","effect":"deny"}],"mcp":{"servers":{"@name":@server}}}""";
     private const string Code = "const seen = []; for (const call of [() => tools.shop.ping({}), () => tools.opencode.list_mcp_resources({}), () => tools.opencode.read_mcp_resource({ server: 'shop', uri: 'doc://one' })]) { try { seen.push(await call()) } catch (error) { seen.push(error.message) } } return seen";
+
+    /// <summary>Two users of one directory at the same time, the second one with a subagent. Somebody's own server has a name like the connections of the package.</summary>
+    [Test]
+    public async Task Each_Model_Should_See_Only_The_Functions_Of_Its_Own_User()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var server = await McpProgram.WriteAsync(fixture, directory, "theirs");
+        var user = new AsyncLocal<string?>();
+        using var met = new SemaphoreSlim(0);
+        var called = new ConcurrentQueue<string>();
+        var count = 0;
+        await using var agent = OpenCodeFixture.Agent(client, directory, hooks: null, more: options =>
+        {
+            options.McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["app_0123456789"] = server };
+            options.Tools = [AIFunctionFactory.Create(WhoAmIAsync, "who_am_i")];
+        });
+        Step who = new("who_am_i", new { });
+
+        await Task.WhenAll(RunAsync("ada", [who], [who]), RunAsync("bob", [who], [Script.Subagent([who])]));
+
+        await Assert.That(called).IsEquivalentTo(["ada", "ada", "bob", "bob"]);
+        var requests = fixture.ModelRequests.Where(request => request.Contains(OpenCodeFixture.FileSystem.Path.GetFileName(directory), StringComparison.Ordinal) && request.Contains("_who_am_i", StringComparison.Ordinal)).ToList();
+        await Assert.That(requests.Select(request => Regex.Matches(request, "app_[0-9a-f]{10}_who_am_i", RegexOptions.None, OpenCodeFixture.HangGuard).Cast<Match>().Select(match => match.Value).Distinct(StringComparer.Ordinal).Count()).Distinct()).IsEquivalentTo([1]);
+        await Assert.That(requests.All(request => request.Contains("app_0123456789_ping", StringComparison.Ordinal))).IsTrue();
+
+        // Each call waits for one of the other user, so the functions of both are there in the next step.
+        async Task<string> WhoAmIAsync()
+        {
+            called.Enqueue($"{user.Value}");
+            if (Interlocked.Increment(ref count) % 2 == 0) { met.Release(2); }
+            return await met.WaitAsync(OpenCodeFixture.HangGuard) ? "I am " + user.Value : throw new TimeoutException("Nobody else called.");
+        }
+
+        async Task RunAsync(string name, params Step[][] turns)
+        {
+            user.Value = name;
+            await agent.RunAsync(Script.Of(turns));
+        }
+    }
 
     [Test]
     [Arguments(false)]
