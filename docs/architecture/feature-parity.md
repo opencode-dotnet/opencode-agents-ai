@@ -49,12 +49,12 @@ run it yet.
 
 | | Expectation | State | Proof, or what happens instead |
 |---|---|---|---|
-| A | A step of a workflow, beside other agents and .NET code | Works | Real server 2026-12-25, with a scripted model: streaming, tool calls, a permission question during a step, and a loop back to an agent in the same session. [What a .NET step between two agents needs](../guide/workflows-and-limits.md#use-the-agent-in-a-workflow) |
-| B | Checkpoints of a workflow | Works in another way | The checkpoint has the session's ID and `StateBag` (`OpenCodeAgentSessionTests`). Going back to it does not take back the conversation in OpenCode or the files. Going back was not tried |
+| A | A step of a workflow, beside other agents and .NET code | Works | `WorkflowServerTests`: streaming, and a loop back to an agent in the same session. Real server 2026-12-25, also with a real model: tool calls, and a permission question during a step. [What a .NET step between two agents needs](../guide/workflows-and-limits.md#use-the-agent-in-a-workflow) |
+| B | Checkpoints of a workflow | Works in another way | The checkpoint has the session's ID and `StateBag`, and a workflow goes on from it with new objects of the application (`WorkflowServerTests`, `OpenCodeAgentSessionTests`). It does not take back the conversation in OpenCode or the files |
 | C | Another agent hands off to this one | Works | Real server 2026-12-22 |
 | D | This agent hands off to another one | Does not work | MAF gives the handoff functions in the run options, which are ignored (`RunAsync_Should_Queue_The_Messages_Text_Whatever_The_Run_Options_Say`). Real server 2026-12-22 |
 | E | Group chat | Works in another way | Real server 2026-12-22, with turns in a fixed order. The agent gets the messages of the others as one text, without who said what |
-| F | An answer as an object, `RunAsync<T>` | Works | `AnswerSchemaTests`, `StructuredAnswerTests`. A workflow passes no run options to its agents, so there it takes agent middleware that adds the format |
+| F | An answer as an object, `RunAsync<T>` | Works | `AnswerSchemaTests`, `StructuredAnswerTests`. A workflow passes no run options to its agents, so there it takes agent middleware that adds the format (`WorkflowServerTests`) |
 | G | Functions, instructions and settings for one run | Does not work | Of the run options, only `ResponseFormat` is used (row 18) |
 | H | A long answer in the background, with a continuation token | Does not work | The run waits and returns the complete answer. A token is refused (`RunAsync_Should_Refuse_A_Continuation_Token`) |
 | I | Approvals as MAF's own content, which a workflow and a user interface can show | Does not work | A callback answers while the run waits ([ADR 0002](../adr/0002-permission-requests-go-to-a-caller-callback.md)) |
@@ -64,9 +64,9 @@ run it yet.
 | M | Middleware around the model's client | Does not work | OpenCode calls the model. `OnSessionModelRequest` and `OnSessionContext` see each request |
 | N | Conversation history and compaction by MAF | Works in another way | OpenCode keeps and compacts the conversation |
 | O | Roles and authors of the messages | Works in another way | All text becomes one prompt. `Instructions` go into the system prompt |
-| P | Telemetry with `UseOpenTelemetry` | Works | `OpenCodeAgentTelemetryTests`; real server 2026-12-25: one trace for a workflow, and for each agent a span with session, model and cost |
+| P | Telemetry with `UseOpenTelemetry` | Works | `OpenCodeAgentTelemetryTests`, `WorkflowServerTests`: one trace for a workflow, and for each agent a span with session, model and cost |
 | Q | `GetService` | Works in another way | It gives the agent and its metadata (`GetService_Should_Return_Provider_Metadata_Named_Opencode`), not the `OpenCodeClient` |
-| R | This agent as a function of another one, and the other way round, with `AsAIFunction` | Works | Real server 2026-12-25, with a scripted model: called by another OpenCode agent and by the application |
+| R | This agent as a function of another one, and the other way round, with `AsAIFunction` | Works | `WorkflowServerTests`: called by another OpenCode agent. Real server 2026-12-25: also by the application |
 | S | Context providers with `UseAIContextProviders` | Not tried | |
 | T | Dependency injection, MAF's hosting, DevUI, A2A and AG-UI | Not tried | |
 | U | Evaluation with `EvaluateAsync` | Not tried | |
