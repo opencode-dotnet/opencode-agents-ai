@@ -206,6 +206,25 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         await Assert.That(adding.Exception?.InnerException).IsTypeOf<NotSupportedException>();
     }
 
+    /// <summary>When the answer is lost, OpenCode can have the prompt. Without the application's rules, its turn could then do what they deny.</summary>
+    [Test]
+    [Arguments(null, "webfetch")]
+    [Arguments(502, "webfetch")]
+    [Arguments(400, "")]
+    public async Task RunAsync_Should_Take_Its_Rules_Back_Only_When_OpenCode_Refused_The_Prompt(int? status, string left)
+    {
+        var rules = "none";
+        _fake.Session.When(session => session.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()))
+            .Do(call => rules = string.Join(' ', call.Arg<SessionUpdateRequest>().Permissions.Value!.Select(rule => rule.Action)));
+        _fake.Session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<SessionPromptResponse>(status is { } code ? new OpenCodeApiException("failed", code, error: null, rawBody: null) : new OpenCodeTransportException("lost")));
+        await using var agent = Agent(new OpenCodeAgentOptions { Permissions = [new PermissionRule { Action = "webfetch", Resource = "*", Effect = PermissionEffect.Deny }] });
+
+        await Assert.That(async () => await agent.RunAsync("hello")).Throws<OpenCodeException>();
+
+        await Assert.That(rules).IsEqualTo(left);
+    }
+
     private void SessionIn(string directory, string destination, Func<bool> moved) =>
         _fake.Session.GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(_ => new SessionResponse
         {

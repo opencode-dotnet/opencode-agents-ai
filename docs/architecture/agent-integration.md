@@ -622,7 +622,8 @@ What an application can expect of them:
   the same one, on every system.
 - **A taken ID.** When the directory has a skill or an agent of that ID, the run fails before the prompt and names it. The
   session then has the rules of before the run, because the application's would open the other one. The
-  same holds for one that the policy forbids. The bridge asks again before each step, and compares what OpenCode has with
+  same holds for one that the policy forbids. When only the answer to the prompt is lost, the run's rules stay: OpenCode can have the prompt, and its
+  turn must not go on without them. The bridge asks again before each step, and compares what OpenCode has with
   what it has added. So when somebody adds a skill or an agent of that ID during the run, theirs counts from then on, and
   the run fails. Two runs in one directory can use the same ID at the same time only
   with the same content.

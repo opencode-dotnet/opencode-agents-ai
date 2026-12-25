@@ -210,14 +210,14 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var hooks = await OrRulesAsBeforeAsync(applied, () => HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld"), answerRequest), additions, pump.Fail, _logger, cancellationToken)).ConfigureAwait(false);
         await using var hooksLifetime = hooks.ConfigureAwait(false);
         var promptId = $"msg_{Guid.NewGuid():N}";
-        var prompt = await OrRulesAsBeforeAsync(applied, () => SendAsync(sessionId, hooks, new SessionPromptRequest
+        var prompt = await SendAsync(sessionId, applied, hooks, new SessionPromptRequest
         {
             Id = promptId,
             Text = string.Join('\n', answerRequest is null ? texts : texts.Append(answerRequest)),
             Files = files,
             Skills = hooks.Proof,
             Delivery = SessionInboxDelivery.Queue,
-        }, cancellationToken)).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
         var callback = new CallerCallback(StopLimit, _logger);
         var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback, name => functions.IsAnswer(sessionId, name), name => functions.NameToDecideBy(sessionId, name, _logger));
@@ -259,26 +259,35 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         }
     }
 
-    /// <summary>A run that ends before OpenCode has its prompt leaves no rule. One for a skill or an agent would open somebody else's, whose ID was the reason for the refusal.</summary>
+    /// <summary>A step before the prompt. When it fails, the run leaves no rule.</summary>
     private async Task<T> OrRulesAsBeforeAsync<T>(AppliedRules? applied, Func<Task<T>> step)
     {
         try
         {
             return await step().ConfigureAwait(false);
         }
-        catch when (applied is not null && !applied.Before.SequenceEqual(applied.Session.Permissions ?? []))
+        catch
         {
-            using var limit = new CancellationTokenSource(StopLimit);
-            try
-            {
-                await _client.Sessions.GetSessionClient(applied.Session.Id).UpdateAsync(new SessionUpdateRequest { Permissions = applied.Before.ToList() }, cancellationToken: limit.Token).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is OpenCodeException or OperationCanceledException)
-            {
-                _logger.RulesLeft(error, applied.Session.Id);
-            }
-
+            await RestoreRulesAsync(applied).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Only for a run whose prompt OpenCode certainly does not have: otherwise the turn could go on without the application's rules. A rule for a
+    /// skill or an agent that stays would open somebody else's, whose ID was the reason for the refusal.
+    /// </summary>
+    private async Task RestoreRulesAsync(AppliedRules? applied)
+    {
+        if (applied is null || applied.Before.SequenceEqual(applied.Session.Permissions ?? [])) { return; }
+        using var limit = new CancellationTokenSource(StopLimit);
+        try
+        {
+            await _client.Sessions.GetSessionClient(applied.Session.Id).UpdateAsync(new SessionUpdateRequest { Permissions = applied.Before.ToList() }, cancellationToken: limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is OpenCodeException or OperationCanceledException)
+        {
+            _logger.RulesLeft(error, applied.Session.Id);
         }
     }
 
@@ -291,8 +300,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         if (stop.Failed) { hooks.RefuseFromNowOn(); }
     }
 
-    private async Task<RunPrompt> SendAsync(string sessionId, HookConnection hooks, SessionPromptRequest request, CancellationToken cancellationToken)
+    private async Task<RunPrompt> SendAsync(string sessionId, AppliedRules? applied, HookConnection hooks, SessionPromptRequest request, CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested) { await RestoreRulesAsync(applied).ConfigureAwait(false); }
         cancellationToken.ThrowIfCancellationRequested();
         using var limit = new CancellationTokenSource();
         try
@@ -311,14 +321,17 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             var admission = await sending.ConfigureAwait(false);
             return new RunPrompt(sessionId, request.Id.Value!, admission.Prompt.Time.Created); // The caller of this method sets the id.
         }
-        catch (OpenCodeApiException error) when (error.Error is InvalidRequestError { Field: "skills" })
+        catch (OpenCodeApiException error) when (error.Status < 500)
         {
+            await RestoreRulesAsync(applied).ConfigureAwait(false);
+            if (error.Error is not InvalidRequestError { Field: "skills" }) { throw; }
             cancellationToken.ThrowIfCancellationRequested();
             throw new InvalidOperationException(await hooks.ExplainRefusalAsync(error.Message, cancellationToken).ConfigureAwait(false), error);
         }
         catch (Exception error) when (error is OpenCodeTransportException or OperationCanceledException or OpenCodeApiException { Status: >= 500 })
         {
             // The server can have taken the prompt although its answer was lost, also behind a gateway. Its stored message then has the time.
+            // So the application's rules stay, too.
             await StopAsync(new RunPrompt(sessionId, request.Id.Value!, double.MaxValue), delivered: false, [], hooks).ConfigureAwait(false); // As above.
             cancellationToken.ThrowIfCancellationRequested();
             throw;
