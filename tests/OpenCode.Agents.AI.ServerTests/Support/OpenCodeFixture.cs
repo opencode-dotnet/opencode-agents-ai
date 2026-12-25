@@ -90,7 +90,8 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
     /// <param name="codeMode">Whether the model gets <c>execute</c> instead of the single tools.</param>
     /// <param name="more">More options.</param>
     /// <param name="loggerFactory">Where the agent logs.</param>
-    internal static OpenCodeAgent Agent(OpenCodeClient client, string directory, OpenCodeHooks? hooks, bool codeMode = false, Action<OpenCodeAgentOptions>? more = null, ILoggerFactory? loggerFactory = null)
+    /// <param name="id">The ID and the name. A workflow names its step after them.</param>
+    internal static OpenCodeAgent Agent(OpenCodeClient client, string directory, OpenCodeHooks? hooks, bool codeMode = false, Action<OpenCodeAgentOptions>? more = null, ILoggerFactory? loggerFactory = null, string? id = null)
     {
         var options = new OpenCodeAgentOptions
         {
@@ -100,7 +101,7 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
             Hooks = hooks,
         };
         more?.Invoke(options);
-        return new OpenCodeAgent(client, options, loggerFactory: loggerFactory);
+        return new OpenCodeAgent(client, options, id: id, name: id, loggerFactory: loggerFactory);
     }
 
     /// <summary>What the caller of the run gets as the results of the tools.</summary>

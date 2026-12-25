@@ -13,6 +13,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- What an application builds with an agent. The package itself ships with the abstractions only. -->
+    <PackageReference Include="Microsoft.Agents.AI" />
+    <PackageReference Include="Microsoft.Agents.AI.Workflows" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Testably.Abstractions" />
   </ItemGroup>
