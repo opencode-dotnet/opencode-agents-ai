@@ -392,13 +392,14 @@ export default {
     const isFor = (runs: readonly Owner[], kind: Kind, id: string) => runs.some((owner) => added[kind].get(id)?.owners.has(owner))
     /**
      * Whether an action uses something that the run of another session has added. The rules that allow it stay in the session of an earlier run, and a
-     * fork has them too. They must not open what somebody else adds with the same ID.
+     * fork has them too. They must not open what somebody else adds with the same ID, also not for a step of the run that is under way.
      */
     const isForeign = async (sessionID: string, action: string, resources: readonly string[]) => {
       const fits = (pattern: string, text: string) => (pattern.endsWith("*") ? text.toLowerCase().startsWith(pattern.slice(0, -1).toLowerCase()) : text === pattern)
       const used = owned().filter(({ rules }) => Object.entries(rules).some(([name, resource]) => fits(name, action) && resources.some((item) => fits(resource, item))))
       const runs = used.length > 0 ? await liveOf(sessionID) : []
-      return used.some(({ kind, id }) => !isFor(runs, kind, id))
+      for (const { kind, id } of used) if (!isFor(runs, kind, id) || !(await isThere(kind, id))) return true
+      return false
     }
     /** Why a run cannot use here what it adds, or nothing. */
     const problemOf = async (owner: Owner, kind: Kind, id: string) => {

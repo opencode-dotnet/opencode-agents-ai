@@ -664,7 +664,8 @@ names and descriptions of their tools and the instructions of the servers, but n
   can attach one of the server's skills to a prompt by its ID. No model does that by itself.
 - **Names.** The rule for the tools of `shop` is `shop_*`. So the run fails when that would hold for the tools of somebody else, for example those of
   a server `shop_eu`. Your `shop_eu` beside a server `shop` works, unless that one has a tool such as `eu_pay`. The bridge asks again before each step.
-- **A server that somebody adds to the configuration under the same name** during the run starts only when the run has ended: OpenCode takes the first of the two, and that is the bridge's.
+- **A server that somebody adds to the configuration under the same name** during the run takes the place of the run's one at once. The run ends with its next step.
+  Until then the bridge refuses each use, also by a script that goes on: it looks each time whether OpenCode still has what the run has added. Only a call that OpenCode sends in the moment after that look reaches the other server. The same look holds for skills and agents (tried on 2.6.7).
 - **When OpenCode loads its plugins again** during a run, the server ends and starts anew with the run's next step. OpenCode has read the list of
   tools before that, so in this one step the model does not have the server's tools: a call fails with "No tool named", and the next step has them.
 

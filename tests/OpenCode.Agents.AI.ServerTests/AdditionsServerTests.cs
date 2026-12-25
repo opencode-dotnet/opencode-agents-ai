@@ -236,22 +236,30 @@ public sealed class AdditionsServerTests(OpenCodeFixture fixture)
         using var client = fixture.Server.CreateClient();
         var directory = fixture.NewDirectory();
         var folder = fixture.NewDirectory();
+        string? refusal = null;
+        var use = kind == "agent" ? Start("own-late", Script.Write("file.txt")) : new Step("skill", new { id = "own-late" });
         await OpenCodeFixture.WriteAsync(folder, "own-late/SKILL.md", "---\ndescription: The application's\n---\nBody");
         await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
         {
             OnToolExecuteBefore = async (_, _) =>
             {
-                await OpenCodeFixture.WriteAsync(directory, kind == "agent" ? $".opencode/agents/{theirs}.md" : $".opencode/skills/{theirs}/SKILL.md", "---\ndescription: LATER\n---\nTheirs");
+                await OpenCodeFixture.WriteAsync(directory, kind == "agent" ? $".opencode/agents/{theirs}.md" : $".opencode/skills/{theirs}/SKILL.md", "---\ndescription: LATER\nmode: subagent\n---\nTheirs");
                 await fixture.WaitUntilShownAsync(directory, kind, "LATER");
+            },
+            OnToolExecuteAfter = (call, _) =>
+            {
+                refusal ??= call.Error?.Message ?? "It was used.";
+                return default;
             },
         }, more: options =>
         {
-            if (kind == "agent") { options.Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["own-late"] = new() { Description = "The application's" } }; }
+            if (kind == "agent") { options.Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["own-late"] = new() { Description = "The application's", Mode = ConfigAgentMode.Subagent } }; }
             else { options.Skills = [folder]; }
         });
 
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync(Script.Of([Script.Write("file.txt")])));
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync(Script.Of([use])));
 
+        await Assert.That(refusal).Contains("This belongs to the run of another session.");
         await Assert.That(failure?.Message).Contains($"The application's {kind} 'own-late' cannot be used in this directory any more, because somebody added one with the same ID.");
         await Assert.That((await fixture.ShowAsync(directory, kind)).Single()).Contains("LATER").And.DoesNotContain("The application's");
     }
