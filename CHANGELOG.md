@@ -5,25 +5,15 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
-- A run ends when its work died with the server. After a crash and a restart of a plain `opencode serve`, an interrupted
-  turn fails with an `InvalidOperationException`, and a subagent or a shell in the background gives a warning in the log
-  beside the answer. Before, the run waited until it was cancelled.
-- `Hooks.OnSessionPrompt` can change or refuse a prompt before OpenCode stores it, also one that the model writes for a subagent.
-- `Hooks.OnSessionContext` can change what the model reads in one step: the system prompt, the conversation, the tools and the settings.
-- `Hooks.OnSessionRetry` decides whether OpenCode sends a failed request to a model again, and after which time.
-- `Hooks.OnSessionIdle` can send the agent back to work before it stops, within the same run. It is experimental, as in OpenCode.
-- `Hooks.OnSessionStep` can give the model a message before each step. It is experimental, as in OpenCode.
-- `McpServersPerSession` keeps the servers in `McpServers` to the run's session and its subagents, while a run lasts. It needs the bridge.
-- A run fails on an OpenCode that is older than 2.6.0 and says so. Before, some features were missing without an error.
-- Another session can no longer use the application's skills and agents when it has rules that allow them: a fork, or the session of an earlier run.
-
-## [0.1.0-preview.1]
-
 - Added `OpenCodeAgent` for Microsoft Agent Framework workflows, with regular and streaming
   runs, session reuse and resume by ID, a permission callback and tags on the caller's activity.
   A run waits for the background work that its prompt starts and returns the answers that follow it.
   It throws when the session fails, also before it took the prompt, and when the server goes away and
   does not come back. A run that is cancelled, abandoned or failed stops its work on the server.
+- A run ends when its work died with the server. After a crash and a restart of a plain `opencode serve`, an interrupted
+  turn fails with an `InvalidOperationException`, and a subagent or a shell in the background gives a warning in the log
+  beside the answer.
+- A run fails on an OpenCode that is older than 2.6.0 and says so.
 - `OnFormRequest` answers the agent's questions and other forms, also those of an MCP server. Without it, a
   question is cancelled and the model goes on without an answer, any other form of the session fails the run,
   and an MCP server's form waits for another client. When OpenCode asks whether it may search the web, only that
@@ -32,12 +22,16 @@ Each released version links straight to its GitHub Release tag.
   refuse a call, replace a result and decide a permission, also in subagents and scripts. The hooks need a small
   plugin in the server, which this package brings: `AddAgentBridge()` loads it in a server that the application
   starts, and `InstallBridge` in one that runs already.
+- `Hooks.OnSessionPrompt` can change or refuse a prompt before OpenCode stores it, also one that the model writes for a subagent.
+- `Hooks.OnSessionContext` can change what the model reads in one step: the system prompt, the conversation, the tools and the settings.
+- `Hooks.OnSessionRetry` decides whether OpenCode sends a failed request to a model again, and after which time.
+- `Hooks.OnSessionIdle` can send the agent back to work before it stops, within the same run. It is experimental, as in OpenCode.
+- `Hooks.OnSessionStep` can give the model a message before each step. It is experimental, as in OpenCode.
 - `Providers` gives the agent the application's own model endpoint. Its address and key go along with each request of the
   session and never become part of the server. `Hooks.OnSessionModelRequest` can change the address and the headers of
   each request, for a token that changes. Both need the same plugin.
-- `Skills` and `Agents` give the agent's sessions the application's own skills and agents, while a run lasts. The model of
-  another session in the directory does not use them, unless that session allows everything, is a fork, or
-  belongs to an earlier run with the same ID. Both need the same plugin.
+- `Skills` and `Agents` give the agent's sessions the application's own skills and agents, while a run lasts. Other
+  sessions in the directory do not get them. Both need the same plugin.
 - `RunAsync<T>` returns the answer as an object, and `ResponseFormat` with a JSON schema works in every run. The package checks
   the answer against the schema, the model can correct it, and the run fails when there is none that fits.
 - A tool's result is its text, and its images and files are in `AdditionalProperties["Files"]` of the
@@ -55,6 +49,7 @@ Each released version links straight to its GitHub Release tag.
 - `OpenCodeAgentOptions.McpServers` makes MCP servers available in the session's directory. `Model`, `Agent`,
   `Permissions` and `Directory` apply in every run, also when it continues a session. A continued session moves
   only to a directory of another project.
+- `McpServersPerSession` keeps the servers in `McpServers` to the run's session and its subagents, while a run lasts. It needs the plugin, too.
 - The constructors take an `ILoggerFactory`. The log says when a stopped run could not stop its work on the server.
 - Built on Microsoft Agent Framework 1.29.0.
 - Uses `OpenCodeDotNet.Sdk` 2.2.2, which is built for OpenCode 2.6.7.

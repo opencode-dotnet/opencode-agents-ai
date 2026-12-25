@@ -13,8 +13,8 @@ as GitHub Issues in this repository, on the family's
 **The provider is available from source. No package is published yet.**
 
 `OpenCodeAgent` supports regular and streaming runs, answers as an object of a type, session reuse, permission callbacks, hooks before
-and after a tool, for a permission and before each request to a model, the application's own model endpoint,
-skills and agents, reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
+and after a tool, for a permission, a prompt, each step and each request to a model, the application's own model endpoint,
+skills, agents and MCP servers for one session, reconnect recovery and activity tags. The [README](../README.md) covers usage and limits.
 
 The [quality gates](engineering/quality-gates.md) cover the public API of every shipped asset,
 analyzers, formatting, Slopwatch, duplicated code, the memory that a run allocates, and package validation. The repository has
@@ -27,16 +27,8 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 The steps are in `engineering/workflow.md` ("A release"); the publication is authorized
 separately.
 
-**The second preview package, `0.1.0-preview.2`,** is built, on branches of its own. It brings:
-
-1. A run that ends by itself when its turn, a subagent or a shell has died with the server.
-2. The five hooks of a session: `OnSessionPrompt`, `OnSessionRetry`, `OnSessionIdle`, `OnSessionStep` and
-   `OnSessionContext`.
-3. MCP servers for one session instead of the whole directory.
-4. A check of OpenCode's version when a run starts, so that one that is too old is named.
-
-With it, every row of [feature parity](architecture/feature-parity.md) is proven, the list of the features of
-Microsoft's Copilot provider. No stable version comes before that.
+With it, every row of [feature parity](architecture/feature-parity.md) is proven or dropped with its reason; the list is the
+features of Microsoft's Copilot provider. It is a preview: a later version can change its API. When a stable version comes is not decided.
 
 ## Later
 
