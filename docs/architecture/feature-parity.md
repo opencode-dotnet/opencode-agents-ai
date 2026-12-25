@@ -71,6 +71,7 @@ run it yet.
 | T | Dependency injection, MAF's hosting, DevUI, A2A and AG-UI | Not tried | |
 | U | Evaluation with `EvaluateAsync` | Not tried | |
 | V | Declarative agents and workflows | Does not work | MAF needs a factory for each kind of agent, and this package has none |
+| W | One agent for many users at the same time | Works | `SessionServerTests`: functions and permission requests reach their own user. In one directory, the bridge hides the functions of the others (`McpServerTests`) |
 
 ## Rules
 

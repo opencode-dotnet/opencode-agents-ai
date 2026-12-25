@@ -24,7 +24,7 @@ To choose a model, a directory or a permission callback as well, set `Tools` and
 the options instead.
 
 - **Ask before a function runs:** wrap it in `ApprovalRequiredAIFunction`. OpenCode then asks your permission callback first. A rule
-  in `Permissions` that names or denies the function takes precedence, and the agent logs a warning when such a rule allows the
+  in `Permissions` that names or denies the function, such as one for `*_get_stock`, takes precedence, and the agent logs a warning when such a rule allows the
   function without asking. If your callback answers `Always`, OpenCode does not ask again for that function in the same session.
 - **Give each function a unique name.** Your callback and your hooks see the function under the name that you gave it, so they can
   base decisions on it. If OpenCode, an MCP server or a plugin has a tool or a permission with the same name, for example `edit`, the
@@ -62,6 +62,8 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
 });
 ```
 
+- **To find the names of a model,** run `opencode models` in your project. It prints one model per line as `anthropic/claude-sonnet-5-5`: the part before the first `/` is the `ProviderId`, the rest is the `Id`. In code,
+  `client.LanguageModels.ListModelsAsync()` returns the same list.
 - **Applied in every run:** `Model`, `Agent`, `Permissions` and `McpServers` also apply when you continue a session. `Title` only
   applies to a session that the agent creates.
 - **Your permission rules take precedence.** Each run adds them after the rules that the session already has. They stay in the

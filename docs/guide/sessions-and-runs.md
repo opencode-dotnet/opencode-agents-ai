@@ -52,12 +52,46 @@ var followUp = await agent.RunAsync("Which file should I read first?", resumed,
 Console.WriteLine(followUp.Text);
 ```
 
+Agent Framework's way to save a session works too: `SerializeSessionAsync` returns JSON that you can store, and `DeserializeSessionAsync` restores the session from it, also in another process and with a new agent.
+The JSON contains the session's ID and its `StateBag`. The conversation itself stays on the OpenCode server.
+
 **Start only one run at a time in a session.** Two runs at the same time share their functions, instructions and callbacks, and nothing refuses the
 second one: a permission request can reach the wrong callback. Wait for the first run, or give the second one its own session.
 
 A continued session stays where it is unless `Directory` belongs to another project: another repository, or a directory
 outside one. In the same project it does not move, even if you set another subdirectory, because the model can move its
 session into a worktree. A move is permanent.
+
+## Serve several users with one agent
+
+One agent can serve many users at the same time. Give each user a session of their own. A permission request and a function call always run in the context of the run that caused them, so an `AsyncLocal` tells you whose
+they are:
+
+```csharp
+using System.Threading;
+using OpenCode.Sdk.Models;
+
+var user = new AsyncLocal<string?>();
+var agent = client.AsAIAgent(new OpenCodeAgentOptions
+{
+    OnPermissionRequest = async (request, token) => await AskAsync(user.Value, request, token)
+        ? new() { Decision = PermissionReply.Once }
+        : new() { Decision = PermissionReply.Reject, Message = "The user said no." },
+});
+
+// Where you handle the request of a user, in an async method:
+user.Value = "ada";
+var response = await agent.RunAsync("Update the README.", session);
+```
+
+`request.SessionId` is not enough for this, because it can be the ID of a subagent.
+
+**If your agent has functions and several users work in the same directory, load the [bridge](permissions-and-hooks.md#load-the-bridge).** OpenCode offers the functions of a run to every session in the directory. With the
+bridge, each model sees only those of its own user. Without it, a model also calls the functions of the others. The package refuses these calls, so no function runs for the wrong user, but they cost time and money: in our test
+with five users and a small model, a run needed 37,000 input tokens instead of 23,000. Without the bridge, give each user a directory.
+
+- **At a server that is already running,** `InstallBridge` installs the bridge only if the run needs it for something else, such as hooks.
+- **In Code Mode,** the model sees the functions of all users also with the bridge.
 
 ## Attach files
 
