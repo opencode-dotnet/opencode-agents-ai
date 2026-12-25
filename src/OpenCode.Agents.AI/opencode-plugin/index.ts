@@ -201,7 +201,12 @@ export default {
     async function* lineOf(sessionID: string): AsyncGenerator<string> {
       for (let current: string | null = sessionID; current !== null; current = parents.get(current) ?? null) {
         yield current
-        if (!parents.has(current)) parents.set(current, (await host.session.get({ sessionID: current as never })).parentID ?? null)
+        if (parents.has(current)) continue
+        const session = await host.session.get({ sessionID: current as never }).catch((error) => {
+          // When OpenCode ends while it deletes a session, those below it stay. Any other error must not pass over a hook.
+          if (current === sessionID || error?._tag !== "SessionNotFoundError") throw error
+        })
+        if (session) parents.set(current, session.parentID ?? null)
       }
     }
     /** Their registrations, the nearest first. */

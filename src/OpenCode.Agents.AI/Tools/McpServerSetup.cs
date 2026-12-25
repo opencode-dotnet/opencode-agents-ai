@@ -38,6 +38,7 @@ internal static class McpServerSetup
             var problem = server.Status switch
             {
                 McpStatusFailed => "could not start",
+                McpStatusNeedsAuth when server.IntegrationId is null => "refuses the requests without a valid token in its Headers",
                 McpStatusNeedsAuth => "needs a sign-in",
                 _ => null,
             };

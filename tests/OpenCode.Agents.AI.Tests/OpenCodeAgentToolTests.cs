@@ -258,11 +258,12 @@ public sealed class OpenCodeAgentToolTests : IDisposable
     [Arguments("get_weather=ask", "get_weather")]
     [Arguments("get_weather=deny", "get_weather")]
     [Arguments("get_*=ask", "get_*")]
-    public async Task Agent_Should_Warn_About_A_Rule_For_The_Plain_Name_Of_A_Function(string rule, string? named = null)
+    [Arguments("get_weather=ask", "get_weather", "get.weather")]
+    public async Task Agent_Should_Warn_About_A_Rule_For_The_Plain_Name_Of_A_Function(string rule, string? named = null, string function = "get_weather")
     {
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Tools = [Weather()], Permissions = Rules(rule) }, loggerFactory: _logger);
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Tools = [AIFunctionFactory.Create(() => "", function)], Permissions = Rules(rule) }, loggerFactory: _logger);
 
-        (LogLevel, string)[] expected = named is null ? [] : [(LogLevel.Warning, $"The permission rule '{named}' does not hold for the application's function 'get_weather'. For the function, write '*_get_weather'.")];
+        (LogLevel, string)[] expected = named is null ? [] : [(LogLevel.Warning, $"The permission rule '{named}' does not hold for the application's function '{function}'. For the function, write '*_get_weather'.")];
         await Assert.That(_logger.Entries).IsEquivalentTo(expected);
     }
 

@@ -50,6 +50,7 @@ Each released version links straight to its GitHub Release tag.
   `Permissions` and `Directory` apply in every run, also when it continues a session. A continued session moves
   only to a directory of another project.
 - `McpServersPerSession` keeps the servers in `McpServers` to the run's session and its subagents, while a run lasts. It needs the plugin, too.
+  OpenCode's sign-in is off for them unless the application sets `OAuth`, because all sessions would share the account.
 - The constructors take an `ILoggerFactory`. The log says when a stopped run could not stop its work on the server.
 - Built on Microsoft Agent Framework 1.29.0.
 - Uses `OpenCodeDotNet.Sdk` 2.2.2, which is built for OpenCode 2.6.7.

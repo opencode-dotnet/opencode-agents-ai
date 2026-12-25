@@ -101,7 +101,7 @@ internal sealed class AgentTools
     {
         foreach (var (name, function) in _functions)
         {
-            foreach (var rule in rules.Where(rule => Fits(rule, function.Name) && !Fits(rule, OfferedName("", name)))) { logger.RuleMissesFunction(rule.Action, function.Name, name); }
+            foreach (var rule in rules.Where(rule => (Fits(rule, function.Name) || Fits(rule, name)) && !Fits(rule, OfferedName("", name)))) { logger.RuleMissesFunction(rule.Action, function.Name, name); }
         }
 
         static bool Fits(PermissionRule rule, string action) => Matches(rule.Action.ToUpperInvariant(), action.ToUpperInvariant());

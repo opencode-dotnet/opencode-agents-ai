@@ -167,7 +167,7 @@ public sealed class OpenCodeAgentConfigurationTests : IDisposable
         _fake.McpStatuses(
         [
             new McpServer { Name = "crates", Status = new McpStatusFailed { Error = "Invalid MCP server URL: docs.example?key=secret" } },
-            new McpServer { Name = "docs", Status = new McpStatusNeedsAuth { Error = "sign in first" } },
+            new McpServer { Name = "docs", Status = new McpStatusNeedsAuth { Error = "sign in first" }, IntegrationId = "mcp_1" },
             new McpServer { Name = "ready", Status = new McpStatusConnected() },
             new McpServer { Name = "CRATES", Status = new McpStatusFailed { Error = "another server for OpenCode" } },
             new McpServer { Name = "of-the-project", Status = new McpStatusFailed { Error = "not from this agent" } },

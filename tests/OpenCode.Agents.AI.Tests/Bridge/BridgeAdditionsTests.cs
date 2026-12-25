@@ -37,6 +37,7 @@ public sealed class BridgeAdditionsTests
         ];
 
         foreach (var server in servers) { await Assert.That(JsonNode.DeepEquals(BridgeMcpServer.From("x", server).Config, JsonSerializer.SerializeToNode(server))).IsTrue(); }
+        await Assert.That(BridgeMcpServer.From("x", new McpRemoteConfig { Url = "k", Identity = "l" }).Config.ContainsKey("oauth")).IsFalse(); // The identity is the sign-in.
         // A field that a later SDK adds has no value here, and then this fails.
         await Assert.That(servers.Take(2).Append<object>(oauth).SelectMany(server => server.GetType().GetProperties().Where(property => property.GetValue(server) is null))).IsEmpty();
         await Assert.That(BridgeMcpServer.From("my.shop/eu", servers[0]).Rules.Select(rule => rule.Key + " " + rule.Value))
