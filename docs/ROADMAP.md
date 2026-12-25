@@ -30,9 +30,4 @@ separately.
 With it, every row of [feature parity](architecture/feature-parity.md) is proven or dropped with its reason; the list is the
 features of Microsoft's Copilot provider. It is a preview: a later version can change its API. When a stable version comes is not decided.
 
-## Later
-
-- One small example: two OpenCode agents and a .NET step in a MAF workflow, short enough to read in five
-  minutes.
-
 The layer above MAF is out of this repository's scope.
