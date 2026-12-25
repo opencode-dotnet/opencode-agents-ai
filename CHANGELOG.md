@@ -31,7 +31,7 @@ Each released version links straight to its GitHub Release tag.
   session and never become part of the server. `Hooks.OnSessionModelRequest` can change the address and the headers of
   each request, for a token that changes. Both need the same plugin.
 - `Skills` and `Agents` give the agent's sessions the application's own skills and agents, while a run lasts. Other
-  sessions in the directory do not get them. Both need the same plugin.
+  sessions in the directory do not get them on their own. Both need the same plugin.
 - `RunAsync<T>` returns the answer as an object, and `ResponseFormat` with a JSON schema works in every run. The package checks
   the answer against the schema, the model can correct it, and the run fails when there is none that fits.
 - A tool's result is its text, and its images and files are in `AdditionalProperties["Files"]` of the
