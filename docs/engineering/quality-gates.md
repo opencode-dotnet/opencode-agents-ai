@@ -291,11 +291,10 @@ clone stays.
 ## Package compatibility
 
 The package job packs the library with validation on for every code pull request, and the release
-publishes the file of the same job. Package validation runs even without a published-release
-baseline. From the first published release, packs also compare against the previous published
-release, named by `PackageValidationBaselineVersion` in `Directory.Build.props`; before that there
-is no published-release baseline. The local check does not pack with validation, so package
-validation never needs nuget.org locally; the package job's pack is this check.
+publishes the file of the same job. A pack compares the assets of the package with each other, and
+with the last published release, which `PackageValidationBaselineVersion` names in
+`Directory.Build.props`. A restore downloads that release. The local check does not pack; the package
+job's pack is this check.
 
 ## Owned processes
 
