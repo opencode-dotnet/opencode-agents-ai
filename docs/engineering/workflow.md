@@ -115,6 +115,17 @@ the file needs a new policy first.
    refused before the push. When a later job fails, run only the failed jobs again.
 5. After the first release, `PackageValidationBaselineVersion` names the last published version.
 
+When a job of the publishing run fails, nobody starts a new run. The GitHub release and the installation begin only after the
+upload, so the failed job says what is public:
+
+- **The login or the upload:** as a rule nothing is. Repair the policy or the variable, then run the failed jobs again. When the answer of
+  an upload was lost, the second attempt takes its own package as done.
+- **The GitHub release:** the package is public and stays. Run the failed jobs again. When that does not help, create the
+  release by hand with the same tag, commit and notes. A GitHub release without a package cannot happen: it waits for the upload.
+- **Installing from NuGet.org:** NuGet.org can need longer than half an hour. Look whether it lists the version, then run the failed jobs again.
+- **The published package does not work:** its version can never be used again. The maintainer unlists it on NuGet.org, the GitHub
+  release says so, and the next version repairs it.
+
 The bridge plugin has a version of its own. CI compares the plugin with the one in the last published package and refuses
 a change without a new version, because a copy that an application has installed in a project stays as it is.
 

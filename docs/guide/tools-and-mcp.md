@@ -87,8 +87,9 @@ This needs the [bridge](permissions-and-hooks.md#load-the-bridge).
   OpenCode, and attach its skills to a prompt. A session from an earlier run with a server of the same name also gets the new server's
   instructions. If nobody else may have access to any of this, give the agent its own OpenCode server.
 - **Put the token of each user into `Headers`.** OpenCode stores a sign-in for the name and the address of a server, not for a user, so the next session with both would work with the same account. The agent
-  therefore switches OpenCode's sign-in off for these servers. If a server refuses the requests, the run continues without its tools, and the log says why. If all your users may share one account, set `OAuth`, for example to
-  `McpRemoteConfigOAuth.FromMcpOAuthConfig(new McpOAuthConfig())`. Servers without `McpServersPerSession` always share a sign-in.
+  therefore switches OpenCode's sign-in off for these servers. If a server refuses the requests when a run starts, the run continues without its tools and logs a warning; if it begins to refuse later, there is none. To see the log, pass an `ILoggerFactory`
+  to the constructor of `OpenCodeAgent`. If all your users may share one account, set `OAuth`, for example to
+  `McpRemoteConfigOAuth.FromMcpOAuthConfig(new McpOAuthConfig())`. All sessions share an `Identity`, too. Servers without `McpServersPerSession` share a sign-in, too, if they have one.
 - **The rules stay in the session.** After the run, OpenCode uses a person's own server of the same name in that session without
   asking, even if their rules say `ask`.
 
