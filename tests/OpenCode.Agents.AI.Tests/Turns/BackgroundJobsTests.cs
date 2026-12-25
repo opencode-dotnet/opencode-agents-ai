@@ -298,7 +298,8 @@ public sealed class BackgroundJobsTests
             if (stage == 6) { _fake.EndBus(); }
             return Active();
         });
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => new(reply) });
+        // On a slow machine, the looks that the run takes by itself would be in the trace, too.
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { OnPermissionRequest = (_, _) => new(reply) }) { InboxGrace = TimeSpan.FromHours(1), LifeLimit = TimeSpan.FromHours(1) };
 
         // Cut the feed before each wake in turn: an early return must fail even if a buffered
         // terminal would otherwise force a recheck and conceal a missed pending signal.

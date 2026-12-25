@@ -1314,7 +1314,10 @@ public sealed class OpenCodeAgentRunTests
                 _fake.EndBus();
                 return new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
             },
-        });
+        })
+        {
+            LifeLimit = TimeSpan.FromHours(1),
+        };
 
         var error = await CaptureRunFailureAsync(agent, updates);
 
@@ -1796,7 +1799,7 @@ public sealed class OpenCodeAgentRunTests
 
     private async Task<Exception?> CaptureRunFailureAsync(List<AgentResponseUpdate> updates)
     {
-        await using var agent = new OpenCodeAgent(_fake.Client);
+        await using var agent = new OpenCodeAgent(_fake.Client) { LifeLimit = TimeSpan.FromHours(1) };
         return await CaptureRunFailureAsync(agent, updates);
     }
 

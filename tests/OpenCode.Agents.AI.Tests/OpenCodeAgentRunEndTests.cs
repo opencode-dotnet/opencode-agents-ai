@@ -636,7 +636,7 @@ public sealed class OpenCodeAgentRunEndTests
     }
 
     /// <summary>Without a grace of its own, a test that waits for one fails by its time limit.</summary>
-    private OpenCodeAgent Agent(TimeSpan? inboxGrace = null) => new(_fake.Client) { InboxGrace = inboxGrace ?? TimeSpan.FromHours(1) };
+    private OpenCodeAgent Agent(TimeSpan? inboxGrace = null) => new(_fake.Client) { InboxGrace = inboxGrace ?? TimeSpan.FromHours(1), LifeLimit = TimeSpan.FromHours(1) };
 
     private static string Texts(Microsoft.Agents.AI.AgentResponse response) =>
         string.Join('|', response.Messages.Select(message => message.Text).Where(text => text.Length != 0));
