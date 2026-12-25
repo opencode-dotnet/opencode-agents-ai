@@ -182,6 +182,12 @@ const LATER: Record<string, string> = {
   forbidden: "because the policy of the server forbids it.",
   different: "because another run uses the ID with another content.",
 }
+/** The connection that offers the functions of a session. The package makes the same name of the session's ID. */
+const connectionOf = (sessionID: string) => {
+  let hash = 14695981039346656037n
+  for (let i = 0; i < sessionID.length; i++) hash = ((hash ^ BigInt(sessionID.charCodeAt(i))) * 1099511628211n) & 0xffffffffffffffffn
+  return `app_${(hash >> 24n).toString(16).padStart(10, "0")}`
+}
 const reasonOf = (error: any) => String(error?.message ?? error)
 const HEADING = "Available subagents:"
 
@@ -191,14 +197,17 @@ const method = { input: data, output: data } as const
 export default {
   id: ID,
   setup: async (host) => {
-    /** The registrations of a session and of the sessions above it, the nearest first. */
-    async function* ownersOf(sessionID: string): AsyncGenerator<Owner> {
-      for (let current: string | null = sessionID; current !== null && owners.size > 0; ) {
-        const owner = owners.get(current)
-        if (owner) yield owner
+    /** A session and the sessions above it. */
+    async function* lineOf(sessionID: string): AsyncGenerator<string> {
+      for (let current: string | null = sessionID; current !== null; current = parents.get(current) ?? null) {
+        yield current
         if (!parents.has(current)) parents.set(current, (await host.session.get({ sessionID: current as never })).parentID ?? null)
-        current = parents.get(current) ?? null
       }
+    }
+    /** Their registrations, the nearest first. */
+    async function* ownersOf(sessionID: string): AsyncGenerator<Owner> {
+      if (owners.size === 0) return
+      for await (const current of lineOf(sessionID)) if (owners.has(current)) yield owners.get(current)!
     }
     /** Those whose application is there. */
     const liveOf = async (sessionID: string): Promise<readonly Owner[]> => {
@@ -659,6 +668,25 @@ export default {
       if (lines.length > 0) tool.description = [tool.description, ...(tool.description.includes(HEADING) ? [] : ["", HEADING]), ...lines].join("\n")
     }
     for (const name of ["context", "compaction", "generate"] as const) await host.session.hook(name, listSubagents as never)
+
+    /**
+     * OpenCode offers the functions of an application to every session in the directory. The model of another one calls them, too, and only gets a refusal.
+     * This saves such calls and protects nothing: the package itself refuses them. So when something fails here, the request keeps all functions.
+     */
+    const hideFunctionsOfOthers = async ({ sessionID, tools }: { readonly sessionID: string; readonly tools?: Data }) => {
+      if (!tools || !Object.keys(tools).some((name) => name.startsWith("app_"))) return
+      try {
+        const own = new Set<string>()
+        for await (const current of lineOf(sessionID)) own.add(connectionOf(current))
+        // OpenCode lists every server but the connection of an application. So somebody's server with such a name stays.
+        const servers = new Set((await host.mcp.list()).data.map((server) => server.name as string))
+        for (const { id, options } of await host.tool.list()) {
+          const name = options?.namespace ?? ""
+          if (/^app_[0-9a-f]{10}$/.test(name) && !own.has(name) && !servers.has(name)) delete tools[id]
+        }
+      } catch {}
+    }
+    for (const name of ["context", "compaction", "generate"] as const) await host.session.hook(name, hideFunctionsOfOthers as never)
 
     // After the list of subagents, so that the application gets the whole request.
     await host.session.hook("context", async (event) => {
