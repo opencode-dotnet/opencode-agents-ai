@@ -43,11 +43,13 @@ public sealed class ContextServerTests(OpenCodeFixture fixture)
         await Assert.That(asked.Distinct(StringComparer.Ordinal).Count()).IsEqualTo(2);
     }
 
-    /// <summary>OpenCode keeps an image of the user as an object with methods, which JSON does not have.</summary>
+    /// <summary>OpenCode keeps an image of the user as an object with methods, which JSON does not have. Only the parts that changed come back.</summary>
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task An_Image_Should_Stay_In_The_Server_And_Reach_The_Model_Unless_The_Hook_Removes_It(bool remove)
+    [Arguments("nothing else")]
+    [Arguments("tools")]
+    [Arguments("text")]
+    [Arguments("image")]
+    public async Task An_Image_Should_Stay_In_The_Server_And_Reach_The_Model_Unless_The_Hook_Removes_It(string changed)
     {
         using var client = fixture.Server.CreateClient();
         var mark = Guid.NewGuid().ToString("N");
@@ -57,7 +59,11 @@ public sealed class ContextServerTests(OpenCodeFixture fixture)
             OnSessionContext = (context, _) =>
             {
                 seen = context.Messages.ToJsonString();
-                if (remove) { context.Messages[0]!["content"]!.AsArray().RemoveAt(1); } // After the text.
+                context.System.Add(new JsonObject { ["type"] = "text", ["text"] = "ADDED-" + mark });
+                var parts = context.Messages[0]!["content"]!.AsArray(); // The run's prompt: a text and the image.
+                if (changed == "tools") { context.Tools.Clear(); }
+                if (changed == "text") { parts[0]!["text"] = "another text"; } // As above.
+                if (changed == "image") { parts.RemoveAt(1); }
                 return default;
             },
         });
@@ -65,8 +71,10 @@ public sealed class ContextServerTests(OpenCodeFixture fixture)
         await agent.RunAsync(new ChatMessage(ChatRole.User, [new TextContent(mark), new DataContent(Convert.FromBase64String(Png), "image/png")]));
 
         await Assert.That(seen).Contains("\"mediaType\":\"image/png\"").And.DoesNotContain(Png);
-        var request = fixture.ModelRequests.Last(request => request.Contains(mark, StringComparison.Ordinal) && request.Contains("\"tools\"", StringComparison.Ordinal));
-        await Assert.That(request.Contains(Png, StringComparison.Ordinal)).IsEqualTo(!remove);
+        var request = fixture.ModelRequests.Single(request => request.Contains("ADDED-" + mark, StringComparison.Ordinal));
+        await Assert.That(request.Contains(Png, StringComparison.Ordinal)).IsEqualTo(changed != "image");
+        await Assert.That(request.Contains("\"name\":\"webfetch\"", StringComparison.Ordinal)).IsEqualTo(changed != "tools");
+        await Assert.That(request.Contains("another text", StringComparison.Ordinal)).IsEqualTo(changed == "text");
     }
 
     /// <summary>OpenCode finds a renamed tool by the object of its definition, which JSON does not keep. The name of the plugin comes before the bridge's, so it is asked first.</summary>

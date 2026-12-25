@@ -493,7 +493,9 @@ var hooks = new OpenCodeHooks
   become too long cannot go on: the run fails, and so does every later run in that session.
 - **Keep the beginning the same.** Providers keep the beginning of a request in a cache and charge less for it. When you change the system prompt, the tools or an
   old message in another way in each step, for example with the time, you pay the full price for the whole conversation each time.
-- **This is OpenCode's own JSON,** without a contract. It can change with every version, and the whole conversation goes to your app and back in each step.
+- **This is OpenCode's own JSON,** without a contract. It can change with every version.
+- **The whole request goes to your app in each step,** and what you changed goes back. When you only want to add a message, use
+  [`OnSessionStep`](#tell-the-agent-something-while-it-works): it is asked in each step too, and the message then stays in the conversation.
 
 #### Keep the agent working
 

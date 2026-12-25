@@ -487,7 +487,8 @@ What the hooks see:
   that does not exist and has the reason as its name. An exception in OpenCode's hook would reach the caller as "Server
   failed to handle the request", and end the turn of a model that prompts a subagent. OpenCode puts a line of its own
   before a subagent's first prompt.
-- `OnSessionContext` gets the request of a step as OpenCode has built it, and the model gets what the hook leaves. The bridge sends the JSON of it. OpenCode has an
+- `OnSessionContext` gets the request of a step as OpenCode has built it, and the model gets what the hook leaves. The bridge sends the JSON of it and gets
+  back only those of the four parts whose text the hook has changed; a part that is missing in the answer stays as OpenCode has it. OpenCode has an
   image of the user as an object with methods, so that stays in the plugin, and the application gets a reference with its type; an image in a tool's
   result is there with its bytes. The hook cannot rename a tool: OpenCode knows one again by
   the object of its definition or by its name. The bridge puts the changes into the same objects, so that a tool stays which another plugin has renamed. It ignores a wrong part of the system prompt, and

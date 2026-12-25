@@ -27,7 +27,7 @@ internal sealed record HookAnswer
 
     public BridgePrompt? Prompt { get; init; }
 
-    public BridgeContext? Context { get; init; }
+    public BridgeContextChanges? Context { get; init; }
 
     public BridgeRetryDecision? Decision { get; init; }
 

@@ -219,7 +219,7 @@ export default {
     }
 
     /** The application's answer, or nothing when no application has this hook for the session. */
-    const ask = async (name: string, sessionID: string, content: Data): Promise<Data | undefined> => {
+    const ask = async (name: string, sessionID: string, content: Data | string): Promise<Data | undefined> => {
       const owner = await ownerOf(sessionID)
       const part = partOf(name)
       const refused = part && (owner?.gone ? owner.left.has(part) : owner?.inherited.has(part) && ![...owner.hooks].some((hook) => partOf(hook) === part))
@@ -228,7 +228,7 @@ export default {
       return new Promise((settle) => {
         const id = String(++memory.next)
         // OpenCode refuses an answer with an undefined value inside.
-        owner.open.set(id, { id, name, content: JSON.parse(JSON.stringify(content)), settle })
+        owner.open.set(id, { id, name, content: JSON.parse(typeof content === "string" ? content : JSON.stringify(content)), settle })
         for (const wake of owner.waiting) wake()
       })
     }
@@ -644,13 +644,14 @@ export default {
         const isAsset = original?.source && Object.getPrototypeOf(original) !== Object.prototype
         return isAsset ? { [ASSET]: assets.push(original) - 1, mediaType: original.mediaType } : value
       })
-      const answer = await ask(CONTEXT, sessionID, JSON.parse(content))
+      const answer = await ask(CONTEXT, sessionID, content)
       if (!answer) return
       if (answer.refuse !== undefined) throw new Error(answer.refuse)
+      // Only the parts that the application changed. The others stay with their objects.
       const changed = JSON.parse(JSON.stringify(answer.context), (_, value) => assets[value?.[ASSET]] ?? value)
       // OpenCode knows a tool that another plugin has renamed only by the object of its definition.
-      for (const name of Object.keys(changed.tools)) if (Object.hasOwn(tools, name)) changed.tools[name] = Object.assign(tools[name], changed.tools[name])
-      Object.assign(event, { system: changed.system, messages: changed.messages, tools: changed.tools, options: changed.options })
+      for (const name of Object.keys(changed.tools ?? {})) if (Object.hasOwn(tools, name)) changed.tools[name] = Object.assign(tools[name], changed.tools[name])
+      Object.assign(event, changed)
     })
 
     // The registrations stay when OpenCode loads the bridge again. The application's next call goes to the new copy, or its time runs out.

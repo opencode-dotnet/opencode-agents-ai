@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace OpenCode.Agents.AI.Bridge;
 
@@ -170,8 +171,12 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
     private async Task<HookAnswer> AskContextAsync(BridgeContext sent, CancellationToken token)
     {
         var context = new SessionContextHook { SessionId = sent.SessionId, Agent = sent.Agent, Model = sent.Model, System = sent.System, Messages = sent.Messages, Tools = sent.Tools, Options = sent.Options };
+        // The hook changes the parts in place, so only their text tells which ones.
+        var (system, messages, tools, options) = (sent.System.ToJsonString(), sent.Messages.ToJsonString(), sent.Tools.ToJsonString(), sent.Options.ToJsonString());
         await RunAsync(hooks.OnSessionContext, context, token).ConfigureAwait(false);
-        return new HookAnswer { Context = sent }; // The hook has changed it in place.
+        return new HookAnswer { Context = new BridgeContextChanges(Changed(sent.System, system), Changed(sent.Messages, messages), Changed(sent.Tools, tools), Changed(sent.Options, options)) };
+
+        static T? Changed<T>(T part, string before) where T : JsonNode => part.ToJsonString() == before ? null : part;
     }
 
     private async Task<HookAnswer> AskRetryAsync(BridgeRetry sent, CancellationToken token)
