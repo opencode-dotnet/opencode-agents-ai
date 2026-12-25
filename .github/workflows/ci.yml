@@ -236,7 +236,8 @@ jobs:
       # the pinned tag out and consume the action through the local-path form badge-smith itself
       # uses; the action is github.action_path-relative, so the relocated checkout is
       # self-contained.
-      - name: Checkout BadgeSmith action
+      - &badgesmith
+        name: Checkout BadgeSmith action
         if: always() && github.ref == 'refs/heads/master' && github.event_name == 'push'
         continue-on-error: true
         uses: actions/checkout@v7
@@ -338,8 +339,35 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & $env:OPENCODE_CLI --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet run --project tests/OpenCode.Agents.AI.ServerTests --configuration Release --framework net10.0 --no-build -- --minimum-expected-tests 1 --timeout 8m --output Detailed
+          dotnet run --project tests/OpenCode.Agents.AI.ServerTests --configuration Release --framework net10.0 --no-build -- --minimum-expected-tests 1 --timeout 8m --output Detailed --report-trx --report-trx-filename server.trx --results-directory artifacts/test-results
           exit $LASTEXITCODE
+
+      # As in build-and-test: a badge that fails never fails the CI. A run without a result file posts nothing.
+      - name: Count the tests
+        id: count
+        if: always() && github.ref == 'refs/heads/master' && github.event_name == 'push'
+        continue-on-error: true
+        run: |
+          $counters = ([xml](Get-Content artifacts/test-results/server.trx -Raw)).TestRun.ResultSummary.Counters
+          "passed=$($counters.passed)", "failed=$($counters.failed)", "skipped=$($counters.notExecuted)" >> $env:GITHUB_OUTPUT
+
+      - *badgesmith
+
+      - name: Update the server test badge via BadgeSmith API
+        if: always() && steps.count.outcome == 'success'
+        continue-on-error: true
+        uses: ./.badge-smith/.github/workflows/update-test-badge
+        with:
+          platform: server
+          test_passed: '${{ steps.count.outputs.passed }}'
+          test_failed: '${{ steps.count.outputs.failed }}'
+          test_skipped: '${{ steps.count.outputs.skipped }}'
+          commit_sha: '${{ github.sha }}'
+          run_id: '${{ github.run_id }}'
+          repository: '${{ github.repository }}'
+          server_url: '${{ github.server_url }}'
+          api_base_url: 'https://api.localstackfor.net'
+          hmac_secret: '${{ secrets.TESTDATASECRET }}'
 
   # The tests use the project. What can break in the package is outside of them, so applications install the packed file.
   package:
