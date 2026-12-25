@@ -88,8 +88,10 @@ alone, and the pull request passes the full gate:
    same way.
 4. **Test stack** - last, so a test-host regression is the last commit: TUnit with the
    Microsoft.Testing.Platform hang-dump extension on the platform line TUnit brings, the public API
-   baseline's snapshot stack, and Testably and NSubstitute with its analyzer once a test takes them. A snapshot format
-   change is reviewed as a complete diff. Verify's open-source maintenance-fee exemption in
+   baseline's snapshot stack, and Testably and NSubstitute with its analyzer once a test takes them.
+   A snapshot format change is reviewed as a complete diff. The playground's packages move here too,
+   and with TUnit the version in `playground/workflow/shop/Directory.Packages.props`, because the
+   shop is built outside this repository. Verify's open-source maintenance-fee exemption in
    `tests/Directory.Build.props` runs at most 12 months, and every refresh moves its end month.
 
 A NuGetAudit advisory fails restore; its remedy is a prompt pin bump through this procedure, never a

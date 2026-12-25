@@ -26,6 +26,12 @@
     <PackageVersion Include="Testably.Abstractions.Testing" Version="8.0.0" />
     <PackageVersion Include="TUnit" Version="1.85.0" />
     <PackageVersion Include="Verify.TUnit" Version="33.4.0" />
+    <!-- playground packages -->
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- downlevel targets (netstandard2.0 / net472) -->
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="11.0.1" />
     <PackageVersion Include="System.Diagnostics.DiagnosticSource" Version="10.0.13" />

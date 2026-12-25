@@ -10,6 +10,9 @@ tools and keeps the conversation history. That is why some features behave diffe
 An OpenCode agent can be a step of a workflow, next to other agents and plain .NET code. Each agent keeps its session for the whole workflow, so a loop that returns
 to an agent continues the same conversation.
 
+The [workflow playground](https://github.com/opencode-dotnet/opencode-agents-ai/tree/master/playground/workflow) is a complete app: two OpenCode agents and a test step
+fix a bug, with a loop, permissions and a typed answer.
+
 Agent Framework passes chat messages from an agent to the next step. **A plain function that takes a `string` does not receive them,** and the workflow then ends after the
 agent, without an error. Derive the step from Agent Framework's `ChatProtocolExecutor` instead:
 

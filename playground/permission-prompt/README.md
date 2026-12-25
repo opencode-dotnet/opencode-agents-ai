@@ -1,7 +1,7 @@
 # Permission prompt
 
 The agent wants to run a shell command, and the app asks you in the console first. The code is in
-[`Program.cs`](Program.cs). You need the .NET SDK from this repository's `global.json`, and OpenCode with a
+[`Program.cs`](OpenCode.Agents.AI.Playground.PermissionPrompt/Program.cs). You need the .NET SDK from this repository's `global.json`, and OpenCode with a
 signed-in model provider, as the [main README](../../README.md) describes.
 
 1. Set the environment variable `OPENCODE_PASSWORD` to a password of your choice.
@@ -10,7 +10,7 @@ signed-in model provider, as the [main README](../../README.md) describes.
 3. In another terminal with the same variable, run the sample from the root of this repository:
 
 ```sh
-dotnet run --project playground/OpenCode.Agents.AI.Playground.PermissionPrompt
+dotnet run --project playground/permission-prompt/OpenCode.Agents.AI.Playground.PermissionPrompt
 ```
 
 Answer `y` or `yes` to let the command run once. With any other answer the model learns that you declined

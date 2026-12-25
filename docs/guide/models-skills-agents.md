@@ -63,7 +63,7 @@ var coder = client.AsAIAgent(new OpenCodeAgentOptions
   `openai`, the run fails before the prompt is sent.
 - **After a crash of your app,** the session [refuses requests to a model](permissions-and-hooks.md#after-your-app-has-crashed).
 
-The [Own model endpoint](https://github.com/opencode-dotnet/opencode-agents-ai/tree/master/playground/OpenCode.Agents.AI.Playground.OwnEndpoint)
+The [Own model endpoint](https://github.com/opencode-dotnet/opencode-agents-ai/tree/master/playground/own-endpoint)
 sample reads the address, the key and the model from environment variables.
 
 ## Add skills and subagents

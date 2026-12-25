@@ -30,7 +30,7 @@ var options = new OpenCodeAgentOptions
 await using var agent = new OpenCodeAgent(client, options, ownsClient: true);
 ```
 
-The [Permission prompt](https://github.com/opencode-dotnet/opencode-agents-ai/tree/master/playground/OpenCode.Agents.AI.Playground.PermissionPrompt)
+The [Permission prompt](https://github.com/opencode-dotnet/opencode-agents-ai/tree/master/playground/permission-prompt)
 sample asks in the console before a shell command runs.
 
 The callback gets the requests of the session and its subagents, one at a time and each request once. Your reply goes to OpenCode

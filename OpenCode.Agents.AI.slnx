@@ -8,8 +8,12 @@
     <File Path="nuget.config" />
   </Folder>
   <Folder Name="/playground/">
-    <Project Path="playground/OpenCode.Agents.AI.Playground.OwnEndpoint/OpenCode.Agents.AI.Playground.OwnEndpoint.csproj" />
-    <Project Path="playground/OpenCode.Agents.AI.Playground.PermissionPrompt/OpenCode.Agents.AI.Playground.PermissionPrompt.csproj" />
+    <Project Path="playground/own-endpoint/OpenCode.Agents.AI.Playground.OwnEndpoint/OpenCode.Agents.AI.Playground.OwnEndpoint.csproj" />
+    <Project Path="playground/permission-prompt/OpenCode.Agents.AI.Playground.PermissionPrompt/OpenCode.Agents.AI.Playground.PermissionPrompt.csproj" />
+    <Project Path="playground/workflow/OpenCode.Agents.AI.Playground.Workflow/OpenCode.Agents.AI.Playground.Workflow.csproj" />
+    <Project Path="playground/workflow/OpenCode.Agents.AI.Playground.Workflow.AppHost/OpenCode.Agents.AI.Playground.Workflow.AppHost.csproj">
+      <Build Project="false" />
+    </Project>
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/OpenCode.Agents.AI/OpenCode.Agents.AI.csproj" />
