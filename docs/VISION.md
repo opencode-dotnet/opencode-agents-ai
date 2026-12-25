@@ -1,9 +1,9 @@
 # Vision
 
-Date: 2026-12-23
+Date: 2026-12-25
 
-**Microsoft Agent Framework, adapted to OpenCode: what Microsoft's Copilot provider does for
-Copilot, this package does for OpenCode, with the same features and through the same abstractions.**
+**OpenCode as a first-class agent in Microsoft Agent Framework: what an application can do with an agent
+there, it can do with OpenCode. What makes OpenCode a coding agent stays its own.**
 
 ## Who it is for
 
@@ -13,8 +13,12 @@ permissions. OpenCode becomes one more `AIAgent` beside their other agents and t
 
 ## What done means
 
-Every row of [feature parity](architecture/feature-parity.md) is proven, or the maintainer has dropped
-it because OpenCode cannot support it.
+[Feature parity](architecture/feature-parity.md) has two lists:
+
+- **The floor: what Microsoft's Copilot provider offers.** Every row is proven, or the maintainer has dropped it
+  because OpenCode cannot support it.
+- **What a user of the framework expects of an agent.** Every row says whether it works, works in another way or does
+  not work, with a test or a link.
 
 ## What it is not
 
@@ -26,7 +30,7 @@ it because OpenCode cannot support it.
 ## How it is used
 
 - Every design, plan and brief starts with the bold sentence above, word for word, and names the
-  parity rows it serves.
+  rows of the two lists that it serves.
 - Work that serves no row starts only when the maintainer decides so.
 - What a design, plan or brief leaves out or leaves for later is written in it.
 - Only the maintainer changes this page.

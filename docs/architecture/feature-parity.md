@@ -1,10 +1,13 @@
 # Feature Parity
 
-Date: 2026-12-23
+Date: 2026-12-25
 
-The definition of done for this package (`../VISION.md`): what Microsoft's Copilot provider
-(`Microsoft.Agents.AI.Copilot`, MAF 1.29.0) offers, and the proof that this package offers the
-same for OpenCode. This file owns the state of each feature; the roadmap only links here.
+The definition of done for this package (`../VISION.md`), in two lists. The first one is the floor: what
+Microsoft's Copilot provider (`Microsoft.Agents.AI.Copilot`, MAF 1.29.0) offers, and the proof that this
+package offers the same for OpenCode. The second one is what a user of MAF expects of an agent beside
+that. This file owns the state of each feature; the roadmap only links here.
+
+## What Microsoft's provider offers
 
 | # | Feature of Microsoft's provider | State | Proof |
 |---|---|---|---|
@@ -33,32 +36,52 @@ same for OpenCode. This file owns the state of each feature; the roadmap only li
 How OpenCode meets a row is in `agent-integration.md`: when a turn ends, what happens without a
 permission callback, and what a cancelled run does on the server.
 
-MAF's workflows, checkpoints and agent middleware take any `AIAgent`, so they need no row. The proof of
-runs, sessions and `tools` includes one inside a MAF workflow. Two parts of MAF are made for agents over an
-`IChatClient`, and neither this package nor Microsoft's provider has them:
-
-- In a handoff workflow another agent can hand off to an OpenCode agent, but an OpenCode agent cannot hand
-  off. MAF gives the handoff functions and their instructions in the run options, which both providers
-  ignore (row 18). Real server 2026-12-22: a handoff to an OpenCode agent worked, one from it did not, and a
-  group chat with turns in a fixed order worked.
-- Function middleware refuses an agent without MAF's own tool loop. OpenCode runs the tool loop here, as
-  Copilot does there. Real server 2026-12-22: function middleware refused, and agent middleware worked for
-  both kinds of run.
-
 Microsoft's provider passes on more hooks than row 14 names: `OnUserPromptTransformed`, `OnAgentStop`,
 `OnSubagentStart` and `OnSubagentStop`. They are Copilot's. OpenCode's own hooks are the measure here.
 
 Web links and hosted files as attachments have no row, because `DataContent` is the only attachment that
 Microsoft's provider sends, and it leaves the others out without an error. This package fails the run instead.
 
+## What a user of the framework expects
+
+The agent itself is in the first list. This one has what an application builds with it. "Not tried" stands where nobody has
+run it yet.
+
+| | Expectation | State | Proof, or what happens instead |
+|---|---|---|---|
+| A | A step of a workflow, beside other agents and .NET code | Works | Real server 2026-12-25, with a scripted model: streaming, tool calls, a permission question during a step, and a loop back to an agent in the same session. [What a .NET step between two agents needs](../guide/workflows-and-limits.md#use-the-agent-in-a-workflow) |
+| B | Checkpoints of a workflow | Works in another way | The checkpoint has the session's ID and `StateBag` (`OpenCodeAgentSessionTests`). Going back to it does not take back the conversation in OpenCode or the files. Going back was not tried |
+| C | Another agent hands off to this one | Works | Real server 2026-12-22 |
+| D | This agent hands off to another one | Does not work | MAF gives the handoff functions in the run options, which are ignored (`RunAsync_Should_Queue_The_Messages_Text_Whatever_The_Run_Options_Say`). Real server 2026-12-22 |
+| E | Group chat | Works in another way | Real server 2026-12-22, with turns in a fixed order. The agent gets the messages of the others as one text, without who said what |
+| F | An answer as an object, `RunAsync<T>` | Works | `AnswerSchemaTests`, `StructuredAnswerTests`. A workflow passes no run options to its agents, so there it takes agent middleware that adds the format |
+| G | Functions, instructions and settings for one run | Does not work | Of the run options, only `ResponseFormat` is used (row 18) |
+| H | A long answer in the background, with a continuation token | Does not work | The run waits and returns the complete answer. A token is refused (`RunAsync_Should_Refuse_A_Continuation_Token`) |
+| I | Approvals as MAF's own content, which a workflow and a user interface can show | Does not work | A callback answers while the run waits ([ADR 0002](../adr/0002-permission-requests-go-to-a-caller-callback.md)) |
+| J | Two runs in one session at the same time | Does not work | They [share the functions, instructions and callbacks](agent-integration.md#the-applications-functions). Nothing refuses the second one |
+| K | Agent middleware | Works | Real server 2026-12-22, for both kinds of run |
+| L | Function middleware | Does not work | MAF refuses an agent without its own tool loop. Real server 2026-12-22. [Hooks](../guide/permissions-and-hooks.md) take its place |
+| M | Middleware around the model's client | Does not work | OpenCode calls the model. `OnSessionModelRequest` and `OnSessionContext` see each request |
+| N | Conversation history and compaction by MAF | Works in another way | OpenCode keeps and compacts the conversation |
+| O | Roles and authors of the messages | Works in another way | All text becomes one prompt. `Instructions` go into the system prompt |
+| P | Telemetry with `UseOpenTelemetry` | Works | `OpenCodeAgentTelemetryTests`; real server 2026-12-25: one trace for a workflow, and for each agent a span with session, model and cost |
+| Q | `GetService` | Works in another way | It gives the agent and its metadata (`GetService_Should_Return_Provider_Metadata_Named_Opencode`), not the `OpenCodeClient` |
+| R | This agent as a function of another one, and the other way round, with `AsAIFunction` | Not tried | The functions themselves work (row 10) |
+| S | Context providers with `UseAIContextProviders` | Not tried | |
+| T | Dependency injection, MAF's hosting, DevUI, A2A and AG-UI | Not tried | |
+| U | Evaluation with `EvaluateAsync` | Not tried | |
+| V | Declarative agents and workflows | Does not work | MAF needs a factory for each kind of agent, and this package has none |
+
 ## Rules
 
-- The abstractions come from MAF, and the list of capabilities comes from Microsoft's provider. The shape of
+- The abstractions come from MAF, and the first list comes from Microsoft's provider. The shape of
   what the harness owns, such as hooks, agent profiles, skills and model providers, is OpenCode's: its names
   and its meaning, not Copilot's translated.
-- The state is `Proven`, `Partly` with what is missing, `Planned`, or `Dropped` with the date and the
+- In the first list, the state is `Proven`, `Partly` with what is missing, `Planned`, or `Dropped` with the date and the
   reason. Only the maintainer drops a row, because OpenCode cannot support it, and the reason links
   the checks (`../engineering/workflow.md`, Claims about OpenCode). A row without a state is a defect.
+- In the second list, the state is `Works`, `Works in another way`, `Does not work` or `Not tried`. `Works` names a test
+  or the date of a run against a real server; the others say what happens instead. When the package is done, no row says `Not tried`.
 - `Proven` names its proof: the test that fails when the feature breaks, and the date of a run against
   a real OpenCode server for each row that depends on what the server or the model does.
 - The change that adds or breaks a feature updates its row.
