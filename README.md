@@ -80,6 +80,7 @@ The agent reads a few files and then prints its answer. A model can need a minut
 - **The server uses your OpenCode login and configuration,** as `opencode` in a terminal does.
 - **If you don't choose a model, OpenCode does,** and that can be an expensive one. Set `Model` to
   [choose one yourself](docs/guide/tools-and-mcp.md#choose-the-model-and-add-mcp-servers).
+- **Denying `read` for a file does not hide it while `grep` is allowed.** See [what each rule covers](docs/guide/permissions-and-hooks.md#write-a-rule).
 - **If you leave out `Permissions`,** OpenCode's own rules decide. When they require a person's approval, the agent rejects the
   action until your app [answers the request](docs/guide/permissions-and-hooks.md#answer-permission-requests). Actions that they allow
   still run.

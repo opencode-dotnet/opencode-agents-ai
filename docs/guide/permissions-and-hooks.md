@@ -7,7 +7,36 @@ before and after a tool, for prompts and for requests to a model.
 
 **None of these is a sandbox.** For real isolation, run OpenCode in a container.
 
+## Write a rule
+
+A rule has an `Action`, a `Resource` and an `Effect`. The last rule that matches decides. In both texts, `*` stands for any characters, also `/`, and `?` for one.
+
+| `Action` | Covers | `Resource` is | Example |
+|---|---|---|---|
+| `read` | Reading a file | Its path, relative to the session's directory | `secrets/*` |
+| `edit` | Creating, changing and deleting files | The path | `docs/*.md` |
+| `shell` | Commands | The command with its arguments; each part of a combined one is checked | `git status *` |
+| `grep` | Searching in files | **The text that it looks for, not the file** | `TODO*` |
+| `glob` | Listing files by name | The name pattern that it looks for | `**/*.cs` |
+| `external_directory` | Files and commands outside the project | The other directory | `/srv/shared/*` |
+| `webfetch` | Opening a web page | Its address | `https://learn.microsoft.com/*` |
+| `websearch` | Searching the web | The search text | `dotnet *` |
+| `subagent`, `skill` | Starting a subagent, loading a skill | Its ID | `explore` |
+| `<server>_<tool>` | A tool of an MCP server | Always `*` | Action `docs_*` for all tools of `docs` |
+| `*_<function>` | [Your own function](tools-and-mcp.md#add-your-own-functions-and-instructions) | Always `*` | Action `*_get_stock`. Without `*_`, the rule does nothing |
+
+- **A wrong name blocks nothing, and nobody tells you.** `bash`, for example, is not the action for commands. So first deny `*` for `*`, and then allow what the agent needs, as in the
+  [example below](#combine-rules-and-hooks). Write actions in lower case: only on Windows, case makes no difference.
+- **Denying `read` for a file does not protect it.** With `read` denied for `*.env`, `grep` for `key=` can still print that line of the file, and a command such as `cat .env` prints all of it. To
+  protect a file, also deny `grep` and `shell` for `*`, or keep the file out of the directory.
+- **Write the full path** of a directory outside the project. OpenCode replaces `~` only in its own configuration.
+
+OpenCode's documentation has the [complete list](https://opencode.ai/docs/permissions).
+
 ## Answer permission requests
+
+Agent Framework puts approval requests into the response, and you answer them with the next run. Here, a callback answers while the run waits. OpenCode asks in the middle of its work, sometimes
+several times for one tool call, and continues only after the answer. So you never find a `ToolApprovalRequestContent` in the response.
 
 Without a callback, the agent rejects permission requests with an explanation. Actions that OpenCode's rules already allow still run.
 This callback rejects every request. To approve an action once, return a reply with `Decision = PermissionReply.Once`.
@@ -36,6 +65,8 @@ sample asks in the console before a shell command runs.
 The callback gets the requests of the session and its subagents, one at a time and each request once. Your reply goes to OpenCode
 unchanged. A rejection without a message stops the turn; with a message, the model continues without the action. If your callback throws,
 is cancelled or returns no reply, the agent rejects the request and the run throws your exception.
+
+If one agent serves several users, [this is how the callback knows whom to ask](sessions-and-runs.md#serve-several-users-with-one-agent).
 
 ## Combine rules and hooks
 
@@ -107,7 +138,7 @@ package.
 
 - **If your app starts the server,** call `AddAgentBridge()`, as in the example above.
 - **For an existing server,** set `InstallBridge = true` on the agent. The run then writes the plugin into `.opencode/plugins` in the
-  session's directory.
+  session's directory. The folder stays there after the run, for every session in that directory. It has its own `.gitignore`, so git does not show it.
 
 Without the bridge, a run that needs it fails before the prompt is sent.
 
