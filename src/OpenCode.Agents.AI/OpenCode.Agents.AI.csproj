@@ -37,10 +37,11 @@
     <PackageReference Include="System.Threading.Channels" />
   </ItemGroup>
 
-  <!-- NuGet.org shows the README without the repository, so its links name the files of the packed commit. -->
+  <!-- NuGet.org shows the README without the repository, so its links and pictures name the files of the packed commit. -->
   <Target Name="AddReadme" BeforeTargets="_GetPackageFiles" DependsOnTargets="InitializeSourceControlInformation">
     <PropertyGroup>
       <_Readme>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../README.md'))</_Readme>
+      <_Readme>$([System.Text.RegularExpressions.Regex]::Replace($(_Readme), '(!\[[^\]]*\]\()(?!https?:)', '$1$(RepositoryUrl.Replace('github.com', 'raw.githubusercontent.com'))/$(SourceRevisionId)/'))</_Readme>
       <_Readme>$([System.Text.RegularExpressions.Regex]::Replace($(_Readme), '\]\((?!https?:|#)', ']($(RepositoryUrl)/blob/$(SourceRevisionId)/'))</_Readme>
     </PropertyGroup>
     <WriteLinesToFile File="$(BaseIntermediateOutputPath)README.md" Lines="$([MSBuild]::Escape($(_Readme)))" Overwrite="true" WriteOnlyWhenDifferent="true" />

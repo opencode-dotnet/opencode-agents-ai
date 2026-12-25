@@ -734,6 +734,12 @@ dotnet_diagnostic.VSTHRD111.severity = none
 # CA1716 judges names consumers see; test assemblies do not ship, so test namespaces keep their names
 dotnet_diagnostic.CA1716.severity = none
 
+# Application code, which readers copy: the src-side ConfigureAwait triple is for libraries. The SDK's repository has the same rows.
+[playground/**.cs]
+dotnet_diagnostic.CA2007.severity = none
+dotnet_diagnostic.MA0004.severity = none
+dotnet_diagnostic.VSTHRD111.severity = none
+
 # =============================================================================
 # OWNED READ JOIN (VSTHRD003)
 # =============================================================================

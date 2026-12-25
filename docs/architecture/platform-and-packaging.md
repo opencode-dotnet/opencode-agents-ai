@@ -30,7 +30,7 @@ The test projects are not package artifacts.
 
 A project under `playground/` is a consumer example. It references the library by project
 reference, follows the library's quality rules, is never packed, and nothing under `src/` depends
-on it.
+on it. Its packages, such as Aspire, reach no consumer of the library.
 
 A folder, helper, or project is created only for a consumer: there is no shared test library,
 benchmark project, or generator without one.

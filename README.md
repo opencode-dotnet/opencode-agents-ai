@@ -13,6 +13,16 @@ repository and run commands. Your application decides when to run it, what it ma
 >
 > **Preview.** The API can change before the first stable version.
 
+## Watch two agents fix a bug
+
+![A web page after a run. The first change of the first agent fails a test, the second change passes, and the second agent approves with three remarks.](assets/two-agents-fix-a-bug.png)
+
+One OpenCode agent repairs a small shop, plain .NET code runs the tests, and a second OpenCode agent reviews the change. Here the first change failed
+a test, so the workflow sent the output back to the first agent. This is a real run with Claude Haiku 5.5. It took 24 seconds and cost 0.3 cents.
+
+[Run it yourself](playground/workflow/README.md) | [Read the workflow](playground/workflow/OpenCode.Agents.AI.Playground.Workflow/BugWorkflow.cs) |
+[Use OpenCode in your application](#try-it-in-your-application)
+
 ## Try it in your application
 
 You need OpenCode 2.6.0 or later. This version was tested with 2.6.7:
@@ -85,8 +95,7 @@ The agent reads a few files and then prints its answer. A model can need a minut
 | Use a model behind my own address and key, bring my own skills and subagents | [Your own models, skills and agents](docs/guide/models-skills-agents.md) |
 | Combine OpenCode with other agents and .NET code | [Workflows and limits](docs/guide/workflows-and-limits.md) |
 
-Two samples run in a console: [Permission prompt](playground/OpenCode.Agents.AI.Playground.PermissionPrompt/README.md) asks you before a shell
-command runs, and [Own model endpoint](playground/OpenCode.Agents.AI.Playground.OwnEndpoint/README.md) uses a model with your own address and key.
+The [playground](playground/README.md) also has two console samples: one asks you before a shell command runs, and one uses a model with your own address and key.
 
 ## Compatibility and limits
 

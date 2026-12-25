@@ -1,0 +1,123 @@
+@page "/"
+@implements IDisposable
+@inject BugRun Run
+@inject OpenCodeClient Client
+@inject IConfiguration Configuration
+@inject NavigationManager Navigation
+
+<div class="task">
+    <strong>Fix a bug in a small shop</strong>
+    <select @bind="_bug" disabled="@Run.IsRunning" aria-label="Bug">
+        @for (var i = 0; i < Bug.All.Count; i++) { <option value="@i">@Bug.All[i].Title</option> }
+    </select>
+    <select @bind="_model" disabled="@Run.IsRunning" aria-label="Model">
+        <option value="">Choose a model</option>
+        @foreach (var model in _models) { <option value="@($"{model.ProviderId}/{model.Id}")">@model.Name (@model.ProviderId)</option> }
+        <option value="@Prepared">No model: prepared answers</option>
+    </select>
+    @if (Run.IsRunning) { <button type="button" @onclick="Run.StopAsync">Stop</button> }
+    else { <button type="button" class="go" @onclick="Start" disabled="@(_model.Length == 0)">Start</button> }
+</div>
+
+@if (_model == Prepared) { <p class="note">These answers are prepared, and only for the first bug. OpenCode, its tools, the tests and the workflow are real.</p> }
+else if (_loaded && _models.Count == 0) { <p class="note">OpenCode has no model yet. Run <code>opencode</code>, enter <code>/connect</code>, and open this page again. Or take the prepared answers.</p> }
+else { <p class="note">A model costs money, and its provider reads the code of the shop.</p> }
+
+<div class="line">
+    @foreach (var step in Run.Steps)
+    {
+        <section class="step @(step.State == "Working" ? "now" : "")">
+            <div class="head"><h2>@step.Name</h2><span class="state">@step.State</span></div>
+            <p class="who">@step.About</p>
+            @for (var i = 0; i < step.Rounds.Count; i++)
+            {
+                <p class="round">Round @(i + 1)</p>
+                <div class="log">@foreach (var line in step.Rounds[i].Lines) { <div>@line</div> }</div>
+                <p>@step.Rounds[i].Text</p>
+            }
+            @if (step.Name == "Write" && Run.Question is { } question)
+            {
+                <div class="ask">
+                    <p><b>Write asks you:</b> may it <span class="log">@question</span>?</p>
+                    <button type="button" @onclick="() => Run.Answer(true)">Allow once</button>
+                    <button type="button" @onclick="() => Run.Answer(false)">Deny</button>
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@if (Run.Steps[0].Rounds.Count > 1) { <p class="note">The tests failed, so the workflow sent their output back to Write, in the same session. It does that at most three times.</p> }
+@if (Run.Error is { } error) { <p class="error">@error</p> }
+
+<div class="low">
+    @if (Run.Diff.Count > 0)
+    {
+        <section>
+            <h2>What changed</h2>
+            <pre>@foreach (var line in Run.Diff) { <span class="@(line[0] == '-' ? "del" : "add")">@line@("\n")</span> }</pre>
+        </section>
+    }
+    @if (Run.Review is { } review)
+    {
+        <section>
+            <h2>The review, a C# object</h2>
+            <pre>Review.Approved = @(review.Approved ? "true" : "false")</pre>
+            <ul>@foreach (var remark in review.Remarks) { <li>@remark</li> }</ul>
+        </section>
+    }
+</div>
+
+@if (Run.Elapsed > TimeSpan.Zero)
+{
+    <div class="sum">
+        <span><b>@Run.Elapsed.TotalSeconds.ToString("0", CultureInfo.InvariantCulture) s</b></span>
+        @foreach (var step in Run.Steps.Where(step => step.Name != "Test")) { <span>@step.Name <b>@((step.Cost * 100).ToString("0.00", CultureInfo.InvariantCulture)) cents</b></span> }
+        @if (Run is { IsRunning: false, TraceId: { } trace } && Configuration["Dashboard"] is { Length: > 0 } dashboard) { <a href="@($"{dashboard}/traces/detail/{trace}")" target="_blank">Open the trace in Aspire</a> }
+    </div>
+}
+
+@code {
+    private const string Prepared = "prepared";
+    private IReadOnlyList<ModelInfo> _models = [];
+    private string _model = "";
+    private int _bug;
+    private bool _loaded;
+    private readonly PeriodicTimer _clock = new(TimeSpan.FromSeconds(1));
+
+    protected override async Task OnInitializedAsync()
+    {
+        Run.Changed += Draw;
+        _ = TickAsync();
+        // OpenCode reads its providers in the background, so the list is asked for again until it has one.
+        for (var i = 0; i < 20 && _models.Count == 0; i++)
+        {
+            if (i > 0) { await Task.Delay(500); }
+            _models = [.. (await Client.LanguageModels.ListModelsAsync()).Models.Where(model => model.Capabilities.Tools).OrderBy(model => model.ProviderId, StringComparer.Ordinal).ThenBy(model => model.Name, StringComparer.Ordinal)];
+        }
+
+        _loaded = true;
+        if (_models.Count == 0) { _model = Prepared; }
+    }
+
+    public void Dispose()
+    {
+        Run.Changed -= Draw;
+        _clock.Dispose();
+    }
+
+    /// <summary>The clock goes on while nothing else happens.</summary>
+    private async Task TickAsync()
+    {
+        while (await _clock.WaitForNextTickAsync()) { await InvokeAsync(StateHasChanged); }
+    }
+
+    private void Draw(object? sender, EventArgs e) => _ = InvokeAsync(StateHasChanged);
+
+    private void Start()
+    {
+        var parts = _model.Split('/', 2);
+        if (_model == Prepared) { _bug = 0; }
+        Run.Start(Bug.All[_bug], _model == Prepared ? PreparedModel.Use(Navigation.BaseUri) : options => options.Model = new ModelRef { ProviderId = parts[0], Id = parts[1] });
+    }
+}
