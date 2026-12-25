@@ -7,10 +7,10 @@ queue is this repository's GitHub Issues.
 
 ## Purpose
 
-**Microsoft Agent Framework, adapted to OpenCode: what Microsoft's Copilot provider does for
-Copilot, this package does for OpenCode, with the same features and through the same abstractions.**
-`docs/VISION.md` owns this sentence, and `docs/architecture/feature-parity.md` lists what is still
-missing. Every design, plan and brief starts from both.
+**OpenCode as a first-class agent in Microsoft Agent Framework: what an application can do with an agent
+there, it can do with OpenCode. What makes OpenCode a coding agent stays its own.**
+`docs/VISION.md` owns this sentence, and `docs/architecture/feature-parity.md` lists what works and
+what is still missing. Every design, plan and brief starts from both.
 
 The package is a thin library adapter: it consumes MAF packages and the published OpenCode .NET SDK
 package `OpenCodeDotNet.Sdk`, never that SDK's source or internals. The integration boundary lives in

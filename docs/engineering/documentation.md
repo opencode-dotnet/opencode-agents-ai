@@ -1,6 +1,6 @@
 # Documentation
 
-Date: 2026-12-22
+Date: 2026-12-25
 
 Canonical rules for documentation ownership, authority, lifecycle, references, and lossless
 maintenance.
@@ -17,7 +17,7 @@ maintenance.
 | Decision rationale | `docs/adr/` | Accepted decision context, trade-offs, consequences, and reversal triggers |
 | Domain vocabulary | `GLOSSARY.md` | Current terms and explicitly avoided synonyms |
 | Operational state | `docs/ROADMAP.md` | What is done, next, open, and known to be incomplete; shrinks as work lands |
-| Consumer documentation | `README.md`, `CHANGELOG.md` | How to use the provider, complete on its own (Consumer documentation, below) |
+| Consumer documentation | `README.md`, `docs/guide/`, `CHANGELOG.md` | How to use the provider, complete on its own (Consumer documentation, below) |
 
 Dated research evidence, plans, and session operations live outside this repository; the
 canonical documentation here is complete without them and never depends on them.
@@ -79,7 +79,9 @@ ships or a newer handoff supersedes them.
 
 ## Consumer documentation
 
-`README.md` and `CHANGELOG.md` speak to .NET developers who compose MAF agents and workflows.
+`README.md`, the guides in `docs/guide/` and `CHANGELOG.md` speak to .NET developers who compose MAF agents and workflows.
+The README shows what the provider is for, the first program and the limits that decide an adoption. The guides hold the rest,
+one page for each task.
 
 - Every opencode-dotnet repository's README shows its status through BadgeSmith
   (`api.localstackfor.net`): one test-result badge per CI operating system, and one nuget.org badge
@@ -88,7 +90,7 @@ ships or a newer handoff supersedes them.
   counts from `master` pushes through BadgeSmith's pinned `update-test-badge` action, and a failed
   post never fails CI; the workflow's comments own the mechanics. Each badge URL is checked live
   before it is committed.
-- A change that alters what a consumer sees updates the README section that describes it, in the
+- A change that alters what a consumer sees updates the README or the guide that describes it, in the
   same pull request.
 - From the first package on, `CHANGELOG.md` gets an entry under `[Unreleased]` for every
   user-facing change, in the same pull request. A released section is the delta from the previous
