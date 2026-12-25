@@ -1187,6 +1187,22 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(() => token.WaitHandle).Throws<ObjectDisposedException>();
     }
 
+    /// <summary>A continued session without a directory reaches the event stream before the first real wait, so the caller's own setting still holds there.</summary>
+    [Test]
+    public async Task RunAsync_Should_Work_For_A_Caller_That_Has_Switched_Its_Context_Off()
+    {
+        await using var agent = new OpenCodeAgent(_fake.Client);
+        var session = await agent.CreateSessionAsync(FakeOpenCode.SessionId);
+
+        await Assert.That(RunWithoutContextAsync).ThrowsNothing();
+
+        Task RunWithoutContextAsync()
+        {
+            using var off = ExecutionContext.SuppressFlow();
+            return agent.RunAsync("hello", session);
+        }
+    }
+
     [Test]
     public async Task RunAsync_Should_Finish_From_The_Refresh_When_The_Turn_Ended_During_A_Reconnect()
     {
