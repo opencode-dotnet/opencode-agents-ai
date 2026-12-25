@@ -400,7 +400,7 @@ public sealed class OpenCodeAgentRunEndTests
         {
             // The bridge does not have to answer any more: the caller gets the refusal all the same.
             bridge.Without.Add("test-directory");
-            return prompt.Skills is [{ } proof] && proof.Id == $"opencode-agents-ai-bridge-2-{bridge.Registered?.GetProperty("registration").GetString()}"
+            return prompt.Skills is [{ } proof] && proof.Id == $"opencode-agents-ai-bridge-1-{bridge.Registered?.GetProperty("registration").GetString()}"
                 ? throw new OpenCodeApiException($"Skill not found: {proof.Id}", 400, new InvalidRequestError { Message = $"Skill not found: {proof.Id}", Field = "skills" }, null)
                 : [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()];
         });

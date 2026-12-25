@@ -23,7 +23,7 @@ internal sealed class FakeBridge
             var response = new PluginListResponse
             {
                 Status = 200,
-                Plugins = States is null ? [] : [Plugin("opencode.agent", new PluginStateActive()), .. States.Select(state => Plugin("opencode-agents-ai-bridge-2", state))],
+                Plugins = States is null ? [] : [Plugin("opencode.agent", new PluginStateActive()), .. States.Select(state => Plugin("opencode-agents-ai-bridge-1", state))],
                 Location = new LocationPublicRef { Directory = "test-directory" },
             };
             Listed?.Invoke();

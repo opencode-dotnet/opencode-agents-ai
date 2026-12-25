@@ -11,7 +11,7 @@ namespace OpenCode.Agents.AI.ServerTests;
 [ParallelLimiter<FewDirectories>]
 public sealed class BridgeServerTests(OpenCodeFixture fixture)
 {
-    private const string BridgeId = "opencode-agents-ai-bridge-2";
+    private const string BridgeId = "opencode-agents-ai-bridge-1";
     private const string Installed = $".opencode/plugins/{BridgeId}/index.ts";
 
     [Test]
@@ -23,7 +23,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
 
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync(Script.Of([Script.Write("file.txt")])));
 
-        await Assert.That(failure?.Message).Contains("need version 2 of this package's bridge");
+        await Assert.That(failure?.Message).Contains("need version 1 of this package's bridge");
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsNull();
     }
 
@@ -35,7 +35,7 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
     {
         using var client = (bridge ? fixture.Server : fixture.Bare).CreateClient();
         var session = await client.Sessions.CreateSessionAsync(new SessionCreateRequest { Location = new LocationPublicRef { Directory = fixture.NewDirectory() } });
-        var request = new SessionPromptRequest { Text = Script.Of([Script.Write("file.txt")]), Skills = [new PromptInputSkillAttachment { Id = "opencode-agents-ai-bridge-2-of-a-run-that-has-ended" }] };
+        var request = new SessionPromptRequest { Text = Script.Of([Script.Write("file.txt")]), Skills = [new PromptInputSkillAttachment { Id = "opencode-agents-ai-bridge-1-of-a-run-that-has-ended" }] };
 
         var refusal = await Assert.ThrowsAsync<OpenCodeApiException>(() => client.Sessions.GetSessionClient(session.Session.Id).PromptAsync(request));
 
@@ -250,30 +250,6 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
 
         await Task.Run(stop.Cancel);
         await run;
-    }
-
-    /// <summary>The application crashed, comes back with a newer package, and goes on with its session. The project still has the copy of version 1.</summary>
-    [Test]
-    public async Task A_Run_Should_Take_Over_What_Version_1_Of_The_Bridge_Refuses()
-    {
-        using var client = fixture.Server.CreateClient();
-        var directory = fixture.NewDirectory();
-        var source = await OpenCodeFixture.ReadAsync(AppContext.BaseDirectory, "opencode-plugin/index.ts") ?? "";
-        await OpenCodeFixture.WriteAsync(directory, ".opencode/plugins/opencode-agents-ai-bridge-1/index.ts", OpenCodeFixture.Replace(OpenCodeFixture.Replace(source, "const VERSION = \"2\"", "const VERSION = \"1\""), "earlier()", "undefined"));
-        await using var plain = OpenCodeFixture.Agent(client, directory, hooks: null);
-        var session = (OpenCodeAgentSession)await plain.CreateSessionAsync();
-        await plain.RunAsync("Hello", session);
-        string[] hooks = ["tool.execute.before"];
-        await CallAsync(client, directory, "opencode-agents-ai-bridge-1", "register", new { registration = "crashed", session = session.SessionId, hooks, additions = new { agents = new Dictionary<string, object>(StringComparer.Ordinal) { ["own-writer"] = new { description = "old" } } } });
-        await plain.RunAsync("Hello", session); // Now OpenCode has the agent of version 1.
-        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default }, more: options => options.Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["own-writer"] = new() { Description = "new" } });
-
-        await agent.RunAsync(Script.Of([Script.Write("file.txt")]), session);
-        // Something of the crashed run can still work, so nobody else gets the session free.
-        await plain.RunAsync(Script.Of([Script.Write("later.txt")]), session);
-
-        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "file.txt")).IsEqualTo("written");
-        await Assert.That(await OpenCodeFixture.ReadAsync(directory, "later.txt")).IsNull();
     }
 
     /// <summary>The hook can be there to take a secret out of each prompt.</summary>

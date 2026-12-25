@@ -49,15 +49,15 @@ public sealed class BridgeSetupTests
 
         await Assert.That(_written).IsEquivalentTo(new (string?, string, string)[]
         {
-            (Directory, ".opencode/plugins/opencode-agents-ai-bridge-2/.gitignore", "*\n"),
-            (Directory, ".opencode/plugins/opencode-agents-ai-bridge-2/index.ts", await PluginAsync()),
+            (Directory, ".opencode/plugins/opencode-agents-ai-bridge-1/.gitignore", "*\n"),
+            (Directory, ".opencode/plugins/opencode-agents-ai-bridge-1/index.ts", await PluginAsync()),
         }, CollectionOrdering.Matching);
     }
 
     [Test]
-    [Arguments("not allowed", "The options 'Hooks', 'Providers', 'Agents', 'Skills' and 'McpServersPerSession' need version 2 of this package's bridge in the OpenCode server, and it does not answer in '/work/project'. Start the server with OpenCodeServerOptions.AddAgentBridge(), or set InstallBridge for a server that already runs.")]
-    [Arguments("no write access", "OpenCode could not write the bridge to '.opencode/plugins/opencode-agents-ai-bridge-2' in '/work/project'. It needs write access there.")]
-    [Arguments("not loaded", "The bridge was written to '.opencode/plugins/opencode-agents-ai-bridge-2' in '/work/project', but OpenCode did not load it. Plugins, the project's configuration or the file watcher can be switched off in the server.")]
+    [Arguments("not allowed", "The options 'Hooks', 'Providers', 'Agents', 'Skills' and 'McpServersPerSession' need version 1 of this package's bridge in the OpenCode server, and it does not answer in '/work/project'. Start the server with OpenCodeServerOptions.AddAgentBridge(), or set InstallBridge for a server that already runs.")]
+    [Arguments("no write access", "OpenCode could not write the bridge to '.opencode/plugins/opencode-agents-ai-bridge-1' in '/work/project'. It needs write access there.")]
+    [Arguments("not loaded", "The bridge was written to '.opencode/plugins/opencode-agents-ai-bridge-1' in '/work/project', but OpenCode did not load it. Plugins, the project's configuration or the file watcher can be switched off in the server.")]
     [Arguments("it fails", "OpenCode could not start this package's bridge in '/work/project': no such hook")]
     public async Task EnsureAsync_Should_Say_Why_The_Bridge_Does_Not_Work(string problem, string expected)
     {

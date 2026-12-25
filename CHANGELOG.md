@@ -16,7 +16,6 @@ Each released version links straight to its GitHub Release tag.
 - `McpServersPerSession` keeps the servers in `McpServers` to the run's session and its subagents, while a run lasts. It needs the bridge.
 - A run fails on an OpenCode that is older than 2.6.0 and says so. Before, some features were missing without an error.
 - Another session can no longer use the application's skills and agents when it has rules that allow them: a fork, or the session of an earlier run.
-- The bridge has version 2. A run with hooks can go on with a session that version 1 refuses since a crash of the application.
 
 ## [0.1.0-preview.1]
 
