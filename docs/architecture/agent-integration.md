@@ -492,7 +492,7 @@ What the hooks see:
 - `OnPermissionEvaluate` is not asked when a rule denies the action already.
 - `OnSessionPrompt` gets a prompt before OpenCode stores it. It does not see what the package adds to the run's own one: the
   skill that proves the bridge, and the request for the answer of `RunAsync<T>`. The bridge refuses a prompt by a skill
-  that does not exist and has the reason as its name. An exception in OpenCode's hook would reach the caller as "Server
+  that does not exist. Its name is the reason and a random part, so that no real skill can have it. An exception in OpenCode's hook would reach the caller as "Server
   failed to handle the request", and end the turn of a model that prompts a subagent. OpenCode puts a line of its own
   before a subagent's first prompt.
 - `OnSessionContext` gets the request of a step as OpenCode has built it, and the model gets what the hook leaves. The bridge sends the JSON of it and gets
@@ -571,8 +571,7 @@ endpoint repeats the key in it. Then `OnSessionModelRequest` runs, if it is set.
 - **Another run with the same ID** may use another address and another key, because each session gets its own. With
   another package or other models it fails while the first run lasts, because OpenCode has one list for the directory.
 - **After the run,** and about ten seconds after a crash of the application, the provider is gone, and OpenCode tells a
-  session that names it that the model is not available. In another directory to which the session was moved, it stays
-  without address and key.
+  session that names it that the model is not available. The same holds in another directory to which the session was moved.
 - **The key's header** is the one of the package: `Authorization: Bearer` for `openai-compatible` and `openai`,
   `x-api-key` for `anthropic-compatible`, `anthropic` and `azure/messages`, `x-goog-api-key` for `google`, and
   `api-key` for the rest of `azure`. A server test compares it with what OpenCode sends for a provider of its
@@ -609,8 +608,7 @@ OpenCode has one list of skills and one of agents for a directory. So the bridge
   `System` and the skill's text, and a person can choose one by hand. So can a model that knows an agent's name, for a new
   session: `opencode_session_create` does not ask the rules for subagents. OpenCode has no place for something that only
   one session can see. They are gone when the run has ended, and about ten seconds after a crash of the application.
-  In another directory to which the session was moved, they stay until the next run that uses the bridge there, or
-  until the server restarts, with the rules and at the same place in the list.
+  The same holds in another directory to which the session was moved.
 
 What an application can expect of them:
 
@@ -647,17 +645,19 @@ What an application can expect of them:
 ## MCP servers of one session
 
 With `McpServersPerSession` the bridge adds the servers as it adds skills and agents. As there, a session with rules that allow them can get to know the
-names and descriptions of their tools, but not use them.
+names and descriptions of their tools and the instructions of the servers, but not use them.
 
-- **What is denied to others:** a server's tools, and with them its instructions, its resources, events and skills. OpenCode checks a list of all
-  resources as one, so a rule would refuse others the whole list; the bridge takes the server's rows out of the result. The rules come
+- **What is denied to others:** a server's tools, its resources, events and skills. The instructions go with the tools: a session that sees a tool gets them, too. OpenCode checks a list of all
+  resources as one, so a rule would refuse others the whole list; the bridge takes the server's rows out of the result. It also withholds a resource
+  and a list of events that somebody has allowed before the server was there, because OpenCode does not ask again. The rules come
   before the server starts and go after it has ended, also after a crash of the application.
 - **The user's rules.** The rules that allow a server are the session's, which come after those of the agent. So OpenCode does not ask before a tool of
   the server runs, a resource is read or a skill is loaded, also when its configuration says `ask` for everything. The application's own `Permissions` come
   later still: with `Ask` for `shop_*`, OpenCode asks again before each tool of `shop` (tried on 2.6.7). The rules stay in the session after the run, also when it has failed because the name was
   taken. So in that session OpenCode does not ask before it uses the user's own server of that name either.
 - **What stays visible:** the server's name and state, and its prompts as commands. OpenCode checks no permission for a command, and a plugin
-  cannot remove one. So another session can start it during the run, and its text comes from the application's server.
+  cannot remove one. So another session can start it during the run, and its text comes from the application's server. In the same way a person or another client
+  can attach one of the server's skills to a prompt by its ID. No model does that by itself.
 - **Names.** The rule for the tools of `shop` is `shop_*`. So the run fails when that would hold for the tools of somebody else, for example those of
   a server `shop_eu`. Your `shop_eu` beside a server `shop` works, unless that one has a tool such as `eu_pay`. The bridge asks again before each step.
 - **When OpenCode loads its plugins again** during a run, the server ends and starts anew with the run's next step. OpenCode has read the list of

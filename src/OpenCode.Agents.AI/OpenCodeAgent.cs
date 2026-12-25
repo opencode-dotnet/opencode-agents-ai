@@ -207,9 +207,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var tools = await OrRulesAsBeforeAsync(applied, () => ToolConnection.OpenAsync(_client, functions, sessionId, applied?.Session, ConnectTools, PreviousRunLimit, _logger, cancellationToken)).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
         var answerRequest = functions.Answer?.Request(sessionId, AgentTools.UsesCodeMode(applied?.Session.Permissions ?? []), again);
-        var hooks = await OrRulesAsBeforeAsync(applied, () => HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld"), answerRequest), additions, pump.Fail, _logger, cancellationToken)).ConfigureAwait(false);
-        await using var hooksLifetime = hooks.ConfigureAwait(false);
         var promptId = $"msg_{Guid.NewGuid():N}";
+        var hooks = await OrRulesAsBeforeAsync(applied, () => HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsAnswer(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld"), answerRequest is null ? null : (promptId, answerRequest)), additions, pump.Fail, _logger, cancellationToken)).ConfigureAwait(false);
+        await using var hooksLifetime = hooks.ConfigureAwait(false);
         var prompt = await SendAsync(sessionId, applied, hooks, new SessionPromptRequest
         {
             Id = promptId,

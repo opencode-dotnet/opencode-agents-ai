@@ -18,6 +18,7 @@ const GONE = "The application that has hooks in this session does not answer, so
 const WITHHELD = "The tool ran, but its result is withheld because the application did not answer."
 /** OpenCode asks about a refused call, too, so the model must not read that the tool ran. */
 const FAILED = "The tool failed, and its error is withheld because the application did not answer."
+const FOREIGN = "This belongs to the run of another session."
 const REQUEST = "session.model.request"
 const PROMPT = "session.prompt"
 const CONTEXT = "session.context"
@@ -55,7 +56,11 @@ type Owner = {
   left: ReadonlySet<Part>
   timer?: ReturnType<typeof setTimeout>
   gone: boolean
+  /** Where something was added for it: a session can move while its run lasts. */
+  readonly places: Set<Place>
 }
+/** `place` is the one of the newest copy: OpenCode does not stop what an older one is doing. */
+type Place = { readonly added: Added; place: (owner?: Owner) => Promise<void> }
 
 /**
  * OpenCode loads a plugin once for each directory, and a session can move to another one. So the memory belongs to the server's
@@ -66,17 +71,17 @@ type Memory = {
   readonly owners: Map<string, Owner>
   /** The parent of each session, or null. It never changes. */
   readonly parents: Map<string, string | null>
-  /**
-   * What is added in each directory. It outlives a copy, so the next one has it when OpenCode loads the plugins again during a run. `place`
-   * is the one of the newest copy: OpenCode does not stop what an older one is doing.
-   */
-  readonly directories: Map<string, { readonly added: Added; place: (owner?: Owner) => Promise<void> }>
+  /** What is added in each directory. It outlives a copy, so the next one has it when OpenCode loads the plugins again during a run. */
+  readonly directories: Map<string, Place>
   /** OpenCode gives a provider the login that is stored under this ID. Nobody can store one before, because it is new in each process. */
   readonly integration: string
   next: number
 }
 /** What the bridge has added in a directory, and for which runs. */
 type Added = Readonly<Record<Kind, Map<string, { readonly content: Data; readonly owners: ReadonlySet<Owner> }>>>
+
+/** The skill that a run asks for, see `session.prompt`. A real skill can have a name that only begins like it. */
+const PROOF = new RegExp(`^${ID}-[0-9a-f]{32}$`)
 
 const key = Symbol.for(ID)
 const memory: Memory = ((globalThis as Data)[key as never] ??= { owners: new Map(), parents: new Map(), directories: new Map(), integration: `${ID}-${crypto.randomUUID()}`, next: 0 })
@@ -215,12 +220,13 @@ export default {
       for (const wake of owner.waiting) wake()
     }
 
+    /** Takes away what a lost run has added, in every directory. Nothing depends on it, and the next run in a directory does it, too. */
+    const clear = (owner: Owner) => Promise.all([...new Set([here, ...owner.places])].map((directory) => directory.place().catch(() => {})))
     const watch = (owner: Owner) => {
       clearTimeout(owner.timer)
       owner.timer = setTimeout(() => {
         lose(owner)
-        // Nobody waits for it, and the next run in this directory does it, too.
-        here.place().catch(() => {})
+        void clear(owner)
       }, GONE_MS)
     }
 
@@ -452,6 +458,11 @@ export default {
           await reload(["agent"])
         }))
     here.place = place
+    /** The run's end finds this directory also when it comes while something is still being added. */
+    const placeFor = (owner: Owner) => {
+      owner.places.add(here)
+      return place(owner)
+    }
 
     const running = (id: string) => [...owners.values()].find((owner) => owner.id === id && !owner.gone)
 
@@ -475,7 +486,7 @@ export default {
           if (former && !former.gone) lose(former)
           const inherited = former?.left ?? new Set<Part>()
           const adds = { provider: new Map<string, Data>(Object.entries(providers)), agent: new Map<string, Data>(Object.entries(agents)), skill, mcp: new Map<string, Data>(Object.entries(mcpServers)) }
-          const owner: Owner = { id: input.registration, session: input.session, hooks: new Set(input.hooks), adds, open: new Map(), waiting: new Set(), inherited, left: inherited, gone: false }
+          const owner: Owner = { id: input.registration, session: input.session, hooks: new Set(input.hooks), adds, open: new Map(), waiting: new Set(), inherited, left: inherited, gone: false, places: new Set(former?.places) }
           owners.set(input.session, owner)
           watch(owner)
           return {}
@@ -518,8 +529,7 @@ export default {
             if (owner.left.size === 0) owners.delete(owner.session)
             if (owners.size === 0) parents.clear()
           }
-          // The end of the run does not depend on it.
-          await place().catch(() => {})
+          await clear(owner)
           return {}
         },
       },
@@ -538,8 +548,12 @@ export default {
 
     await host.tool.hook("execute.after", async (event) => {
       const { tool, input, codemode, sessionID, agent, messageID, id } = event
+      const name = tool.replaceAll(".", "_")
+      // A person can have allowed it before the application's server was there, and OpenCode does not ask again.
+      const isRead = event.status === "completed" && ["opencode_read_mcp_resource", "opencode_list_mcp_events"].includes(name)
+      if (isRead && (await isForeign(sessionID, name, [`${(input as Data).server}:`, (input as Data).server]))) event.result = { content: FOREIGN }
       // OpenCode checks a list of all resources as one, so a rule against a server would refuse everybody else the whole list.
-      if (event.status === "completed" && hidden.size > 0 && tool.replaceAll(".", "_") === "opencode_list_mcp_resources") {
+      if (event.status === "completed" && hidden.size > 0 && name === "opencode_list_mcp_resources") {
         const runs = await liveOf(sessionID)
         const { resources, templates } = (event.result.output ?? {}) as Data
         const isSeen = ({ server }: Data) => !hidden.has(server) || isFor(runs, "mcp", server)
@@ -549,10 +563,12 @@ export default {
       const call = { tool, input, codemode, sessionID, agent, messageID, id }
       if (event.status === "completed") {
         const { content, output, metadata } = event.result
-        const parts = typeof content === "string" ? [{ type: "text", text: content }] : (content ?? [])
+        // Without content, OpenCode makes the model's text of the output.
+        const text = typeof content === "string" ? content : typeof output === "string" ? output : (JSON.stringify(output) ?? "")
+        const parts = typeof content !== "string" && content?.length ? content : [{ type: "text", text }]
         const answer = await ask("tool.execute.after", sessionID, { ...call, result: { content: parts, output, metadata } })
         if (answer?.refuse !== undefined) event.result = { content: [{ type: "text", text: answer.refuse === GONE ? WITHHELD : answer.refuse }] }
-        else if (answer?.result) event.result = answer.result
+        else if (answer?.result) event.result = { ...answer.result, content: answer.result.content?.length ? answer.result.content : "" }
       } else {
         const { metadata } = event.error
         const error = { message: codemode ? cause(event.error) : event.error.message, metadata }
@@ -565,7 +581,7 @@ export default {
 
     await host.permission.hook("evaluate", async (event) => {
       const { sessionID, agent, action, resources, metadata, source, effect, message } = event
-      if (await isForeign(sessionID, action, resources)) return void Object.assign(event, { effect: "deny", message: "This belongs to the run of another session." })
+      if (await isForeign(sessionID, action, resources)) return void Object.assign(event, { effect: "deny", message: FOREIGN })
       const answer = await ask("permission.evaluate", sessionID, { sessionID, agent, action, resources, metadata, source, effect, message })
       if (!answer) return
       if (answer.refuse !== undefined) Object.assign(event, { effect: "deny", message: answer.refuse })
@@ -602,12 +618,13 @@ export default {
       // It is the one of the session's registration: a prompt that comes late, after its run has ended, must not run without the hooks.
       // It also stays when something that the application adds cannot be used here.
       // OpenCode reads the files of a prompt before it looks for the skills, and can store them. So a refused prompt keeps nothing else.
-      const refuse = (id: string) => void Object.assign(event, { prompt: { text: "", skills: [{ id }] } })
-      const proof = event.prompt.skills?.find((skill) => skill.id.startsWith(`${ID}-`))
+      // The random part is new each time: the caller reads it, and with a skill of exactly that name OpenCode would take the prompt.
+      const refuse = (reason: string) => void Object.assign(event, { prompt: { text: "", skills: [{ id: `${reason} (${crypto.randomUUID()})` }] }, metadata: undefined })
+      const proof = event.prompt.skills?.find((skill) => PROOF.test(skill.id))
       if (proof) {
         const owner = owners.get(event.sessionID)
         if (!owner || owner.gone || proof.id !== `${ID}-${owner.id}`) return refuse(proof.id)
-        await place(owner)
+        await placeFor(owner)
         if ((await problemsOf(owner)).length > 0) return refuse(proof.id)
         event.prompt.skills = event.prompt.skills?.filter((skill) => skill !== proof)
       }
@@ -623,7 +640,7 @@ export default {
     await host.session.hook("experimental.step", async (event) => {
       const [owner] = await liveOf(event.sessionID)
       if (!owner) return
-      await place(owner)
+      await placeFor(owner)
       const [problem] = await problemsOf(owner)
       if (problem) throw new Error(`The application's ${problem.kind === "mcp" ? "MCP server" : problem.kind} '${problem.id}' cannot be used in this directory any more, ${LATER[problem.reason] ?? `because ${problem.reason}`}`)
       const answer = await ask(STEP, event.sessionID, { sessionID: event.sessionID, first: event.first, messages: event.messages })

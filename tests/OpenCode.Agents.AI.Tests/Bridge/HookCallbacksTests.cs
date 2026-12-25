@@ -47,6 +47,23 @@ public sealed class HookCallbacksTests
         await Assert.That(answer).IsEqualTo("""{"result":{"content":[{"type":"text","text":"***"},{"type":"file","uri":"data:,x","mime":"text/plain","name":"n"}],"metadata":{"k":1}}}""");
     }
 
+    /// <summary>Another client can send the package's own words. Only the prompt of the run itself has them hidden, and only the package's reminder goes past the hook.</summary>
+    [Test]
+    [Arguments("msg_run", "Hello\nANSWER", "Hello")]
+    [Arguments("msg_run", "ANSWER", null)]
+    [Arguments("msg_other", "Hello\nANSWER", "Hello\nANSWER")]
+    [Arguments("msg_other", "ANSWER", "ANSWER")]
+    public async Task Prompt_Should_Hide_The_Request_For_The_Answer_Only_In_The_Runs_Own(string message, string text, string? expected)
+    {
+        string? seen = null;
+        var callbacks = new HookCallbacks(new OpenCodeHooks { OnSessionPrompt = (prompt, _) => { seen = prompt.Text; return default; } }, new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => name, name => name, answerRequest: ("msg_run", "ANSWER"));
+
+        var answer = await AskAsync(callbacks, "session.prompt", JsonSerializer.Serialize(new { sessionID = "s", messageID = message, text, delivery = "queue" }));
+
+        await Assert.That(seen).IsEqualTo(expected);
+        await Assert.That(Json(answer).GetProperty("prompt").GetProperty("text").GetString()).IsEqualTo(text);
+    }
+
     [Test]
     [Arguments(false, "{}")]
     [Arguments(true, """{"error":{"message":"***"}}""")]

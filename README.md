@@ -222,8 +222,9 @@ var reader = client.AsAIAgent(new OpenCodeAgentOptions
   run fails when the directory has a server of that name, or of a similar one: `shop_eu` beside your `shop`. OpenCode does not ask before
   such a server is used, also where your own configuration says that it should. If you want the question, add a rule with
   `PermissionEffect.Ask` to `Permissions`, as in the example. During the run, everybody in
-  the directory can still start a server's prompts, which are commands in OpenCode. When nobody else may use them, give the agent an
-  OpenCode server of its own.
+  the directory can still start a server's prompts, which are commands in OpenCode, and attach its skills to a prompt. A session of an
+  earlier run with a server of the same name also gets the instructions of the new one. When nobody else may have any of this, give the
+  agent an OpenCode server of its own.
 - **When a server cannot start:** the run goes on without its tools and your logger gets a warning.
   `client.McpServers.ListMcpServersAsync` returns the reason. The next run does not try it again, unless
   you changed its configuration or restarted OpenCode.

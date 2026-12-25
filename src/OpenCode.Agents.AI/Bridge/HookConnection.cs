@@ -100,7 +100,13 @@ internal sealed class HookConnection : IAsyncDisposable
     {
         if (!message.Contains(BridgeProtocol.PluginId, StringComparison.Ordinal)) { return message; }
         var refusal = message.IndexOf(BridgeProtocol.PluginId + ": ", StringComparison.Ordinal);
-        if (refusal >= 0) { return message[(refusal + BridgeProtocol.PluginId.Length + 2)..]; }
+        if (refusal >= 0)
+        {
+            // The bridge adds a random part, so that no skill can have the name.
+            var reason = message[(refusal + BridgeProtocol.PluginId.Length + 2)..];
+            return reason[..reason.LastIndexOf(" (", StringComparison.Ordinal)];
+        }
+
         try
         {
             var bridge = await _bridge.Client.Rpc.CallAsync(BridgeProtocol.Hello, new BridgeAsk(_registration), _location, cancellationToken: cancellationToken).ConfigureAwait(false);

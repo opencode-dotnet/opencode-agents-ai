@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.ServerTests.Support;
 using OpenCode.Agents.AI.Tests.Support;
+using OpenCode.Sdk;
 using OpenCode.Sdk.Models;
 using TUnit.Assertions.Enums;
 
@@ -74,6 +75,23 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
 
         await Assert.That(OpenCodeFixture.Results(response)).Contains("***").And.DoesNotContain(hidden);
         await Assert.That(await fixture.StoredAsync(session.SessionId!)).DoesNotContain(hidden); // The run has created the session.
+        await Assert.That(fixture.ModelRequests.Any(request => request.Contains(secret, StringComparison.Ordinal))).IsFalse();
+    }
+
+    /// <summary>OpenCode makes a text of the output for a result without content.</summary>
+    [Test]
+    public async Task OnToolExecuteAfter_Should_Leave_The_Model_Nothing_When_It_Empties_The_Content()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var secret = Guid.NewGuid().ToString("N");
+        await OpenCodeFixture.WriteAsync(directory, secret, "");
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks { OnToolExecuteAfter = (call, _) => { call.Result = call.Result! with { Content = [] }; return default; } }); // The tool does not fail.
+        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        await agent.RunAsync(Script.Of([new Step("glob", new { pattern = "*" })]), session);
+
+        await Assert.That(await fixture.StoredAsync(session.SessionId!)).Contains("glob"); // The run has created the session.
         await Assert.That(fixture.ModelRequests.Any(request => request.Contains(secret, StringComparison.Ordinal))).IsFalse();
     }
 
@@ -480,6 +498,37 @@ public sealed class HookServerTests(OpenCodeFixture fixture)
         await Assert.That(failure?.Message).Contains(expected);
         await Assert.That(fixture.ModelRequests.Where(request => request.Contains(mark, StringComparison.Ordinal))).IsEmpty();
         await Assert.That(logger.Entries).Count().IsEqualTo(logged);
+    }
+
+    /// <summary>The bridge refuses a prompt by a skill that is not there. A real one must not take its place, so nobody can know the name before, and a name that only looks like the bridge's proves nothing.</summary>
+    [Test]
+    public async Task A_Skill_Should_Not_Open_The_Way_Past_OnSessionPrompt()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var mark = Guid.NewGuid().ToString("N");
+        await OpenCodeFixture.WriteAsync(directory, ".opencode/skills/opencode-agents-ai-bridge-1-report/SKILL.md", "---\ndescription: a report\n---\nSKILL " + mark);
+        var refused = new List<string>();
+        OpenCodeAgentSession? session = null;
+        await using var agent = OpenCodeFixture.Agent(client, directory, new OpenCodeHooks
+        {
+            OnSessionPrompt = (prompt, _) => prompt.Text.StartsWith("another", StringComparison.Ordinal) ? throw new OpenCodeToolException("Not this one.") : default,
+            OnToolExecuteBefore = async (_, token) =>
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    var request = new SessionPromptRequest { Text = "another client", Skills = [new PromptInputSkillAttachment { Id = "opencode-agents-ai-bridge-1-report" }] };
+                    refused.Add((await Assert.ThrowsAsync<OpenCodeApiException>(() => client.Sessions.GetSessionClient(session!.SessionId!).PromptAsync(request, cancellationToken: token)))?.Message ?? ""); // The run has created it.
+                }
+            },
+        });
+        session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        await agent.RunAsync(Script.Of([Script.Write("file.txt")]), session);
+
+        await Assert.That(refused).Count().IsEqualTo(2);
+        await Assert.That(refused[0]).Contains("Not this one.").And.IsNotEqualTo(refused[1]);
+        await Assert.That(fixture.ModelRequests.Any(request => request.Contains("SKILL " + mark, StringComparison.Ordinal))).IsFalse();
     }
 
     /// <summary>The model gets an error for this one tool call and goes on.</summary>

@@ -108,6 +108,61 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
         await AssertUnseenAsync(directory);
     }
 
+    /// <summary>A person can take their time with an answer, and OpenCode does not check the rules again after it.</summary>
+    [Test]
+    public async Task An_Answer_To_An_Earlier_Question_Should_Not_Open_A_Server_That_Came_Later()
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = await PrepareAsync("theirs");
+        using var started = new SemaphoreSlim(0);
+        using var read = new SemaphoreSlim(0);
+        Task? run = null;
+        await using var agent = await AgentAsync(client, directory, "shop", new OpenCodeHooks { OnToolExecuteBefore = async (_, token) => { started.Release(); await read.WaitAsync(token); } });
+        await using var person = OpenCodeFixture.Agent(client, directory, hooks: null, more: options =>
+        {
+            options.Permissions = [new PermissionRule { Action = "opencode_read_mcp_resource", Resource = "*", Effect = PermissionEffect.Ask }];
+            options.OnPermissionRequest = async (_, token) =>
+            {
+                run = agent.RunAsync(Script.Of([Script.Write("file.txt")]), cancellationToken: token);
+                await Task.WhenAny(started.WaitAsync(token), run);
+                return new SessionPermissionReplyRequest { Decision = PermissionReply.Once };
+            };
+        });
+
+        var results = OpenCodeFixture.Results(await person.RunAsync(Script.Of([new Step("opencode_read_mcp_resource", new { server = "shop", uri = "doc://one" })])));
+        read.Release();
+        await run!; // The question has started it.
+
+        await Assert.That(results).Contains("This belongs to the run of another session.").And.DoesNotContain("-OF-shop");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Server_Should_End_With_The_Run_Also_Where_The_Session_Was_Moved(bool lost)
+    {
+        using var connection = new FaultyConnection { InnerHandler = new HttpClientHandler { MaxConnectionsPerServer = 100 } };
+        using var client = FaultyConnection.Connect(connection, fixture.Server);
+        var elsewhere = fixture.NewDirectory();
+        var during = "";
+        await using var agent = await AgentAsync(client, fixture.NewDirectory(), "shop", new OpenCodeHooks
+        {
+            OnToolExecuteBefore = async (call, _) =>
+            {
+                if (call.Tool != "write") { return; }
+                during = (await fixture.ShowAsync(elsewhere, "mcp")).Single();
+                if (lost) { await connection.LeaveAsync(); }
+            },
+        });
+        var run = () => agent.RunAsync(Script.Of([new Step("opencode_session_move", new { directory = elsewhere })], [Script.Write("file.txt")]));
+
+        if (lost) { await Assert.ThrowsAsync<Exception>(run); }
+        else { await run(); }
+
+        await Assert.That(during).Contains("shop");
+        await fixture.WaitUntilGoneAsync(elsewhere, "mcp", "shop");
+    }
+
     /// <summary>OpenCode switches a plugin off that gives it a wrong value, and with it everything that the bridge does for others.</summary>
     [Test]
     public async Task A_Wrong_Value_Should_Fail_Only_Its_Own_Run()

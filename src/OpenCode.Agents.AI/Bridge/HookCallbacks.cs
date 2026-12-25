@@ -10,8 +10,8 @@ namespace OpenCode.Agents.AI.Bridge;
 /// <param name="offeredName">Gives the name that OpenCode uses for the application's own name of a function.</param>
 /// <param name="isAnswer">Whether this is the package's own function that takes the run's answer. The application's hooks are not asked about it.</param>
 /// <param name="displayNameAfter">The same as <paramref name="displayName"/> for a call that is over, and whether it failed.</param>
-/// <param name="answerRequest">What the package adds to the run's prompt when the answer has a form. The application's hook does not see it.</param>
-internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null, Func<string, bool, string>? displayNameAfter = null, string? answerRequest = null)
+/// <param name="answerRequest">What the package adds to the run's prompt when the answer has a form, and the ID of that prompt. The application's hook does not see it.</param>
+internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<string, OpenCodeProvider> providers, Func<string, string> displayName, Func<string, string> offeredName, Func<string, bool>? isAnswer = null, Func<string, bool, string>? displayNameAfter = null, (string PromptId, string Text)? answerRequest = null)
 {
     /// <summary>The bridge asks only for the hooks that the application has set, and for an endpoint's address and key.</summary>
     public IReadOnlyList<string> Names { get; } =
@@ -150,8 +150,9 @@ internal sealed class HookCallbacks(OpenCodeHooks hooks, IReadOnlyDictionary<str
     private async Task<HookAnswer> AskPromptAsync(BridgePrompt sent, CancellationToken token)
     {
         // The reminder for the answer is a prompt of the package's own.
-        if (sent.Text == answerRequest) { return new HookAnswer { Prompt = sent }; }
-        var added = answerRequest is not null && sent.Text.EndsWith("\n" + answerRequest, StringComparison.Ordinal) ? "\n" + answerRequest : "";
+        var request = answerRequest is { } own && own.PromptId == sent.MessageId ? own.Text : null;
+        if (sent.Text == request) { return new HookAnswer { Prompt = sent }; }
+        var added = request is not null && sent.Text.EndsWith("\n" + request, StringComparison.Ordinal) ? "\n" + request : "";
         var prompt = new SessionPromptHook
         {
             SessionId = sent.SessionId,
