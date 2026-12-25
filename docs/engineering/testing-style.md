@@ -1,6 +1,6 @@
 # Testing Style — authoring tests
 
-Date: 2026-12-22
+Date: 2026-12-26
 
 Binding authorship style for every test in this repository. `quality-gates.md` owns the
 current assurance posture and completion gates; operational build-out state belongs in
@@ -57,9 +57,8 @@ sized to need:
   where they live follows the test layout below.
 - **Grow on demand.** The scenario mechanism, context, and builder are the pattern; named
   scenarios, test hosts, and builder vocabulary grow only when a promotion/reuse signal
-  fires. No speculative infrastructure, and no infrastructure duplication either: the
-  second copy-paste of an arrange block first grows a reusable builder verb or preset;
-  class promotion follows the rule above rather than file-count convention.
+  fires. No speculative infrastructure; class promotion follows the rule above rather than
+  file-count convention.
 
 ### Test layout
 
@@ -111,7 +110,7 @@ test body states *intent*; the data it runs on lives in one of three sanctioned 
    variation reads as a domain statement in the test body, not as a diff between two
    pasted strings.
 3. **Centralized constants** — small, single-file-scoped values in a static
-   `<Domain>Data` class. Never the same literal repeated across test methods.
+   `<Domain>Data` class.
 
 A short literal is acceptable only when the literal *is* the subject under test.
 Data that describes structure always goes through 1 or 2.
@@ -224,7 +223,7 @@ service; a fixture that cannot own its server fails.
 
 ## 7. Anti-patterns (never)
 
-- Inline data dumps (§3), or the same literal appearing in two test methods.
+- Inline data dumps (§3).
 - Real file I/O in a unit or contract test; raw `System.IO` anywhere in tests.
   Exception: a `StreamReader` over a `Stream` obtained from an embedded resource or from
   `IFileSystem` is permitted; filesystem acquisition remains through `IFileSystem`.
@@ -244,9 +243,13 @@ service; a fixture that cannot own its server fails.
 
 ## 8. Mutation proofs
 
-A change that adds or fixes a critical rule carries one mutation proof per rule. Invert or remove
-the rule in product code, show that a named test or other check fails for the asserted reason, then
-restore it. A proof counts only when:
+A change to a rule about permissions, security, data loss, writes to a user's machine, or about work
+that never ends or ends with a wrong or incomplete result carries one mutation proof for each rule
+that it changes. Other changes need none. A planted fault that no test notices gets a test only when
+the behaviour is promised; otherwise one sentence in the pull request says that it is not.
+
+For a proof, invert or remove the rule in product code, show that a named test or other check fails
+for the asserted reason, then restore it. A proof counts only when:
 
 1. the slice is committed, or the mutated file holds no other uncommitted edit; the restore is by a
    saved copy or `git checkout HEAD --`, and the diff is byte-identical afterwards;
@@ -259,7 +262,7 @@ restore it. A proof counts only when:
 4. it fails on every target framework the rule ships on;
 5. a test run that prints no total, or a total of 0, is not a result.
 
-This product's critical rules:
+The rules of this product about work that never ends, or ends with a wrong or incomplete result:
 
 - A session with an id is continued, not created again.
 - The response contains the turns that the prompt and its background jobs' notices started, and no other turn. The run ends after a check finds no work left.
