@@ -16,7 +16,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
 
     private readonly Dictionary<(string MessageId, string CallId), string> _toolNames = [];
     private readonly Dictionary<(string MessageId, string CallId), string> _openCalls = [];
-    /// <summary>The pieces of each text as the events brought them, so that a long answer is not copied.</summary>
+    /// <summary>The pieces of each text as the events brought them, so that a long answer is not copied, or the complete text once it is there.</summary>
     private readonly Dictionary<(bool Reasoning, string MessageId, long Ordinal), List<string>> _emitted = [];
     private readonly HashSet<(bool Reasoning, string MessageId, long Ordinal)> _completed = [];
     private readonly HashSet<(bool Reasoning, string MessageId, long Ordinal)> _streamable = [];
@@ -161,9 +161,10 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
             length += piece.Length;
         }
 
+        // The complete text stands for its pieces, so a run that goes on for hours does not keep them.
+        _emitted[key] = [full];
         if (length == full.Length) { return null; }
         var rest = full[length..];
-        emitted.Add(rest);
         return key.Reasoning ? new TextReasoningContent(rest) : new TextContent(rest);
     }
 
