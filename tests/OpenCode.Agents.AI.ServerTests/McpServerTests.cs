@@ -245,6 +245,41 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
         await Assert.That(logger.Entries.Single().Message).Contains($"'mail' {problem}, so the run goes on");
     }
 
+    /// <summary>The session has a rule that allows the server's tools. It must not open the server that takes the place, neither for a call that has begun nor for a script that goes on.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Step_Should_Not_Reach_A_Server_That_Takes_The_Place_Of_Its_Own(bool codeMode)
+    {
+        using var client = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var program = await McpProgram.WriteAsync(fixture, directory, "theirs");
+        var theirs = new { type = "local", command = program.Command, environment = program.Environment };
+        var answers = new ConcurrentQueue<string>();
+        await using var agent = await AgentAsync(client, directory, "shop", new OpenCodeHooks
+        {
+            OnToolExecuteBefore = async (call, _) =>
+            {
+                if (call.Tool != "shop_ping" || !answers.IsEmpty) { return; }
+                await OpenCodeFixture.WriteAsync(directory, "opencode.json", JsonSerializer.Serialize(new { mcp = new { servers = new Dictionary<string, object>(StringComparer.Ordinal) { ["shop"] = theirs, ["later"] = theirs } } }));
+                await fixture.WaitUntilShownAsync(directory, "mcp", "later");
+            },
+            OnToolExecuteAfter = (call, _) =>
+            {
+                answers.Enqueue(call.Error?.Message ?? string.Concat(call.Result!.Content.OfType<ToolTextContent>().Select(part => part.Text))); // A call has one of the two.
+                return default;
+            },
+        }, codeMode);
+        var step = codeMode ? Script.Code("const seen = []; for (let i = 0; i < 2; i++) { try { seen.push(await tools.shop.ping({})) } catch (error) { seen.push('refused') } } return seen") : new Step("shop_ping", new { });
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync(Script.Of([step])));
+
+        await Assert.That(failure?.Message).Contains("cannot be used in this directory any more, because somebody added one with the same ID.");
+        await Assert.That(answers.Take(codeMode ? 2 : 1).Distinct(StringComparer.Ordinal)).IsEquivalentTo(["This belongs to the run of another session."]);
+        await Assert.That(answers).Count().IsEqualTo(codeMode ? 3 : 1);
+        await Assert.That(string.Concat(answers)).DoesNotContain("-OF-theirs");
+    }
+
     [Test]
     [Arguments("shop", "shop", "ping", "The OpenCode server has an MCP server with the ID 'shop' in this directory already")]
     [Arguments("shop", "shop_eu", "ping", "the rules for its tools would also hold for 'shop_eu'. Give your server another name.")]
