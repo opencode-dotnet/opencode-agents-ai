@@ -10,6 +10,8 @@ repository and run commands. Your application decides when to run it, what it ma
 
 > **Unofficial.** Maintained by [OpenCode .NET](https://github.com/opencode-dotnet). Not affiliated with or endorsed by the
 > [opencode](https://opencode.ai) team.
+>
+> **Preview.** The API can change before the first stable version.
 
 ## Try it in your application
 
@@ -102,22 +104,10 @@ These limits can affect your design:
   [Workflows and limits](docs/guide/workflows-and-limits.md) explains what to use instead and lists the other differences.
 - **Reported costs do not include subagents.**
 
-## Developing
+## Contributing
 
-See [Agent integration](docs/architecture/agent-integration.md) for the boundary between
-MAF and OpenCode.
-
-Before a pull request opens, run the local check that
-[`docs/engineering/quality-gates.md`](docs/engineering/quality-gates.md) describes; it has the
-exact commands.
-
-Contributors and coding agents start at [`AGENTS.md`](AGENTS.md), which routes each kind of work to
-its canon; [`GLOSSARY.md`](GLOSSARY.md) defines the terms this repository uses.
-
-See [Contributing](.github/CONTRIBUTING.md) for issues, review and pull requests. CI checks Release
-builds and both test projects on Windows, Linux and macOS, with net472 on Windows; these checks do
-not prove package publication. [Quality gates](docs/engineering/quality-gates.md#continuous-integration)
-own the CI contract, and the [roadmap](docs/ROADMAP.md) records current status and next steps.
+[Contributing](.github/CONTRIBUTING.md) explains how to report a bug and how to work on the code. The
+[roadmap](docs/ROADMAP.md) shows what exists and what comes next.
 
 ## Other OpenCode .NET projects
 

@@ -7,8 +7,11 @@ starting work beyond a small fix; describe the use case before proposing an API.
 ## Develop from source
 
 You need Git, PowerShell (`pwsh`), Bun and the .NET SDK selected by [`global.json`](../global.json).
-Follow the [README's source-development route](../README.md#developing). Bootstrap tests require no
+[Quality gates](../docs/engineering/quality-gates.md) has the exact commands. Bootstrap tests require no
 OpenCode server, model provider, submodule or container.
+
+[Agent integration](../docs/architecture/agent-integration.md) describes the boundary between Agent Framework and
+OpenCode, and [`GLOSSARY.md`](../GLOSSARY.md) defines the terms that this repository uses.
 
 Start at [`AGENTS.md`](../AGENTS.md) for the canon relevant to your change. Prove a behavior
 change, and keep affected documentation current in the same change. The
@@ -28,7 +31,8 @@ test placement, real-process ownership and cleanup; the [coding style](../docs/e
 5. In the pull request, name each new test and the defect that only it catches, or write "none" and how
    the change was proven.
 6. Address review feedback and report the checks you actually ran, with SDK, OS and test counts.
-   Build, test and package evidence are separate claims.
+   Build, test and package evidence are separate claims: CI builds and tests on Windows, Linux and macOS, with net472 on
+   Windows, and that does not prove a publication.
 
 The [workflow policy](../docs/engineering/workflow.md#commits-and-ci) owns approval and delivery:
 maintainer approval and a green pull request permit queue entry, a green queue run permits the
