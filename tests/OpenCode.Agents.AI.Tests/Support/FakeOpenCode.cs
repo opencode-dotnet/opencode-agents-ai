@@ -130,10 +130,10 @@ internal sealed class FakeOpenCode
     public PermissionResponder Responder(Func<PermissionRequest, CancellationToken, ValueTask<SessionPermissionReplyRequest>>? onPermissionRequest, ILogger? logger = null) =>
         new(Sessions, SessionId, new SessionOwnership(Sessions, SessionId), onPermissionRequest, Callback(logger));
 
-    public FormResponder Forms(Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? onFormRequest = null)
+    public FormResponder Forms(Func<FormInfo, CancellationToken, ValueTask<SessionFormReplyRequest?>>? onFormRequest = null, ILogger? logger = null)
     {
         var ownership = new SessionOwnership(Sessions, SessionId);
-        return new(Client, SessionId, ownership, new FormOrigin(Client, SessionId, ownership), onFormRequest, Callback(logger: null), NullLogger.Instance);
+        return new(Client, SessionId, ownership, new FormOrigin(Client, SessionId, ownership, logger ?? NullLogger.Instance), onFormRequest, Callback(logger: null), NullLogger.Instance);
     }
 
     public static FormDetail FormDetail(string id, string sessionId, IFormState state) => new() { Id = id, SessionId = sessionId, Title = "Which one?", Fields = [], State = state };

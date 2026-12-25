@@ -598,6 +598,10 @@ other request for input is cancelled and fails the run, except for the two below
   words of a search then go to a service outside.
 - **An MCP server's own form** is left to other clients, and the run waits for it.
 
+With the callback you get an MCP server's form while your run calls that server. OpenCode does not say whose call caused it, so do not
+use two servers of which one name begins like the other, such as `shop` and `shop_eu`: a run could then answer a form of
+somebody else, or leave its own to others.
+
 ### Show an image that a tool returned
 
 A tool's `Result` is its text. Its images and files are in the `Files` of the same result:

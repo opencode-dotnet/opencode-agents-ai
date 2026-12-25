@@ -48,4 +48,7 @@ internal static partial class Log
 
     [LoggerMessage(15, LogLevel.Warning, "The run ended before its prompt, and its permission rules could not be taken back from the session '{Session}'. They hold there until you remove them.")]
     public static partial void RulesLeft(this ILogger logger, Exception error, string session);
+
+    [LoggerMessage(16, LogLevel.Warning, "The MCP server '{Server}' asks for input, and the run leaves that to other clients: the tool that it runs can belong to '{Server}' or to '{Other}', and another session uses '{Server}' at the same time. Rename one of the two servers, so that neither name begins like the other.")]
+    public static partial void FormOriginUnclear(this ILogger logger, string server, string other);
 }

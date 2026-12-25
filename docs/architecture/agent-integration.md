@@ -238,6 +238,11 @@ Limits:
 
 - Two runs that call the same MCP server in the same directory at the same moment both get the form. The first
   answer counts.
+- **Two servers whose names begin alike.** The tool `shop_eu_order` can be `order` of the server `shop_eu` or `eu_order` of
+  `shop`, and OpenCode does not say which. A form of `shop_eu` counts as the run's, because the longest name is nearly
+  always the right one. A form of `shop` does so only when no other session in the directory calls something that fits
+  `shop`. Otherwise the run leaves it to other clients and logs a warning with both names. A script in the background of
+  another session is not seen.
 - Without a callback, and in an OpenCode workspace, which the API cannot name there, the run leaves an MCP
   server's form alone. It waits until somebody answers the form or the caller cancels. The CLI cancels it only
   on a server that it started itself.
