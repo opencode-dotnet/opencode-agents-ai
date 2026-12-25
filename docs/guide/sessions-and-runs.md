@@ -52,6 +52,9 @@ var followUp = await agent.RunAsync("Which file should I read first?", resumed,
 Console.WriteLine(followUp.Text);
 ```
 
+**Start only one run at a time in a session.** Two runs at the same time share their functions, instructions and callbacks, and nothing refuses the
+second one: a permission request can reach the wrong callback. Wait for the first run, or give the second one its own session.
+
 A continued session stays where it is unless `Directory` belongs to another project: another repository, or a directory
 outside one. In the same project it does not move, even if you set another subdirectory, because the model can move its
 session into a worktree. A move is permanent.
