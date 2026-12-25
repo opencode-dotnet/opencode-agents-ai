@@ -96,6 +96,17 @@ internal sealed class AgentTools
 
     public static bool RequiresApproval(AIFunction function) => function.GetService<ApprovalRequiredAIFunction>() is not null;
 
+    /// <summary>Warns about each rule that fits a function's own name, but not the longer one with which OpenCode compares it. It asks nobody and stops nothing.</summary>
+    public void WarnAboutPlainNames(IReadOnlyList<PermissionRule> rules, ILogger logger)
+    {
+        foreach (var (name, function) in _functions)
+        {
+            foreach (var rule in rules.Where(rule => Fits(rule, function.Name) && !Fits(rule, OfferedName("", name)))) { logger.RuleMissesFunction(rule.Action, function.Name, name); }
+        }
+
+        static bool Fits(PermissionRule rule, string action) => Matches(rule.Action.ToUpperInvariant(), action.ToUpperInvariant());
+    }
+
     /// <summary>Returns the session's rules, followed by those that the functions need and that are not there yet.</summary>
     public List<PermissionRule> CompleteRules(string sessionId, IReadOnlyList<PermissionRule> existing, ILogger logger)
     {

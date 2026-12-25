@@ -23,7 +23,7 @@ A rule has an `Action`, a `Resource` and an `Effect`. The last rule that matches
 | `websearch` | Searching the web | The search text | `dotnet *` |
 | `subagent`, `skill` | Starting a subagent, loading a skill | Its ID | `explore` |
 | `<server>_<tool>` | A tool of an MCP server | Always `*` | Action `docs_*` for all tools of `docs` |
-| `*_<function>` | [Your own function](tools-and-mcp.md#add-your-own-functions-and-instructions) | Always `*` | Action `*_get_stock`. Without `*_`, the rule does nothing |
+| `*_<function>` | [Your own function](tools-and-mcp.md#add-your-own-functions-and-instructions) | Always `*` | Action `*_get_stock`. Without `*_`, the rule does nothing, and the agent logs a warning |
 
 - **A wrong name blocks nothing, and nobody tells you.** `bash`, for example, is not the action for commands. So first deny `*` for `*`, and then allow what the agent needs, as in the
   [example below](#combine-rules-and-hooks). Write actions in lower case: only on Windows, case makes no difference.
