@@ -71,14 +71,16 @@ type Memory = {
    * is the one of the newest copy: OpenCode does not stop what an older one is doing.
    */
   readonly directories: Map<string, { readonly added: Added; place: (owner?: Owner) => Promise<void> }>
+  /** OpenCode gives a provider the login that is stored under this ID. Nobody can store one before, because it is new in each process. */
+  readonly integration: string
   next: number
 }
 /** What the bridge has added in a directory, and for which runs. */
 type Added = Readonly<Record<Kind, Map<string, { readonly content: Data; readonly owners: ReadonlySet<Owner> }>>>
 
 const key = Symbol.for(ID)
-const memory: Memory = ((globalThis as Data)[key as never] ??= { owners: new Map(), parents: new Map(), directories: new Map(), next: 0 })
-const { owners, parents } = memory
+const memory: Memory = ((globalThis as Data)[key as never] ??= { owners: new Map(), parents: new Map(), directories: new Map(), integration: `${ID}-${crypto.randomUUID()}`, next: 0 })
+const { owners, parents, integration } = memory
 
 /** What a script gets as the message of a failed call: OpenCode gives it the cause, and only the model the tool's own message. */
 const cause = (error: any): string => (error?.error === undefined ? "" : cause(error.error)) || String(error?.message ?? error)
@@ -114,7 +116,7 @@ const infoOf = (id: string, { name, package: from, settings, body }: Data) => ({
   activation: "enabled",
   // Without an integration of its own, OpenCode would attach a login that has the provider's name. And without `apiKey: false`, some packages
   // take a key from the server's environment. Both would go to the application's address.
-  integrationID: ID,
+  integrationID: integration,
   package: from,
   body,
   settings: { ...settings, baseURL: NOWHERE, apiKey: false },
@@ -184,14 +186,20 @@ const method = { input: data, output: data } as const
 export default {
   id: ID,
   setup: async (host) => {
-    const ownerOf = async (sessionID: string): Promise<Owner | undefined> => {
+    /** The registrations of a session and of the sessions above it, the nearest first. */
+    async function* ownersOf(sessionID: string): AsyncGenerator<Owner> {
       for (let current: string | null = sessionID; current !== null && owners.size > 0; ) {
         const owner = owners.get(current)
-        if (owner) return owner
+        if (owner) yield owner
         if (!parents.has(current)) parents.set(current, (await host.session.get({ sessionID: current as never })).parentID ?? null)
         current = parents.get(current) ?? null
       }
-      return undefined
+    }
+    /** Those whose application is there. */
+    const liveOf = async (sessionID: string): Promise<readonly Owner[]> => {
+      const live: Owner[] = []
+      for await (const owner of ownersOf(sessionID)) if (!owner.gone) live.push(owner)
+      return live
     }
 
     /**
@@ -216,19 +224,25 @@ export default {
       }, GONE_MS)
     }
 
-    /** The application's answer, or nothing when no application has this hook for the session. */
-    const ask = async (name: string, sessionID: string, content: Data | string): Promise<Data | undefined> => {
-      const owner = await ownerOf(sessionID)
+    /**
+     * The answer of the nearest application that has this hook, or nothing when none has it. A registration without the hook does not hide the
+     * one of a session above, but what one of them refuses after a crash is refused.
+     */
+    const ask = async (name: string, sessionID: string, content: Data | ((owner: Owner) => Data | string)): Promise<Data | undefined> => {
       const part = partOf(name)
-      const refused = part && (owner?.gone ? owner.left.has(part) : owner?.inherited.has(part) && ![...owner.hooks].some((hook) => partOf(hook) === part))
-      if (refused) return { refuse: GONE }
-      if (owner?.gone || !owner?.hooks.has(name)) return undefined
-      return new Promise((settle) => {
-        const id = String(++memory.next)
-        // OpenCode refuses an answer with an undefined value inside.
-        owner.open.set(id, { id, name, content: JSON.parse(typeof content === "string" ? content : JSON.stringify(content)), settle })
-        for (const wake of owner.waiting) wake()
-      })
+      for await (const owner of ownersOf(sessionID)) {
+        const refused = part && (owner.gone ? owner.left.has(part) : owner.inherited.has(part) && ![...owner.hooks].some((hook) => partOf(hook) === part))
+        if (refused) return { refuse: GONE }
+        if (owner.gone || !owner.hooks.has(name)) continue
+        return new Promise((settle) => {
+          const id = String(++memory.next)
+          const sent = typeof content === "function" ? content(owner) : content
+          // OpenCode refuses an answer with an undefined value inside.
+          owner.open.set(id, { id, name, content: JSON.parse(typeof sent === "string" ? sent : JSON.stringify(sent)), settle })
+          for (const wake of owner.waiting) wake()
+        })
+      }
+      return undefined
     }
 
     const directory = JSON.stringify([host.location.directory, host.location.workspaceID])
@@ -354,8 +368,8 @@ export default {
       const server = others.find((name) => prefixOf(name).startsWith(own) || (added.mcp.has(name) && own.startsWith(prefixOf(name))))
       return server ?? (await host.tool.list()).find((tool) => tool.id.toLowerCase().startsWith(own) && !isEnded(prefixOf(tool.options?.namespace ?? "")))?.id
     }
-    /** Whether it is there for this run. What the run has asked for is not enough: after a crash, somebody else can have added the same ID. */
-    const isFor = (owner: Owner | undefined, kind: Kind, id: string) => owner !== undefined && added[kind].get(id)?.owners.has(owner) === true
+    /** Whether it is there for one of these runs. What a run has asked for is not enough: after a crash, somebody else can have added the same ID. */
+    const isFor = (runs: readonly Owner[], kind: Kind, id: string) => runs.some((owner) => added[kind].get(id)?.owners.has(owner))
     /**
      * Whether an action uses something that the run of another session has added. The rules that allow it stay in the session of an earlier run, and a
      * fork has them too. They must not open what somebody else adds with the same ID.
@@ -363,8 +377,8 @@ export default {
     const isForeign = async (sessionID: string, action: string, resources: readonly string[]) => {
       const fits = (pattern: string, text: string) => (pattern.endsWith("*") ? text.toLowerCase().startsWith(pattern.slice(0, -1).toLowerCase()) : text === pattern)
       const used = owned().filter(({ rules }) => Object.entries(rules).some(([name, resource]) => fits(name, action) && resources.some((item) => fits(resource, item))))
-      const owner = used.length > 0 ? await ownerOf(sessionID) : undefined
-      return used.some(({ kind, id }) => !isFor(owner, kind, id))
+      const runs = used.length > 0 ? await liveOf(sessionID) : []
+      return used.some(({ kind, id }) => !isFor(runs, kind, id))
     }
     /** Why a run cannot use here what it adds, or nothing. */
     const problemOf = async (owner: Owner, kind: Kind, id: string) => {
@@ -526,9 +540,9 @@ export default {
       const { tool, input, codemode, sessionID, agent, messageID, id } = event
       // OpenCode checks a list of all resources as one, so a rule against a server would refuse everybody else the whole list.
       if (event.status === "completed" && hidden.size > 0 && tool.replaceAll(".", "_") === "opencode_list_mcp_resources") {
-        const owner = await ownerOf(sessionID)
+        const runs = await liveOf(sessionID)
         const { resources, templates } = (event.result.output ?? {}) as Data
-        const isSeen = ({ server }: Data) => !hidden.has(server) || isFor(owner, "mcp", server)
+        const isSeen = ({ server }: Data) => !hidden.has(server) || isFor(runs, "mcp", server)
         // Another plugin can have put a tool of its own there.
         if (resources && templates) event.result = { output: { resources: resources.filter(isSeen), templates: templates.filter(isSeen) }, metadata: event.result.metadata }
       }
@@ -561,9 +575,11 @@ export default {
 
     await host.session.hook("model.request", async (event) => {
       const { sessionID, agent, model, kind, baseURL, headers } = event
-      const owner = await ownerOf(sessionID)
-      const own = baseURL === NOWHERE && added.provider.get(model.providerID)?.owners.has(owner!) === true && (await isOwn(model.providerID)) // No owner is in no list.
-      const answer = await ask(REQUEST, sessionID, { sessionID, agent, model, kind, headers, own, baseURL: own ? undefined : baseURL })
+      const isAdded = baseURL === NOWHERE && (await isOwn(model.providerID))
+      const answer = await ask(REQUEST, sessionID, (owner) => {
+        const own = isAdded && added.provider.get(model.providerID)?.owners.has(owner) === true
+        return { sessionID, agent, model, kind, headers, own, baseURL: own ? undefined : baseURL }
+      })
       if (!answer) return
       if (answer.refuse !== undefined) throw new Error(answer.refuse)
       event.baseURL = answer.baseURL
@@ -605,8 +621,8 @@ export default {
     })
     // The session can have moved here, and OpenCode looks up the model after this hook. The sessions of others do not depend on this.
     await host.session.hook("experimental.step", async (event) => {
-      const owner = await ownerOf(event.sessionID)
-      if (!owner || owner.gone) return
+      const [owner] = await liveOf(event.sessionID)
+      if (!owner) return
       await place(owner)
       const [problem] = await problemsOf(owner)
       if (problem) throw new Error(`The application's ${problem.kind === "mcp" ? "MCP server" : problem.kind} '${problem.id}' cannot be used in this directory any more, ${LATER[problem.reason] ?? `because ${problem.reason}`}`)
@@ -617,8 +633,8 @@ export default {
     // OpenCode lists the subagents that the agent may start, and looks only at the agent's rules. The run's session has a rule of its own.
     const listSubagents = async (event: { readonly sessionID: string; readonly tools?: Data }) => {
       const tool = event.tools?.subagent
-      const owner = tool && (await ownerOf(event.sessionID))
-      if (!owner || owner.gone) return
+      const [owner] = tool ? await liveOf(event.sessionID) : []
+      if (!owner) return
       const lines = [...owner.adds.agent]
         .sort(([a], [b]) => (a < b ? -1 : 1))
         .filter(([id, agent]) => added.agent.get(id)?.owners.has(owner) && !agent.hidden && (agent.mode ?? "primary") !== "primary")
@@ -631,7 +647,7 @@ export default {
     await host.session.hook("context", async (event) => {
       const { sessionID, agent, model, system, messages, tools, options } = event
       // A session that is refused without this hook is refused a moment later, in `model.request`.
-      if (!(await ownerOf(sessionID))?.hooks.has(CONTEXT)) return
+      if (!(await liveOf(sessionID)).some((owner) => owner.hooks.has(CONTEXT))) return
       const assets: unknown[] = []
       const content = JSON.stringify({ sessionID, agent, model, system, messages, tools, options }, function (this: Data, name, value) {
         const original = this[name]

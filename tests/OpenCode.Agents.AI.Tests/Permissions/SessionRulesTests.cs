@@ -40,10 +40,10 @@ public sealed class SessionRulesTests
     {
         _written.Add(existing);
 
-        var session = await ApplyAsync(wanted);
+        var applied = await ApplyAsync(wanted);
 
         await Assert.That(_written[^1]).IsEqualTo(expected);
-        await Assert.That(Text(session!.Permissions!)).IsEqualTo(expected);
+        await Assert.That(Text(applied!.Session.Permissions!)).IsEqualTo(expected);
     }
 
     [Test]
@@ -85,7 +85,18 @@ public sealed class SessionRulesTests
         await _fake.Session.DidNotReceive().GetAsync(Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
 
-    private Task<SessionInfo?> ApplyAsync(string? wanted, bool withFunction = false) => SessionRules.ApplyAsync(_fake.Client, FakeOpenCode.SessionId,
+    /// <summary>A session can have rules of its own for that action, for example from an earlier function of the application.</summary>
+    [Test]
+    public async Task WithdrawAsync_Should_Take_Back_Only_The_Rule_That_The_Package_Adds()
+    {
+        _written.Add("app=ask shell=deny app=allow");
+
+        await SessionRules.WithdrawAsync(_fake.Session, Rules("app=allow").Single(), CancellationToken.None);
+
+        await Assert.That(_written[^1]).IsEqualTo("app=ask shell=deny");
+    }
+
+    private Task<AppliedRules?> ApplyAsync(string? wanted, bool withFunction = false) => SessionRules.ApplyAsync(_fake.Client, FakeOpenCode.SessionId,
         wanted is null ? null : Rules(wanted), new AgentTools(withFunction ? [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => 1, "f"))] : null),
         NullLogger.Instance, CancellationToken.None);
 

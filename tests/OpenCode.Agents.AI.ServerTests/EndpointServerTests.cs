@@ -91,6 +91,20 @@ public sealed class EndpointServerTests(OpenCodeFixture fixture)
         }
     }
 
+    /// <summary>OpenCode takes a login by the integration of the provider, and stores one under any name.</summary>
+    [Test]
+    public async Task A_Login_Under_The_Name_Of_The_Bridge_Should_Not_Reach_The_Applications_Endpoint()
+    {
+        using var client = fixture.Server.CreateClient();
+        await using var endpoint = new ScriptedModel();
+        await client.Credentials.CreateCredentialAsync(new CredentialCreateRequest { IntegrationId = "opencode-agents-ai-bridge-1", Value = new CredentialKey { Key = "server-key" } });
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks: null, more: options => Use(options, "own-open", Provider(endpoint, key: null)));
+
+        await agent.RunAsync("Hello");
+
+        await Assert.That(Keys(endpoint)).IsEquivalentTo(["none"]);
+    }
+
     /// <summary>The new directory has a provider of the same ID, with a key of its own.</summary>
     [Test]
     public async Task A_Move_Should_Not_Send_The_Key_Of_Another_Provider_To_The_Applications_Endpoint()

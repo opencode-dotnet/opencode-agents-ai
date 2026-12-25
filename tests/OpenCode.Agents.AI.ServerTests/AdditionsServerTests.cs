@@ -178,9 +178,14 @@ public sealed class AdditionsServerTests(OpenCodeFixture fixture)
             else { options.Skills = [folder]; }
         });
 
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("Hello"));
+        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("Hello", session));
 
         await Assert.That(failure?.Message).StartsWith(expected);
+        // A rule that stays would open the project's own skill or agent, for example where the session's rules deny it.
+        var rules = (await client.Sessions.GetSessionClient(session.SessionId!).GetAsync()).Session.Permissions; // The run has created it.
+        await Assert.That(rules?.Select(rule => rule.Action)).IsEquivalentTo(["execute"]); // The session was created with this one.
     }
 
     /// <summary>A directory has one list, so two runs cannot give one name two meanings there.</summary>

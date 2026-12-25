@@ -297,6 +297,37 @@ public sealed class BridgeServerTests(OpenCodeFixture fixture)
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "second.txt")).IsNull();
     }
 
+    /// <summary>An application went on in a subagent's session and crashed. Later the main session's run lets that subagent work again.</summary>
+    [Test]
+    [Arguments("without hooks", "tool")]
+    [Arguments("with a hook for tools", "model")]
+    public async Task A_Crash_In_A_Subagents_Session_Should_Not_Hide_The_Hooks_Of_The_Main_Session(string crashed, string asked)
+    {
+        using var connection = Faulty();
+        connection.GoneAfter = "register";
+        using var client = FaultyConnection.Connect(connection, fixture.Server);
+        using var healthy = fixture.Server.CreateClient();
+        var directory = fixture.NewDirectory();
+        var folder = fixture.NewDirectory();
+        var mark = Guid.NewGuid().ToString("N");
+        await OpenCodeFixture.WriteAsync(folder, "own-guide/SKILL.md", $"---\ndescription: {mark}\n---\nGUIDE");
+        await using var first = OpenCodeFixture.Agent(healthy, directory, hooks: null);
+        var session = (OpenCodeAgentSession)await first.CreateSessionAsync();
+        await first.RunAsync(Script.Of([Script.Subagent([Script.Write("first.txt")])]), session);
+        var child = (await healthy.Sessions.ListSessionsAsync(new SessionListRequest { ParentId = SessionParentFilter.Of(session.SessionId!) })).Sessions.Single().Id;
+        await using var gone = OpenCodeFixture.Agent(client, directory, crashed == "without hooks" ? null : new OpenCodeHooks { OnToolExecuteAfter = (_, _) => default }, more: options => options.Skills = [folder]);
+        await Assert.ThrowsAsync<Exception>(async () => await gone.RunAsync("Hello", await gone.CreateSessionAsync(child)));
+        await fixture.WaitUntilGoneAsync(directory, "skill", mark); // The bridge takes it away when the application counts as gone.
+
+        var sessions = new ConcurrentQueue<string>();
+        await using var agent = OpenCodeFixture.Agent(healthy, directory, asked == "tool"
+            ? new OpenCodeHooks { OnToolExecuteBefore = (call, _) => { sessions.Enqueue(call.SessionId); return default; } }
+            : new OpenCodeHooks { OnSessionModelRequest = (request, _) => { sessions.Enqueue(request.SessionId); return default; } });
+        await agent.RunAsync(Script.Of([new Step("subagent", new { agent = "general", description = "a part", sessionID = child, prompt = Script.Of([Script.Write("again.txt")]) })]), session);
+
+        await Assert.That(sessions).Contains(child);
+    }
+
     /// <summary>A sleeping laptop is no crash: the run is back, stops its work and releases the session.</summary>
     [Test]
     public async Task A_Connection_That_Comes_Back_Should_Leave_The_Session_Free()

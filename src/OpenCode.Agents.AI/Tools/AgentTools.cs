@@ -38,6 +38,9 @@ internal sealed class AgentTools
     /// <summary>The functions of a run whose answer has a form.</summary>
     public AgentTools With(StructuredAnswer answer) => new([.. _functions.Values, answer]) { Answer = answer };
 
+    /// <summary>The rule that the run needs only for its answer. After a crash it is still there.</summary>
+    public static PermissionRule AnswerRule(string sessionId, StructuredAnswer answer) => Rule(OfferedName(sessionId, answer.Name), PermissionEffect.Allow);
+
     /// <summary>Whether this is what OpenCode calls the function that takes the answer.</summary>
     public bool IsAnswer(string sessionId, string offeredName) => Answer is { } answer && offeredName == OfferedName(sessionId, answer.Name);
 
@@ -52,11 +55,11 @@ internal sealed class AgentTools
         return $"app_{hash >> 24:x10}";
     }
 
-    /// <summary>Returns the function's own name for a name that the model used.</summary>
+    /// <summary>Returns the function's own name for a name that the model used. OpenCode tells tools apart by case, too.</summary>
     public string DisplayName(string sessionId, string offeredName)
     {
         var prefix = ConnectionName(sessionId) + "_";
-        return offeredName.StartsWith(prefix, StringComparison.Ordinal) && _functions.TryGetValue(offeredName[prefix.Length..], out var function)
+        return offeredName.StartsWith(prefix, StringComparison.Ordinal) && _functions.TryGetValue(offeredName[prefix.Length..], out var function) && offeredName == prefix + Normalize(function.Name)
             ? function.Name
             : offeredName;
     }
@@ -99,7 +102,7 @@ internal sealed class AgentTools
         List<PermissionRule> rules = [.. existing];
         if (_functions.Count == 0) { return rules; }
         // Nobody else can offer a function of this name, so the rule opens nothing else. It goes when the run has ended.
-        if (Answer is { } answer && IsDenied(existing, OfferedName(sessionId, answer.Name))) { rules.Add(Rule(OfferedName(sessionId, answer.Name), PermissionEffect.Allow)); }
+        if (Answer is { } answer && IsDenied(existing, OfferedName(sessionId, answer.Name))) { rules.Add(AnswerRule(sessionId, answer)); }
         if (_functions.Count == (Answer is null ? 0 : 1)) { return rules; }
         // Without this rule the model gets no tool with the function's name. It writes a script for one tool, `execute`, that calls the function.
         if (DecidingRule(existing, CodeModeAction) is null) { rules.Add(Rule(CodeModeAction, PermissionEffect.Deny)); }

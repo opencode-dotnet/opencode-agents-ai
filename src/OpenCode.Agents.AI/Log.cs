@@ -45,4 +45,7 @@ internal static partial class Log
 
     [LoggerMessage(14, LogLevel.Warning, "The version of OpenCode is '{Version}', so nobody knows whether it is new enough. This package needs {Oldest} or newer.")]
     public static partial void VersionUnknown(this ILogger logger, string version, Version oldest);
+
+    [LoggerMessage(15, LogLevel.Warning, "The run ended before its prompt, and its permission rules could not be taken back from the session '{Session}'. They hold there until you remove them.")]
+    public static partial void RulesLeft(this ILogger logger, Exception error, string session);
 }

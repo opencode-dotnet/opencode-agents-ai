@@ -367,7 +367,7 @@ application's own:
 The permission callback and the hooks get the function's own name, because they decide by it. OpenCode, an MCP server or
 a plugin can have a tool or an action with the same name: everything that writes a file is an `edit`. A callback that
 allows its function would then allow that one, too. OpenCode's name for the function has the connection's name in it, so
-the run can tell them apart. It refuses the other one before anybody is asked, also in a hook, and logs a warning. Where
+the run can tell them apart, also from a tool whose name differs only in case. It refuses the other one before anybody is asked, also in a hook, and logs a warning. Where
 only `OnToolExecuteAfter` is set, the other one is over already, so its result or its error is withheld, and the model reads
 whether it ran or failed. A list
 of forbidden names for functions would not do: nobody knows the names of the MCP servers and plugins beforehand. Without
@@ -454,6 +454,9 @@ subagents, and only for the hooks that are set.
     the session itself does not even answer a plain question.
   - A break that ends in time is no crash: when the run can still stop its work, it releases the session.
   - So an application gives its agent sessions of its own, not one that people also use by hand.
+- **The nearest application with the hook answers.** The bridge looks from the session upwards. A registration without the
+  hook, or one whose application is gone, does not hide the one of a session above. What a gone one still refuses is
+  refused first.
 - **In every directory.** OpenCode loads a plugin once for each directory. The bridge keeps its registrations for the
   whole server process, so a copy in another directory knows them, also after the plugin was loaded again. The model,
   another session, another client or a person can move the session, also together with its parent. The run then looks
@@ -547,7 +550,8 @@ endpoint repeats the key in it. Then `OnSessionModelRequest` runs, if it is set.
   comparison, within one request.
 - **No key of the server goes to the application's address.** The bridge's provider says `apiKey: false`, because some
   of OpenCode's packages take a key from the environment otherwise. It has an integration ID of its own, because
-  OpenCode attaches a login that has the provider's ID. And only a closed list of packages is allowed, the ones for
+  OpenCode attaches a login that has the provider's ID. That ID is new in each server process: OpenCode stores a login under
+  any name, so somebody could have stored one under a fixed ID. And only a closed list of packages is allowed, the ones for
   OpenAI, Anthropic, Google, Azure and compatible endpoints: another package, or one that OpenCode adds later, can use
   a login in its own way, as `amazon-bedrock` and `google-vertex` do. For these, the way is a provider in the server's
   configuration, with `OnSessionModelRequest`. A hook that gives such a provider another address sends the server's
@@ -594,9 +598,11 @@ OpenCode has one list of skills and one of agents for a directory. So the bridge
   `Primary` and no `Hidden` one, and OpenCode's sentence when there is no `Description`.
 - **New sessions.** Without `default_agent` and without `build`, OpenCode starts a session with the first agent of its
   list that a person can select. The application's agents stand at the end of the list, so that this stays the same
-  one. Only where no other agent can be selected, and OpenCode has none to start with, it takes the application's.
+  one. Only where no other agent can be selected, and OpenCode has none to start with, it takes the application's. It
+  also does when `default_agent` names an agent that only the application brings.
 - **What stays visible.** OpenCode's API and its lists show the skills and agents to everybody in the directory, with
-  `System` and the skill's text, and a person can choose one by hand. OpenCode has no place for something that only
+  `System` and the skill's text, and a person can choose one by hand. So can a model that knows an agent's name, for a new
+  session: `opencode_session_create` does not ask the rules for subagents. OpenCode has no place for something that only
   one session can see. They are gone when the run has ended, and about ten seconds after a crash of the application.
   In another directory to which the session was moved, they stay until the next run that uses the bridge there, or
   until the server restarts, with the rules and at the same place in the list.
@@ -610,6 +616,7 @@ What an application can expect of them:
   others too. On Windows, OpenCode's rules ignore upper and lower case. So two IDs that differ only in that count as
   the same one, on every system.
 - **A taken ID.** When the directory has a skill or an agent of that ID, the run fails before the prompt and names it. The
+  session then has the rules of before the run, because the application's would open the other one. The
   same holds for one that the policy forbids. The bridge asks again before each step, and compares what OpenCode has with
   what it has added. So when somebody adds a skill or an agent of that ID during the run, theirs counts from then on, and
   the run fails. Two runs in one directory can use the same ID at the same time only
@@ -674,7 +681,7 @@ tool, `structured_output`, and this package does the same with a function of the
 - **Nobody else is asked.** The function is no tool of the application. No permission callback and no hook is asked
   about it, except for the script that calls it. Only a call of the run's own session counts; a subagent gets an
   error.
-- **A session that denies everything** gets a rule that allows exactly this function, and the run takes it back at its
+- **A session that denies everything** gets a rule that allows exactly this function, and the run takes back this one rule at its
   end. After a crash the rule stays until the next run of this kind in the session. It names a function that no other
   session has.
 
