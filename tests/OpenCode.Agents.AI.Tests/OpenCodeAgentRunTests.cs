@@ -1173,6 +1173,20 @@ public sealed class OpenCodeAgentRunTests
         await AssertOriginalOutputAndClosedBusAsync(updates);
     }
 
+    /// <summary>An application can use one token for all its runs, and each run would leave something behind on it.</summary>
+    [Test]
+    public async Task RunAsync_Should_Leave_Nothing_On_The_Callers_Token()
+    {
+        using var application = new CancellationTokenSource();
+        await using var agent = new OpenCodeAgent(_fake.Client);
+
+        await agent.RunAsync("hello", cancellationToken: application.Token);
+
+        // The run's own token hangs on the caller's until its source is disposed, and only then this throws.
+        var token = SubscriptionToken();
+        await Assert.That(() => token.WaitHandle).Throws<ObjectDisposedException>();
+    }
+
     [Test]
     public async Task RunAsync_Should_Finish_From_The_Refresh_When_The_Turn_Ended_During_A_Reconnect()
     {

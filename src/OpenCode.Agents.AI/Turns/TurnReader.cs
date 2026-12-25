@@ -44,6 +44,8 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
             IReadOnlyList<AgentResponseUpdate> updates;
             try
             {
+                // Almost every wait of a turn is this one. Without a token, and in this method, it allocates nothing.
+                if (jobs.WaitsOnlyForEvents) { _ = await events.WaitToReadAsync(CancellationToken.None).ConfigureAwait(false); }
                 updates = await jobs.NextAsync(events).ConfigureAwait(false) is { } current
                     ? await ReadEventAsync(current, cancellationToken).ConfigureAwait(false)
                     : await ReadStoredRestAsync(cancellationToken).ConfigureAwait(false);
