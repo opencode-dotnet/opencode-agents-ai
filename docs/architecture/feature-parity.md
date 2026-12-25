@@ -66,7 +66,7 @@ run it yet.
 | O | Roles and authors of the messages | Works in another way | All text becomes one prompt. `Instructions` go into the system prompt |
 | P | Telemetry with `UseOpenTelemetry` | Works | `OpenCodeAgentTelemetryTests`; real server 2026-12-25: one trace for a workflow, and for each agent a span with session, model and cost |
 | Q | `GetService` | Works in another way | It gives the agent and its metadata (`GetService_Should_Return_Provider_Metadata_Named_Opencode`), not the `OpenCodeClient` |
-| R | This agent as a function of another one, and the other way round, with `AsAIFunction` | Not tried | The functions themselves work (row 10) |
+| R | This agent as a function of another one, and the other way round, with `AsAIFunction` | Works | Real server 2026-12-25, with a scripted model: called by another OpenCode agent and by the application |
 | S | Context providers with `UseAIContextProviders` | Not tried | |
 | T | Dependency injection, MAF's hosting, DevUI, A2A and AG-UI | Not tried | |
 | U | Evaluation with `EvaluateAsync` | Not tried | |

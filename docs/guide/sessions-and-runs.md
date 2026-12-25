@@ -119,7 +119,7 @@ ended has the cost of that step in dollars:
 var cost = response.Messages.Sum(message => message.AdditionalProperties?["Cost"] as double? ?? 0);
 ```
 
-The cost of subagents is not included.
+When you stream, the update has the same value in its `AdditionalProperties`. The cost of subagents is not included.
 
 ## Trace each run
 

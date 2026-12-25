@@ -48,5 +48,5 @@ Of `AgentRunOptions`, the agent only uses `ResponseFormat`. This has three conse
 
 - **System messages are sent as user text,** together with the text of all other messages. Put text that the model must trust into `instructions`.
 - **Function middleware does not work,** because OpenCode runs the tool loop. Agent middleware works.
-- **If a model replaces its streamed text at the end,** the answer keeps the streamed text. The final text is in the `RawRepresentation` of the update for
-  `session.text.ended` or `session.reasoning.ended`.
+- **If a model replaces its streamed text at the end,** the answer keeps the streamed text. OpenCode's final text is in the event
+  `session.text.ended` or `session.reasoning.ended`, which is the `RawRepresentation` of the content in that update.
