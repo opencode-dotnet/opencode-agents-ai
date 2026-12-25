@@ -692,6 +692,8 @@ activity. With no current activity or no input text, it adds no tags.
   middleware works.
 - Reconnect recovery cannot guarantee complete text or reasoning. A turn can continue while
   some output is missing.
+- When a model ends a text or its reasoning with something else than it streamed, the answer keeps what was streamed. The final text
+  is in the `RawRepresentation` of the update for `session.text.ended` or `session.reasoning.ended`.
 
 ## Build & Test Matrix
 
