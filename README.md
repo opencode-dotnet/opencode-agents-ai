@@ -379,7 +379,7 @@ returns no reply, the agent rejects the request and the run throws your exceptio
 ### Rules, and hooks for each tool call
 
 `Permissions` says what the agent may do at all. `Hooks` runs your code before a tool runs, after it, and when
-OpenCode decides a permission. This agent may only read, and it never sees a key that is in a file:
+OpenCode decides a permission. This agent may only read, and one text is replaced before the agent sees it:
 
 ```csharp
 using OpenCode.Sdk.Models;
