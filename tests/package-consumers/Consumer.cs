@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -19,6 +20,9 @@ public static class Consumer
     public static async Task RunAsync()
     {
         var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "package-consumer-" + Guid.NewGuid().ToString("N"))).FullName;
+        var work = Directory.CreateDirectory(Path.Combine(root, "work")).FullName;
+        // OpenCode looks for configuration in every folder above. On Windows the user's own is there, so this one stands for it.
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(root, ".opencode", "agents")).FullName, "from-above.md"), "---\ndescription: x\n---\nx\n");
         using var model = new HttpListener();
         try
         {
@@ -26,13 +30,13 @@ public static class Consumer
             await using var server = await OpenCodeServer.StartAsync(new OpenCodeServerOptions
             {
                 Command = [Environment.GetEnvironmentVariable("OPENCODE_CLI") ?? throw new InvalidOperationException("Set OPENCODE_CLI to the path of the OpenCode executable."), "serve"],
-                WorkingDirectory = root,
+                WorkingDirectory = work,
                 Environment = Boundary(root, address),
             }.AddAgentBridge());
             using var client = server.CreateClient();
             await using var agent = new OpenCodeAgent(client, new OpenCodeAgentOptions
             {
-                Directory = root,
+                Directory = work,
                 Model = new ModelRef { ProviderId = "p", Id = "m" },
                 // A run with a hook fails when OpenCode has not loaded the plugin that the package puts beside the program.
                 Hooks = new OpenCodeHooks { OnToolExecuteBefore = (_, _) => default },
@@ -42,6 +46,9 @@ public static class Consumer
             var response = await agent.RunAsync("Hello", cancellationToken: limit.Token);
 
             if (response.Text != "done") { throw new InvalidOperationException($"The answer was '{response.Text}'."); }
+            // After the run, because OpenCode has loaded the directory then.
+            var agents = await client.Agents.ListAgentsAsync(new AgentListRequest { Location = new LocationSelector { Directory = work } });
+            if (agents.Agents.Any(found => found.Id == "from-above")) { throw new InvalidOperationException("OpenCode has read the configuration of a folder above."); }
             Console.WriteLine($"The package works on {RuntimeInformation.FrameworkDescription}.");
         }
         finally
@@ -98,6 +105,7 @@ public static class Consumer
         {
             ["OPENCODE_DISABLE_AUTOUPDATE"] = "1",
             ["OPENCODE_DISABLE_CLAUDE_CODE"] = "1",
+            ["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1",
             ["OPENCODE_CONFIG_CONTENT"] = """{"providers":{"p":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"ADDRESSv1","apiKey":"none"},"models":{"m":{}}}}}""".Replace("ADDRESS", model),
         };
         foreach (var name in new[] { "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME" })
