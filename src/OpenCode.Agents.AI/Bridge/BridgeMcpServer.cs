@@ -24,7 +24,7 @@ internal sealed record BridgeMcpServer(JsonObject Config, IReadOnlyDictionary<st
         .. (IEnumerable<(string, JsonNode?)>)(server switch
         {
             McpLocalConfig local => [("command", BridgeModel.Strings(local.Command)), ("cwd", local.Cwd), ("environment", Texts(local.Environment))],
-            McpRemoteConfig remote => [("url", remote.Url), ("headers", Texts(remote.Headers)), ("oauth", remote.OAuth is { } oauth ? OAuth(oauth) : null), ("identity", remote.Identity)],
+            McpRemoteConfig remote => [("url", remote.Url), ("headers", Texts(remote.Headers)), ("oauth", OAuth(remote)), ("identity", remote.Identity)],
             _ => throw new InvalidOperationException($"The MCP server '{name}' cannot be used: its type '{server.Type}' is neither 'local' nor 'remote'."),
         }),
         ("type", server.Type),
@@ -37,11 +37,14 @@ internal sealed record BridgeMcpServer(JsonObject Config, IReadOnlyDictionary<st
 
     private static JsonObject? Texts(IReadOnlyDictionary<string, string>? values) => values is null ? null : new(values.Select(value => KeyValuePair.Create(value.Key, (JsonNode?)value.Value)));
 
-    private static JsonNode? OAuth(McpRemoteConfigOAuth oauth) => oauth switch
+    /// <summary>OpenCode keeps a sign-in under the name and the address of a server, and the next server with both would use it, also for another user. With <c>false</c> it keeps and uses none.</summary>
+    private static JsonNode? OAuth(McpRemoteConfig remote) => remote.OAuth switch
     {
-        { Kind: McpRemoteConfigOAuthKind.Boolean } => oauth.Boolean,
+        null when remote.Identity is null => false,
+        null => null,
+        { Kind: McpRemoteConfigOAuthKind.Boolean } oauth => oauth.Boolean,
         { Kind: McpRemoteConfigOAuthKind.McpOAuthConfig, McpOAuthConfig: var own } => BridgeModel.Object(("client_id", own.ClientId), ("client_secret", own.ClientSecret), ("scope", own.Scope),
             ("callback_port", own.CallbackPort), ("redirect_uri", own.RedirectUri), ("auth_server_metadata_url", own.AuthServerMetadataUrl)),
-        _ => JsonNode.Parse(oauth.Unknown.GetRawText()),
+        { } oauth => JsonNode.Parse(oauth.Unknown.GetRawText()),
     };
 }

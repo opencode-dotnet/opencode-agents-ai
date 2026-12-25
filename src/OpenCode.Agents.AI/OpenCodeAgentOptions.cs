@@ -79,6 +79,7 @@ public sealed class OpenCodeAgentOptions
     /// OpenCode then starts them for the run and stops them at its end. The run fails when the directory has a server with that name already, or one
     /// whose tools have names that begin in the same way. OpenCode does not ask before such a server is used, also where a rule of its configuration says
     /// that it should; a rule with <see cref="PermissionEffect.Ask"/> in <see cref="Permissions"/> brings the question back. The prompts of a server are commands in OpenCode, and everybody in the directory can use these during the run.
+    /// OpenCode keeps a sign-in for all sessions, so it is switched off for a server that sets neither <c>OAuth</c> nor <c>Identity</c>. Give each user's token in <c>Headers</c>.
     /// </remarks>
     public bool McpServersPerSession { get; set; }
 

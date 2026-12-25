@@ -656,11 +656,15 @@ names and descriptions of their tools and the instructions of the servers, but n
   the server runs, a resource is read or a skill is loaded, also when its configuration says `ask` for everything. The application's own `Permissions` come
   later still: with `Ask` for `shop_*`, OpenCode asks again before each tool of `shop` (tried on 2.6.7). The rules stay in the session after the run, also when it has failed because the name was
   taken. So in that session OpenCode does not ask before it uses the user's own server of that name either.
+- **A sign-in.** OpenCode registers a remote server for OAuth unless it says `oauth: false`, and keeps the token in the server's store, under the name and the address
+  (`core/src/mcp/index.ts` 594–615). The next server with both uses it, also in the run of another user (tried on 2.6.7). So the run sends `oauth: false` when the application sets
+  neither `OAuth` nor `Identity`. Then nothing is stored and nothing stored is used, and a server that answers 401 gives a warning. With `OAuth`, all sessions share the account.
 - **What stays visible:** the server's name and state, and its prompts as commands. OpenCode checks no permission for a command, and a plugin
   cannot remove one. So another session can start it during the run, and its text comes from the application's server. In the same way a person or another client
   can attach one of the server's skills to a prompt by its ID. No model does that by itself.
 - **Names.** The rule for the tools of `shop` is `shop_*`. So the run fails when that would hold for the tools of somebody else, for example those of
   a server `shop_eu`. Your `shop_eu` beside a server `shop` works, unless that one has a tool such as `eu_pay`. The bridge asks again before each step.
+- **A server that somebody adds to the configuration under the same name** during the run starts only when the run has ended: OpenCode takes the first of the two, and that is the bridge's.
 - **When OpenCode loads its plugins again** during a run, the server ends and starts anew with the run's next step. OpenCode has read the list of
   tools before that, so in this one step the model does not have the server's tools: a call fails with "No tool named", and the next step has them.
 

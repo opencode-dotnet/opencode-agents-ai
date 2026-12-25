@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
@@ -221,6 +222,27 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
         await Assert.That(failure?.Message).IsEqualTo("OpenCode cannot use the MCP server 'wrong': its configuration is not valid.");
         await Assert.That(OpenCodeFixture.Results(await agent.RunAsync(Script.Of(McpProgram.Everything)))).Contains("PONG-OF-shop");
         await Assert.That(logger.Entries.Single().Message).Contains("'dead' could not start");
+    }
+
+    /// <summary>OpenCode keeps a sign-in for the name and the address of a server, whoever uses them next. So a server of one session has none, unless the application asks for it.</summary>
+    [Test]
+    [Arguments(false, "refuses the requests without a valid token in its Headers")]
+    [Arguments(true, "needs a sign-in")]
+    public async Task A_Server_Should_Have_A_Sign_In_Only_When_The_Application_Asks_For_It(bool asks, string problem)
+    {
+        await using var closed = new ScriptedModel { Refuses = true, Refusal = HttpStatusCode.Unauthorized };
+        using var client = fixture.Server.CreateClient();
+        using var logger = new RecordingLogger();
+        var directory = fixture.NewDirectory();
+        var listed = "";
+        await using var agent = await AgentAsync(client, directory, "shop", new OpenCodeHooks { OnToolExecuteBefore = async (_, _) => listed = (await fixture.ShowAsync(directory, "mcp")).Single() }, logger: logger, more: options =>
+            options.McpServers = new Dictionary<string, IMcpServerConfig>(StringComparer.Ordinal) { ["mail"] = new McpRemoteConfig { Url = closed.Address.AbsoluteUri, OAuth = asks ? McpRemoteConfigOAuth.FromMcpOAuthConfig(new McpOAuthConfig()) : null } });
+
+        await agent.RunAsync(Script.Of([Script.Write("file.txt")]));
+
+        await Assert.That(listed).Contains("needs_auth");
+        await Assert.That(listed.Contains("integrationID", StringComparison.Ordinal)).IsEqualTo(asks);
+        await Assert.That(logger.Entries.Single().Message).Contains($"'mail' {problem}, so the run goes on");
     }
 
     [Test]
