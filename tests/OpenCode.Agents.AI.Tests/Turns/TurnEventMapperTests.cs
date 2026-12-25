@@ -287,15 +287,16 @@ public sealed class TurnEventMapperTests
     public async Task Reconcile_Should_Skip_Non_Prefix_Full_Values_Without_Throwing(bool reasoning, bool live)
     {
         _mapper.Map(Delta("a", reasoning));
+        _mapper.Map(Delta("b", reasoning));
         _mapper.BeginRecovery();
-        foreach (var full in new[] { "xb", "a" })
+        foreach (var full in new[] { "xbc", "axc", "a" })
         {
             var skipped = live ? [_mapper.Map(End(full, reasoning))] : _mapper.Reconcile([AssistantPart(full, reasoning)]);
             await Assert.That(Semantics(skipped)).IsEmpty();
         }
-        var updates = live ? [_mapper.Map(End("ab", reasoning))] : _mapper.Reconcile([AssistantPart("ab", reasoning)]);
+        var updates = live ? [_mapper.Map(End("abc", reasoning))] : _mapper.Reconcile([AssistantPart("abc", reasoning)]);
 
-        await Assert.That(Semantics(updates)).IsEquivalentTo([reasoning ? "reasoning:b" : "text:b"], CollectionOrdering.Matching);
+        await Assert.That(Semantics(updates)).IsEquivalentTo([reasoning ? "reasoning:c" : "text:c"], CollectionOrdering.Matching);
     }
 
     [Test]
