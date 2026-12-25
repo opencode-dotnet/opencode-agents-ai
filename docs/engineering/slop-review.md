@@ -1,6 +1,6 @@
 # Slop Review
 
-Date: 2026-12-23
+Date: 2026-12-26
 
 What slop means in this repository, how to recognize it, and the rubric that every change and
 every review applies. It complements `coding-style.md` and `testing-style.md`: they say how to
@@ -142,7 +142,7 @@ catches. Each item is pass, fail or not applicable, and a fail names its reason.
   red-then-green.
 - **T3. Assertions state intent and print a useful failure.** A collection assertion reports the
   elements it saw; `Assert.That(x.Any(…)).IsTrue()` reports only `false`.
-- **T4. Arrange goes through builders.** The second copy of a literal grows a builder verb.
+- **T4. Arrange goes through builders.**
 - **T5. Existing assertions are not weakened** in a fix without a recorded decision and the outside
   evidence that the old expectation was wrong.
 - **T6. Assert the contract,** not implementation detail.
