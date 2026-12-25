@@ -1,6 +1,6 @@
 # Roadmap
 
-Date: 2026-12-25
+Date: 2026-12-26
 
 Operational state: what exists today, what is queued next, what is still open, and what is known to
 be incomplete. This file is a summary and shrinks as work lands. `../AGENTS.md` routes to the
@@ -10,7 +10,7 @@ as GitHub Issues in this repository, on the family's
 
 ## Status
 
-**The provider is available from source. No package is published yet.**
+**`0.1.0-preview.1`, the first package, is on [NuGet.org](https://www.nuget.org/packages/OpenCodeDotNet.Agents.AI).**
 
 `OpenCodeAgent` supports regular and streaming runs, answers as an object of a type, session reuse, permission callbacks, hooks before
 and after a tool, for a permission, a prompt, each step and each request to a model, the application's own model endpoint,
@@ -23,11 +23,14 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 
 ## Next
 
-**The first preview package, `0.1.0-preview.1`.** The release workflow and its policy on NuGet.org are there.
-The steps are in `engineering/workflow.md` ("A release"); the publication is authorized
-separately.
+Three steps lead from this preview to `1.0.0`. None of them has a date.
 
-With it, every row of [feature parity](architecture/feature-parity.md) is proven or dropped with its reason; the list is the
-features of Microsoft's Copilot provider. It is a preview: a later version can change its API. When a stable version comes is not decided.
+1. **Agents that work together.** An OpenCode agent hands its work over to another agent. A long task answers later, also after a restart of
+   the application. In a group chat, each agent knows who said what.
+2. **AWS.** Host the agent with AWS's own package for agents, and use an agent on Amazon Bedrock beside it.
+3. **`1.0.0`.** The public names stay as they are from then on. Before that, the preview is used in real applications, and the names get a last look.
+
+Every row of the first list in [feature parity](architecture/feature-parity.md) is proven or dropped with its reason; that list is the
+features of Microsoft's Copilot provider. It is a preview: a later version can change its API.
 
 The layer above MAF is out of this repository's scope.

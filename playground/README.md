@@ -13,7 +13,7 @@ Runnable apps that show what an application can do with OpenCode through Microso
 ## Prerequisites
 
 - The .NET SDK that [global.json](../global.json) selects.
-- OpenCode on your `PATH`, with a model provider connected, as the [main README](../README.md#try-it-in-your-application) describes. The workflow
+- OpenCode on your `PATH`, with a model provider connected, as the [main README](../README.md#-installation) describes. The workflow
   scenario also runs without a model, with prepared answers.
 
 These apps use your own OpenCode with your logins. A model costs money, and its provider reads what the agent reads.

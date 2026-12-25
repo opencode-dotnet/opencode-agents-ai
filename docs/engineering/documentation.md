@@ -80,8 +80,9 @@ ships or a newer handoff supersedes them.
 ## Consumer documentation
 
 `README.md`, the guides in `docs/guide/` and `CHANGELOG.md` speak to .NET developers who compose MAF agents and workflows.
-The README shows what the provider is for, the first program and the limits that decide an adoption. The guides hold the rest,
-one page for each task.
+The README shows what the provider is for, a first program with three short examples, a link to each task, and what somebody has
+to know before real use. The guides hold the rest, one page for each subject. No badge, picture or section of the README goes
+away or moves without the maintainer's word.
 
 - Every opencode-dotnet repository's README shows its status through BadgeSmith
   (`api.localstackfor.net`): one test-result badge per CI operating system and one for server tests where there are any, one nuget.org badge
