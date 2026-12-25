@@ -1,6 +1,6 @@
 # Agent Integration Architecture
 
-Date: 2026-12-22
+Date: 2026-12-25
 
 How `OpenCodeAgent` meets the features in `feature-parity.md`: what a run sends to OpenCode, when it
 ends, and what the caller gets. Projects, packages and dependencies live in
@@ -516,7 +516,7 @@ What the hooks see:
   renames an experimental hook, the run does not fail, and only the server tests with that version show it.
 
 Limits. OpenCode promises no protection by hooks, and its `SECURITY.md` calls the permission rules no isolation
-either. The README says what an application can rely on. Rules hold more than hooks: OpenCode enforces them itself,
+either. The guide on permissions and hooks says what an application can rely on. Rules hold more than hooks: OpenCode enforces them itself,
 and a subagent, a session that the model creates and a fork have them too.
 
 - **Other sessions.** The model can create or prompt another session (`opencode_session_create`,
