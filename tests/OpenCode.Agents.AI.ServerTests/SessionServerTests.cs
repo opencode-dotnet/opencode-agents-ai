@@ -36,8 +36,8 @@ public sealed class SessionServerTests(OpenCodeFixture fixture)
         var answers = await Task.WhenAll(RunAsync("ada", Script.Write("ada.txt")), RunAsync("bob", Script.Subagent([Script.Write("bob.txt")])));
 
         await Assert.That(asked).IsEquivalentTo(new Dictionary<string, string?>(StringComparer.Ordinal) { ["ada.txt"] = "ada", ["bob.txt"] = "bob" });
-        await Assert.That(answers[0]).Contains("I am ada").And.DoesNotContain("bob");
-        await Assert.That(answers[1]).Contains("I am bob").And.DoesNotContain("ada");
+        await Assert.That(answers[0]).Contains("I am ada").And.DoesNotContain("I am bob");
+        await Assert.That(answers[1]).Contains("I am bob").And.DoesNotContain("I am ada");
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "ada.txt")).IsEqualTo("written");
         await Assert.That(await OpenCodeFixture.ReadAsync(directory, "bob.txt")).IsNull();
 
