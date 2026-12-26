@@ -98,7 +98,7 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
             {
                 _lifetime.Token.ThrowIfCancellationRequested();
                 if (events.TryRead(out var current)) { return current; }
-                if (_expectsTurn is not null) { _life ??= FindDeadAsync(_lifetime.Token); }
+                if (_expectsTurn is not null) { _life ??= FindDeadAsync(turn: true, _lifetime.Token); }
                 if (_life is { IsCompleted: true })
                 {
                     Bury(await _life.ConfigureAwait(false));
@@ -146,6 +146,30 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
         await Task.WhenAny(waits).ConfigureAwait(false);
         _ = waits.Exception;
         _lifetime.Dispose();
+    }
+
+    /// <summary>Whether nothing of the run is left, for a caller that does not follow the events. The session has ended its turn.</summary>
+    public async Task<bool> HaveEndedAsync()
+    {
+        _delivered = true;
+        var left = await FindWorkAsync(_lifetime.Token).ConfigureAwait(false);
+        if (left != Work.Queued) { return left == Work.None; }
+        await Task.Delay(inboxGrace, _lifetime.Token).ConfigureAwait(false);
+        return await FindWorkAsync(_lifetime.Token).ConfigureAwait(false) != Work.Running;
+    }
+
+    /// <summary>Whether one of the run's sessions works, for such a caller. A shell can go on without one.</summary>
+    public async Task<bool> HaveActiveSessionAsync() =>
+        (await client.Sessions.GetActiveAsync(cancellationToken: _lifetime.Token).ConfigureAwait(false)).Active.Keys.Any(_sessions.Contains);
+
+    /// <summary>Searches longer for a sign of life. A job without one does not count from then on.</summary>
+    /// <param name="turnIsOpen">Whether the session's turn has not ended.</param>
+    public async Task<bool> AreAliveAsync(bool turnIsOpen)
+    {
+        // A server that refuses the questions has just been started, so nobody knows yet.
+        if (await FindDeadAsync(turnIsOpen, _lifetime.Token).ConfigureAwait(false) is not { } dead) { return true; }
+        Bury(dead.Jobs);
+        return turnIsOpen ? !dead.Turn : dead.Jobs.Count == 0;
     }
 
     private async Task WaitForRootAsync()
@@ -207,7 +231,9 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
     /// A plain <c>opencode serve</c> that was started again never resumes its work, but lists the jobs as running. A background service
     /// resumes it within about three seconds. So what shows one sign of life within the limit lives.
     /// </summary>
-    private async Task<(bool Turn, IReadOnlyList<IJobInfo> Jobs)?> FindDeadAsync(CancellationToken token)
+    /// <param name="turn">Whether to look for the session's turn, too.</param>
+    /// <param name="token">Ends the search.</param>
+    private async Task<(bool Turn, IReadOnlyList<IJobInfo> Jobs)?> FindDeadAsync(bool turn, CancellationToken token)
     {
         try
         {
@@ -215,7 +241,6 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
             var pause = TimeSpan.FromTicks(lifeLimit.Ticks / Looks);
             await Task.Delay(pause, token).ConfigureAwait(false);
             var silent = await ListRunningAsync(token).ConfigureAwait(false);
-            var turn = true;
             for (var look = 0; look < Looks && (turn || silent.Count > 0); look++)
             {
                 var active = (await client.Sessions.GetActiveAsync(cancellationToken: token).ConfigureAwait(false)).Active;
@@ -263,14 +288,18 @@ internal sealed class BackgroundJobs(OpenCodeClient client, RunPrompt prompt, Ti
         var expectsTurn = _expectsTurn!(); // It started the search.
         _expectsTurn = null;
         if (dead.Turn && expectsTurn) { throw new InvalidOperationException(TurnDiedMessage); }
-        foreach (var job in dead.Jobs)
+        Bury(dead.Jobs);
+        // The end of an open turn starts the check itself.
+        if (dead.Jobs.Count > 0 && !expectsTurn) { RequestCheck(); }
+    }
+
+    private void Bury(IReadOnlyList<IJobInfo> dead)
+    {
+        foreach (var job in dead)
         {
             _dead.Add(job.Id!); // A shell and a subagent have one.
             logger.JobDied(job.Kind, job.Id!);
         }
-
-        // The end of an open turn starts the check itself.
-        if (dead.Jobs.Count > 0 && !expectsTurn) { RequestCheck(); }
     }
 
     private void Follow(JobSubagent job)

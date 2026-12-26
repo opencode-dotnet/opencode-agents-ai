@@ -107,8 +107,8 @@ var answer = await agent.RunAsync("Which warehouse has the most crates?", sessio
   `JsonElement`.
 - **The other settings have no effect,** such as `ModelId` or `Temperature`. The log names each of them once. A tool that runs at the model's provider, such as
   `HostedWebSearchTool`, and a `ConversationId` of another session fail the run.
-- **There are no background responses.** With `AllowBackgroundResponses`, a run still returns the complete answer. The agent never returns a `ContinuationToken` and rejects one
-  that you pass.
+- **An answer that you [fetch later](sessions-and-runs.md#fetch-a-long-answer-later)** needs `RunAsync`. A stream ignores `AllowBackgroundResponses` and rejects a
+  `ContinuationToken`.
 - **A workflow does not pass a response format to its agents.** Add it with agent middleware if a step should return a [typed answer](typed-answers.md).
 
 ## Other differences

@@ -149,6 +149,7 @@ This agent has no rules of its own, so OpenCode's rules hold. To be asked before
 | Combine OpenCode with other agents and .NET code | [Use the agent in a workflow](docs/guide/workflows-and-limits.md#use-the-agent-in-a-workflow), [sample](playground/workflow/README.md) |
 | Let agents hand their work over to each other | [Hand over to another agent](docs/guide/workflows-and-limits.md#let-agents-hand-over-to-each-other) |
 | Give the agent a function or an instruction for one run only | [Run options](docs/guide/workflows-and-limits.md#run-options) |
+| Start a long task now and fetch the answer later | [Fetch a long answer later](docs/guide/sessions-and-runs.md#fetch-a-long-answer-later) |
 | Ask a person before the agent acts | [Answer permission requests](docs/guide/permissions-and-hooks.md#answer-permission-requests), [sample](playground/permission-prompt/README.md) |
 | Say what the agent may do at all | [Write a rule](docs/guide/permissions-and-hooks.md#write-a-rule) |
 | Look at or change each tool call ¹ | [Combine rules and hooks](docs/guide/permissions-and-hooks.md#combine-rules-and-hooks) |
@@ -181,7 +182,7 @@ that your app starts. In a server that runs already, `InstallBridge` writes it i
 
 | I want to | Guide |
 |---|---|
-| Use an existing server, resume a conversation, send files, set a timeout, read the cost | [Sessions and runs](docs/guide/sessions-and-runs.md) |
+| Use an existing server, resume a conversation, fetch a long answer later, send files, set a timeout, read the cost | [Sessions and runs](docs/guide/sessions-and-runs.md) |
 | Get the answer as an object of my own type | [Typed answers](docs/guide/typed-answers.md) |
 | Give the agent my own functions, choose the model, add MCP servers, answer its questions | [Functions, models and MCP servers](docs/guide/tools-and-mcp.md) |
 | Limit what the agent may do, approve actions, inspect or change each tool call and prompt | [Permissions and hooks](docs/guide/permissions-and-hooks.md) |
@@ -201,7 +202,7 @@ The [playground](playground/README.md) has the workflow with its page and two co
 
 These limits can affect your design:
 
-- **There are no background responses,** so a run returns only the complete answer. Subagents and shells that OpenCode starts in the background still work: the run waits for them.
+- **An answer that you fetch later needs an OpenCode that runs on its own,** and an agent without functions, hooks or anything else that lives in your app.
 - **One run cannot change the model.** Set it when you create the agent. Functions, instructions and the form of the answer can change from run to run.
 - **System messages are sent as user text.** Put text that the model must trust into `instructions`.
 - **Function middleware does not work,** because OpenCode runs the tools. Use hooks instead. Agent middleware works.

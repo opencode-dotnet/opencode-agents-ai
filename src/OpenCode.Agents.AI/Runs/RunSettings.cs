@@ -1,26 +1,29 @@
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OpenCode.Agents.AI.Tools;
+using OpenCode.Agents.AI.Turns;
 
 namespace OpenCode.Agents.AI.Runs;
 
 /// <summary>What the caller wants for one run only, beside what the agent has. Unused are the options that are set and have no effect here.</summary>
 internal sealed record RunSettings(IReadOnlyList<AIFunction> Functions, string? Instructions, ChatResponseFormatJson? Format, IReadOnlyList<string> Unused)
 {
+    /// <summary>Whether the caller would like to fetch the answer later.</summary>
+    public bool InBackground { get; private init; }
+
+    /// <summary>The run whose answer the caller fetches.</summary>
+    public RunPrompt? Fetches { get; private init; }
+
     public bool IsEmpty => Functions.Count == 0 && Instructions is null && Format is null;
 
-    /// <exception cref="NotSupportedException">There is a continuation token, or a tool that runs at the model's provider.</exception>
+    /// <exception cref="NotSupportedException">There is a continuation token of another agent, or a tool that runs at the model's provider.</exception>
     /// <exception cref="InvalidOperationException">The options name another conversation than the session.</exception>
     public static RunSettings From(AgentRunOptions? options, string? sessionId)
     {
         var chat = (options as ChatClientAgentRunOptions)?.ChatOptions;
 #pragma warning disable MEAI001 // MAF marks its continuation tokens as experimental.
-        if ((options?.ContinuationToken ?? chat?.ContinuationToken) is not null)
+        var token = options?.ContinuationToken ?? chat?.ContinuationToken;
 #pragma warning restore MEAI001
-        {
-            throw new NotSupportedException(
-                "An OpenCode agent never gives a continuation token, so this one belongs to another agent. Run without it.");
-        }
 
         if (chat?.ConversationId is { Length: > 0 } conversation && conversation != sessionId)
         {
@@ -31,7 +34,11 @@ internal sealed record RunSettings(IReadOnlyList<AIFunction> Functions, string? 
             [.. (chat?.Tools ?? []).Select(ToFunction)],
             chat?.Instructions?.Trim() is { Length: > 0 } instructions ? instructions : null,
             (options?.ResponseFormat ?? chat?.ResponseFormat) as ChatResponseFormatJson,
-            [.. FindUnused((options as ChatClientAgentRunOptions)?.ChatClientFactory, chat ?? new ChatOptions())]);
+            [.. FindUnused((options as ChatClientAgentRunOptions)?.ChatClientFactory, chat ?? new ChatOptions())])
+        {
+            InBackground = (options?.AllowBackgroundResponses ?? chat?.AllowBackgroundResponses) is true,
+            Fetches = token is null ? null : BackgroundToken.Read(token),
+        };
     }
 
     /// <summary>The agent's instructions, followed by those of the run. They name the functions without what OpenCode puts before each name.</summary>

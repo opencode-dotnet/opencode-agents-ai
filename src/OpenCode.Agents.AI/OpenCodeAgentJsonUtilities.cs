@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Agents.AI;
+using OpenCode.Agents.AI.Turns;
 
 namespace OpenCode.Agents.AI;
 
@@ -13,6 +14,8 @@ internal static partial class OpenCodeAgentJsonUtilities
     public static JsonSerializerOptions DefaultOptions { get; } = CreateDefaultOptions();
 
     public static JsonTypeInfo<string> StringType => JsonContext.Default.String;
+
+    public static JsonTypeInfo<RunPrompt> PromptType => JsonContext.Default.RunPrompt;
 
     private static JsonSerializerOptions CreateDefaultOptions()
     {
@@ -35,6 +38,7 @@ internal static partial class OpenCodeAgentJsonUtilities
         NumberHandling = JsonNumberHandling.AllowReadingFromString)]
     [JsonSerializable(typeof(OpenCodeAgentSession))]
     [JsonSerializable(typeof(string))]
+    [JsonSerializable(typeof(RunPrompt))]
     [ExcludeFromCodeCoverage]
     private sealed partial class JsonContext : JsonSerializerContext;
 }

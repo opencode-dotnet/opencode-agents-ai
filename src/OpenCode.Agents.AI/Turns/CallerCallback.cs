@@ -4,7 +4,10 @@ using OpenCode.Sdk;
 namespace OpenCode.Agents.AI.Turns;
 
 /// <summary>Asks the application for an answer that OpenCode waits for.</summary>
-internal sealed class CallerCallback(TimeSpan stopLimit, ILogger logger)
+/// <param name="stopLimit">How long a request may take that declines a question.</param>
+/// <param name="logger">Gets what could not be declined.</param>
+/// <param name="leavesOpen">Whether a question without an answer stays open, because the work goes on without this caller.</param>
+internal sealed class CallerCallback(TimeSpan stopLimit, ILogger logger, bool leavesOpen = false)
 {
     /// <summary>Returns the callback's answer. When it gives none, declines the request on the server and throws the reason.</summary>
     /// <param name="callback">The application's callback.</param>
@@ -31,6 +34,7 @@ internal sealed class CallerCallback(TimeSpan stopLimit, ILogger logger)
     /// <summary>Declines a request whose run is about to fail. The caller gets that failure, so another one here is only logged.</summary>
     public async ValueTask DeclineAsync(string sessionId, Func<CancellationToken, ValueTask> decline)
     {
+        if (leavesOpen) { return; }
         try
         {
             // It must still be attempted after the caller has cancelled the run.
