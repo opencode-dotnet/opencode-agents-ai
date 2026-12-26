@@ -28,8 +28,8 @@ internal static partial class Log
     [LoggerMessage(8, LogLevel.Warning, "The run could not release its hooks. The session's tools are refused until a run with hooks goes on with it.")]
     public static partial void HooksNotReleased(this ILogger logger, Exception error);
 
-    [LoggerMessage(9, LogLevel.Warning, "The rule that allows '{Action}' could not be removed from the session '{Session}'. It allows only a function that does not exist any more.")]
-    public static partial void AnswerRuleLeft(this ILogger logger, Exception error, string session, string action);
+    [LoggerMessage(9, LogLevel.Warning, "The rule for '{Action}' was only for one run, and it could not be removed from the session '{Session}'. It holds there until you remove it.")]
+    public static partial void RunRuleLeft(this ILogger logger, Exception error, string session, string action);
 
     [LoggerMessage(10, LogLevel.Warning, "OpenCode asked whether it may search the web, and nobody answers that here, so the session '{Session}' goes on without the search. To allow searches, set \"websearch\": {{ \"provider\": \"random\" }} in OpenCode's configuration, or answer in OnFormRequest.")]
     public static partial void WebSearchNotAllowed(this ILogger logger, string session);
@@ -54,4 +54,10 @@ internal static partial class Log
 
     [LoggerMessage(17, LogLevel.Warning, "The permission rule '{Rule}' does not hold for the application's function '{Function}'. For the function, write '*_{Name}'.")]
     public static partial void RuleMissesFunction(this ILogger logger, string rule, string function, string name);
+
+    [LoggerMessage(18, LogLevel.Warning, "These run options have no effect on an OpenCode agent: {Options}. The log names each of them only once for an agent.")]
+    public static partial void RunOptionsUnused(this ILogger logger, string options);
+
+    [LoggerMessage(19, LogLevel.Warning, "The instructions of a run could not be taken back from the session '{Session}'. They hold there until the next run that has instructions.")]
+    public static partial void InstructionsLeft(this ILogger logger, Exception error, string session);
 }

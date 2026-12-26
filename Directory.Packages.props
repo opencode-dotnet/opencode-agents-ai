@@ -10,12 +10,12 @@
     <PackageVersion Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" />
     <PackageVersion Include="TestableIO.System.IO.Abstractions.Analyzers" Version="2022.0.0" />
     <!-- microsoft packages -->
+    <PackageVersion Include="Microsoft.Agents.AI" Version="1.29.0" />
     <PackageVersion Include="Microsoft.Agents.AI.Abstractions" Version="1.29.0" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.101" />
     <PackageVersion Include="OpenCodeDotNet.Sdk" Version="2.2.2" />
     <!-- test packages -->
-    <PackageVersion Include="Microsoft.Agents.AI" Version="1.29.0" />
     <PackageVersion Include="Microsoft.Agents.AI.Workflows" Version="1.29.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.HangDump" Version="2.5.3" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />

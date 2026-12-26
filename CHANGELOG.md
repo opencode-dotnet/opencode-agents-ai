@@ -5,6 +5,14 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
+- An agent can hand over to another one in Agent Framework's handoff workflow. The reason that the model gives is part of the answer.
+- `ChatClientAgentRunOptions` gives a run functions and instructions of its own, and its `ResponseFormat` counts, too. A function
+  without code ends the run, and the caller gets the call. The log names the options that have no effect. A tool that runs at
+  the model's provider, and a `ConversationId` of another session, fail the run.
+- An agent knows who said what: a message with the `AuthorName` of somebody else begins with that name, and the tool calls of that
+  agent are part of the prompt. The answers of an `OpenCodeAgent` have its name as `AuthorName`.
+- Added the dependency `Microsoft.Agents.AI` 1.29.0. An application that uses one of the framework's workflows has it already. For another one
+  on .NET 10 it is about 4 MB more.
 - Raised `Microsoft.Extensions.Logging.Abstractions` from 10.0.13 to 11.0.1 on every target. With it, an application on .NET 10 also gets
   `Microsoft.Extensions.DependencyInjection.Abstractions` and `System.Diagnostics.DiagnosticSource` in version 11. All three support .NET 10.
 - Raised `System.Diagnostics.DiagnosticSource` from 10.0.13 and `System.Threading.Channels` from 10.0.16 to 11.0.1 on .NET Framework and `netstandard2.0`.

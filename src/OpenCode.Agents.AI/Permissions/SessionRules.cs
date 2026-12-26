@@ -17,9 +17,15 @@ internal static class SessionRules
         var session = client.Sessions.GetSessionClient(sessionId);
         var info = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session;
         var existing = info.Permissions ?? [];
-        var rules = tools.CompleteRules(sessionId, wanted is { Count: > 0 } ? Merge(existing, wanted, sessionId, tools) : existing, logger);
+        var merged = wanted is { Count: > 0 } ? Merge(existing, wanted, sessionId, tools) : existing;
+        var rules = tools.CompleteRules(sessionId, merged, logger);
+        if (tools.Agent?.CompleteRules(sessionId, merged, NullLogger.Instance) is { } forAgent)
+        {
+            // A second turn of the run finds the rules of the first one in the session. A crash can have left the one of such a function, too.
+            tools.RunRules = [.. tools.RunRules, .. rules.Where(rule => !forAgent.Contains(rule) || (rule.Effect == PermissionEffect.Allow && tools.IsRunFunction(sessionId, rule.Action)))];
+        }
+
         if (wanted is { Count: > 0 }) { rules = WithoutRepetition(rules); }
-        if (tools.Answer is { } answer) { answer.HasRule = rules.Contains(AgentTools.AnswerRule(sessionId, answer)); }
         if (!rules.SequenceEqual(existing))
         {
             await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules }, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -28,11 +34,11 @@ internal static class SessionRules
         return new AppliedRules(info with { Permissions = rules }, existing);
     }
 
-    /// <summary>Takes back the rule that a run needed only for its answer.</summary>
-    public static async Task WithdrawAsync(SessionClient session, PermissionRule added, CancellationToken cancellationToken)
+    /// <summary>Takes back the rules that only a run needed.</summary>
+    public static async Task WithdrawAsync(SessionClient session, IReadOnlyList<PermissionRule> added, CancellationToken cancellationToken)
     {
         var rules = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session.Permissions ?? [];
-        await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules.Where(rule => rule != added).ToList() }, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules.Where(rule => !added.Contains(rule)).ToList() }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Puts the application's rules at the end, where they win over the others, unless they are there already.</summary>

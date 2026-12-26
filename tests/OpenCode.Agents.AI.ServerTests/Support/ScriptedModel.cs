@@ -128,7 +128,9 @@ internal sealed class ScriptedModel : IAsyncDisposable
         var texts = messages.Select(message => (string?)message!["role"] == "user" ? Text(message["content"]) : "").ToList(); // The list has no null.
         var start = texts.FindLastIndex(text => text.Contains(Script.Mark, StringComparison.Ordinal));
         if (start < 0) { return []; }
-        var script = texts[start][(texts[start].IndexOf(Script.Mark, StringComparison.Ordinal) + Script.Mark.Length)..].Split('\n')[0];
+        // Another agent's words come after the task, each on a line of its own.
+        var line = texts[start].Split('\n').Last(text => text.Contains(Script.Mark, StringComparison.Ordinal));
+        var script = line[(line.IndexOf(Script.Mark, StringComparison.Ordinal) + Script.Mark.Length)..];
         var turns = JsonSerializer.Deserialize<Turn[][]>(script)!; // Script wrote it.
         var turn = messages.Skip(start).Count(message => (string?)message!["role"] == "assistant");
         return turn >= turns.Length ? [] : [.. turns[turn].Select((step, index) => new JsonObject

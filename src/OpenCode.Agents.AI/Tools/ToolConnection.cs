@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
-using OpenCode.Agents.AI.Answers;
 using OpenCode.Agents.AI.Internal.Threading;
 using OpenCode.Agents.AI.Turns;
 using OpenCode.Sdk;
@@ -179,7 +178,7 @@ internal sealed class ToolConnection : IAsyncDisposable
                 return Failed("This tool belongs to another session.");
             }
 
-            if (function is StructuredAnswer && caller != _sessionId) { return Failed("Only the agent that started you gives the answer to the application. Return your result to it."); }
+            if (function is RunFunction && caller != _sessionId) { return Failed("Only the agent that started you can call this tool. Return your result to it."); }
 
             // A subagent takes over the session's rules when it starts, so one from an earlier run may not have the rule that asks.
             if (caller != _sessionId && AgentTools.RequiresApproval(function))

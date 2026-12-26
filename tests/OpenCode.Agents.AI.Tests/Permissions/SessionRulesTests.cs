@@ -91,7 +91,7 @@ public sealed class SessionRulesTests
     {
         _written.Add("app=ask shell=deny app=allow");
 
-        await SessionRules.WithdrawAsync(_fake.Session, Rules("app=allow").Single(), CancellationToken.None);
+        await SessionRules.WithdrawAsync(_fake.Session, Rules("app=allow"), CancellationToken.None);
 
         await Assert.That(_written[^1]).IsEqualTo("app=ask shell=deny");
     }

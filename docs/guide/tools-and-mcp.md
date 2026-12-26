@@ -1,6 +1,6 @@
 # Functions, models and MCP servers
 
-Date: 2026-12-25
+Date: 2026-12-26
 
 ## Add your own functions and instructions
 
@@ -23,6 +23,7 @@ Console.WriteLine(await clerk.RunAsync("How many crates are in the warehouse nor
 To choose a model, a directory or a permission callback as well, set `Tools` and `Instructions` in `OpenCodeAgentOptions` and pass
 the options instead.
 
+- **Only for one run:** pass functions and instructions [in the run options](workflows-and-limits.md#run-options).
 - **Ask before a function runs:** wrap it in `ApprovalRequiredAIFunction`. OpenCode then asks your permission callback first. A rule
   in `Permissions` that names or denies the function, such as one for `*_get_stock`, takes precedence, and the agent logs a warning when such a rule allows the
   function without asking. If your callback answers `Always`, OpenCode does not ask again for that function in the same session.

@@ -1,6 +1,6 @@
 # Feature Parity
 
-Date: 2026-12-25
+Date: 2026-12-26
 
 The definition of done for this package (`../VISION.md`), in two lists. The first one is the floor: what
 Microsoft's Copilot provider (`Microsoft.Agents.AI.Copilot`, MAF 1.29.0) offers, and the proof that this
@@ -28,7 +28,7 @@ that. This file owns the state of each feature; the roadmap only links here.
 | 15 | The application's own model endpoint and key, also a token that changes, in [the shape of OpenCode's configuration](agent-integration.md#the-applications-own-model-endpoint) | Proven | `BridgeProviderTests`, `HookCallbacksTests`; on a real server the [server tests](../engineering/quality-gates.md) |
 | 16 | A callback for the agent's questions to the user | Proven | `FormResponderTests`; real server 2026-12-22: a question of the agent and of a subagent, an MCP server's form and link, in a script and in a subagent, nobody answers, a refused answer, and a second run in the directory that is not asked |
 | 17 | An `ILoggerFactory` parameter | Proven | `RunAsync_Should_Complete_The_Sessions_Rules`, `RunAsync_Should_Warn_And_Go_On_When_An_Mcp_Server_Is_Not_Usable` |
-| 18 | `AgentRunOptions` are ignored, except `ResponseFormat` | Proven | Microsoft's provider ignores that one too, so its `RunAsync<T>` depends on what the model writes. Here [the answer has the form](agent-integration.md#an-answer-in-a-form): `AnswerSchemaTests`, `StructuredAnswerTests`; on a real server the [server tests](../engineering/quality-gates.md). `RunAsync_Should_Queue_The_Messages_Text_Whatever_The_Run_Options_Say`. A `ContinuationToken` is refused, where Microsoft's provider ignores it: `RunAsync_Should_Refuse_A_Continuation_Token` |
+| 18 | `AgentRunOptions` are ignored | Proven | Here some of them count (row G), and the log names the others. Microsoft's provider ignores `ResponseFormat` too, so its `RunAsync<T>` depends on what the model writes. Here [the answer has the form](agent-integration.md#an-answer-in-a-form): `AnswerSchemaTests`, `StructuredAnswerTests`; on a real server the [server tests](../engineering/quality-gates.md). `RunAsync_Should_Queue_The_Messages_Text_Whatever_The_Run_Options_Say`. A `ContinuationToken` is refused, where Microsoft's provider ignores it: `RunAsync_Should_Refuse_Options_That_Lead_Somewhere_Else` |
 | 19 | The package brings the vendor's command-line program into the build output | Dropped 2026-12-22: it belongs to Copilot's SDK | Copilot's SDK downloads its program during the build, and Microsoft's package passes that on to a project that references only itself. An OpenCode server often runs already or on another machine, the program has 274 MB, and the user keeps their own `opencode` up to date. The README says how to install it, and the OpenCode SDK says so when it does not find it |
 | 20 | Two short samples: a permission prompt, and an own model endpoint and key | Proven | `playground/permission-prompt`; real server 2026-12-22: approved and declined. `playground/own-endpoint`; real server 2026-12-23, with an endpoint on the same machine. What they show has its own tests: `PermissionResponderTests`, `BridgeProviderTests` |
 | 21 | A `JsonSerializerOptions` parameter | Dropped 2026-12-22: it would do nothing here | Microsoft's provider uses it only to read a tool call's arguments into a dictionary. The OpenCode SDK already has them as a dictionary, and a function's result follows the function's own options |
@@ -52,18 +52,18 @@ run it yet.
 | A | A step of a workflow, beside other agents and .NET code | Works | `WorkflowServerTests`: streaming, and a loop back to an agent in the same session. Real server 2026-12-25, also with a real model: tool calls, and a permission question during a step. [What a .NET step between two agents needs](../guide/workflows-and-limits.md#use-the-agent-in-a-workflow) |
 | B | Checkpoints of a workflow | Works in another way | The checkpoint has the session's ID and `StateBag`, and a workflow goes on from it with new objects of the application (`WorkflowServerTests`, `OpenCodeAgentSessionTests`). It does not take back the conversation in OpenCode or the files |
 | C | Another agent hands off to this one | Works | Real server 2026-12-22 |
-| D | This agent hands off to another one | Does not work | MAF gives the handoff functions in the run options, which are ignored (`RunAsync_Should_Queue_The_Messages_Text_Whatever_The_Run_Options_Say`). Real server 2026-12-22 |
-| E | Group chat | Works in another way | Real server 2026-12-22, with turns in a fixed order. The agent gets the messages of the others as one text, without who said what |
+| D | This agent hands off to another one | Works | `RunOptionsServerTests`: to another OpenCode agent and back, with and without Code Mode. Real server 2026-12-26, also with a real model |
+| E | Group chat | Works in another way | Real server 2026-12-22, with turns in a fixed order. The agent gets the messages of the others as one text, [with the names](agent-integration.md#what-the-prompt-contains) (`PromptTextTests`) |
 | F | An answer as an object, `RunAsync<T>` | Works | `AnswerSchemaTests`, `StructuredAnswerTests`. A workflow passes no run options to its agents, so there it takes agent middleware that adds the format (`WorkflowServerTests`) |
-| G | Functions, instructions and settings for one run | Does not work | Of the run options, only `ResponseFormat` is used (row 18) |
-| H | A long answer in the background, with a continuation token | Does not work | The run waits and returns the complete answer. A token is refused (`RunAsync_Should_Refuse_A_Continuation_Token`) |
+| G | Functions, instructions and settings for one run | Works in another way | `RunOptionsServerTests`: functions, also ones that only the caller can run, and instructions. The model and its settings do not change (`RunAsync_Should_Warn_Once_About_Each_Option_Without_An_Effect`) |
+| H | A long answer in the background, with a continuation token | Does not work | The run waits and returns the complete answer. A token is refused (`RunAsync_Should_Refuse_Options_That_Lead_Somewhere_Else`) |
 | I | Approvals as MAF's own content, which a workflow and a user interface can show | Does not work | A callback answers while the run waits ([ADR 0002](../adr/0002-permission-requests-go-to-a-caller-callback.md)) |
 | J | Two runs in one session at the same time | Does not work | They [share the functions, instructions and callbacks](agent-integration.md#the-applications-functions). Nothing refuses the second one |
 | K | Agent middleware | Works | Real server 2026-12-22, for both kinds of run |
 | L | Function middleware | Does not work | MAF refuses an agent without its own tool loop. Real server 2026-12-22. [Hooks](../guide/permissions-and-hooks.md) take its place |
 | M | Middleware around the model's client | Does not work | OpenCode calls the model. `OnSessionModelRequest` and `OnSessionContext` see each request |
 | N | Conversation history and compaction by MAF | Works in another way | OpenCode keeps and compacts the conversation |
-| O | Roles and authors of the messages | Works in another way | All text becomes one prompt. `Instructions` go into the system prompt |
+| O | Roles and authors of the messages | Works in another way | All text becomes one prompt, and what another author said begins with the name. `Instructions` go into the system prompt |
 | P | Telemetry with `UseOpenTelemetry` | Works | `OpenCodeAgentTelemetryTests`, `WorkflowServerTests`: one trace for a workflow, and for each agent a span with session, model and cost |
 | Q | `GetService` | Works in another way | It gives the agent and its metadata (`GetService_Should_Return_Provider_Metadata_Named_Opencode`), not the `OpenCodeClient` |
 | R | This agent as a function of another one, and the other way round, with `AsAIFunction` | Works | `WorkflowServerTests`: called by another OpenCode agent. Real server 2026-12-25: also by the application |
