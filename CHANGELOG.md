@@ -5,18 +5,19 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
-## [0.1.0-preview.2] - 2026-12-26
+## [0.1.0-preview.2] - 2026-12-27
 
 Agents can hand over to each other, and an application can fetch a long answer later. No public name changed.
 
+- **If you set `AllowBackgroundResponses` already:** `0.1.0-preview.1` ignored it. Now `RunAsync` can return before the answer is
+  complete. Read the continuation token, or remove the option.
 - An agent can hand over to another one in Agent Framework's handoff workflow. The reason that the model gives is part of the answer.
 - `ChatClientAgentRunOptions` gives a run functions and instructions of its own, and its `ResponseFormat` counts, too. A function
   without code ends the run, and the caller gets the call. The log names the options that have no effect. A tool that runs at
   the model's provider, and a `ConversationId` of another session, fail the run.
 - `AllowBackgroundResponses` works in `RunAsync`: the run returns a continuation token as soon as OpenCode has the prompt, and a later run with the token
   fetches the answer, also from another process. A question that comes in between waits for that run. An agent with functions, hooks or
-  something else that lives in the application still waits for the whole answer, and the log says why. `0.1.0-preview.1` ignored the
-  option, so code that sets it already now has to read the token.
+  something else that lives in the application still waits for the whole answer, and the log says why.
 - An agent knows who said what: a message with the `AuthorName` of somebody else begins with that name, and the tool calls of that
   agent are part of the prompt. The answers of an `OpenCodeAgent` have its name as `AuthorName`.
 - Added the dependency `Microsoft.Agents.AI` 1.29.0. An application that uses one of the framework's workflows has it already. For another one
