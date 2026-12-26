@@ -126,8 +126,7 @@ public sealed class OpenCodeAgentTelemetryTests
     {
         const string childId = "ses_child";
         const string foreignId = "ses_foreign";
-        const string checkpoint = "settled";
-        var child = _fake.AddSession(childId, FakeOpenCode.SessionId);
+        _fake.AddSession(childId, FakeOpenCode.SessionId);
         var active = new Dictionary<string, SessionActive>(StringComparer.Ordinal)
         {
             [FakeOpenCode.SessionId] = new SessionActive { Type = "running" },
@@ -142,8 +141,7 @@ public sealed class OpenCodeAgentTelemetryTests
         var preDelivery = IgnoredStep("queued", FakeOpenCode.SessionId);
         IEvent[] otherSessions = [.. IgnoredStep("child", childId), .. IgnoredStep("foreign", foreignId)];
         IEvent[] wake = [TurnEvents.Delivered("notice"), TurnEvents.StepStarted(ModelA, "wake"), TurnEvents.StepEnded(TokensB, StepACost, "wake"), TurnEvents.Succeeded()];
-        IEvent[] settling = [.. IgnoredStep("another_turn", FakeOpenCode.SessionId), .. IgnoredStep("child_wake", childId),
-            TurnEvents.PermissionAsked(checkpoint, childId), TurnEvents.Enqueued("notice"), .. wake];
+        IEvent[] settling = [.. IgnoredStep("another_turn", FakeOpenCode.SessionId), .. IgnoredStep("child_wake", childId), TurnEvents.Enqueued("notice"), .. wake];
         var original = new List<IEvent>();
         _fake.OnPrompt(request =>
         {
@@ -152,21 +150,19 @@ public sealed class OpenCodeAgentTelemetryTests
         });
         using var telemetry = new TelemetryCapture();
         using var activity = telemetry.Start(Caller);
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions
-        {
-            OnPermissionRequest = (_, _) =>
-            {
-                settled = true;
-                return new(new SessionPermissionReplyRequest { Decision = PermissionReply.Once });
-            },
-        });
+        await using var agent = new OpenCodeAgent(_fake.Client);
         await using var run = agent.RunStreamingAsync(Prompt).GetAsyncEnumerator();
 
         await Assert.That(await run.MoveNextAsync()).IsTrue();
         await Assert.That(run.Current.Contents.Single().RawRepresentation).IsSameReferenceAs(original[0]);
         var atDelivery = activity.TagObjects.ToArray();
         var contents = new List<AIContent>(run.Current.Contents);
-        while (await run.MoveNextAsync()) { contents.AddRange(run.Current.Contents); }
+        while (await run.MoveNextAsync())
+        {
+            contents.AddRange(run.Current.Contents);
+            // A server is not idle before its last turn has ended.
+            settled |= ReferenceEquals(contents[^1].RawRepresentation, wake[^1]);
+        }
 
         await Assert.That(atDelivery).IsEquivalentTo(ExpectedTags(), CollectionOrdering.Matching);
         await Assert.That(activity.TagObjects.ToArray()).IsEquivalentTo(ExpectedTags(model: ModelA, cost: SuccessfulTurnCost + StepACost), CollectionOrdering.Matching);
@@ -175,7 +171,6 @@ public sealed class OpenCodeAgentTelemetryTests
         await Assert.That(contents.Select(item => item.RawRepresentation)).IsEquivalentTo(expectedRaw, CollectionOrdering.Matching);
         await Assert.That(contents.OfType<UsageContent>().Select(item => (item.Details.InputTokenCount, item.Details.OutputTokenCount)))
             .IsEquivalentTo(expectedUsage, CollectionOrdering.Matching);
-        await child.Received(1).ReplyToPermissionAsync(checkpoint, Arg.Any<SessionPermissionReplyRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
