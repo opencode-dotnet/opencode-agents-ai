@@ -1,6 +1,6 @@
 # Platform and Packaging Architecture
 
-Date: 2026-12-23
+Date: 2026-12-26
 
 Canonical current rules for product identity, projects, the build toolchain, dependencies,
 versioning, NuGet packaging, and licensing. The agent boundary lives in `agent-integration.md`.
@@ -97,11 +97,13 @@ closing it would take. None is known today.
   that the modern targets carry inbox: `System.Text.Json`, `Microsoft.Bcl.AsyncInterfaces`,
   `System.Threading.Channels` and `System.Diagnostics.DiagnosticSource`. The highest minimum
   declared by the OpenCode .NET SDK and MAF for those targets is the floor when they declare
-  one. Neither declares a DiagnosticSource minimum; the provider uses the approved central pin.
+  one.
   The advisory pin-bump path below and class 2 of
   the [dependency refresh](../engineering/workflow.md#dependency-refresh) govern updates.
 - MAF packages are added with their first consumer. The dependency direction and the MAF boundary
-  are owned by `agent-integration.md`.
+  are owned by `agent-integration.md`. `Microsoft.Agents.AI` has `ChatClientAgentRunOptions`, in which the framework gives
+  an agent the functions for a handover. An application with one of the framework's workflows has that package already. For
+  one without, it is about 4 MB more on .NET 10, and other packages, among them a tokenizer and Protobuf.
 - `Microsoft.Extensions.Logging.Abstractions` serves the constructors' `ILoggerFactory`, as in
   Microsoft's Copilot provider.
 - Two npm packages serve the checks, each pinned exactly with its own `bun.lock`: the clone detector in

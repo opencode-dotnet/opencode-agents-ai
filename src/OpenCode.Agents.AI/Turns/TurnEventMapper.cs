@@ -26,6 +26,9 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
     private readonly HashSet<string> _finished = [with(StringComparer.Ordinal)];
     private bool _recovering;
 
+    /// <summary>The name of the agent, so that another agent knows who said this.</summary>
+    public string? AuthorName { get; init; }
+
     public void BeginRecovery()
     {
         _recovering = true;
@@ -298,6 +301,7 @@ internal sealed class TurnEventMapper(string agentId, string promptId, Func<stri
         return new(content is FunctionResultContent ? ChatRole.Tool : ChatRole.Assistant, [content])
         {
             AgentId = agentId,
+            AuthorName = AuthorName,
             ResponseId = promptId,
             MessageId = messageId,
             CreatedAt = created is { } time ? DateTimeOffset.FromUnixTimeMilliseconds((long)time) : null,

@@ -25,8 +25,7 @@ queue, which requires `CI result` (`engineering/workflow.md`).
 
 Three steps lead from this preview to `1.0.0`. None of them has a date.
 
-1. **Agents that work together.** An OpenCode agent hands its work over to another agent. A long task answers later, also after a restart of
-   the application. In a group chat, each agent knows who said what.
+1. **Long tasks.** A long task answers later, also after a restart of the application.
 2. **AWS.** Host the agent with AWS's own package for agents, and use an agent on Amazon Bedrock beside it.
 3. **`1.0.0`.** The public names stay as they are from then on. Before that, the preview is used in real applications, and the names get a last look.
 

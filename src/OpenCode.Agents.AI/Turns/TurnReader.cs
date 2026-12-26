@@ -27,6 +27,10 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
     private int _ended;
     /// <summary>The first failure wins; one from before the prompt's delivery counts only while the prompt stays queued.</summary>
     private ExceptionDispatchInfo? _failure;
+    private bool _waitsForCaller;
+
+    /// <summary>Whether the model has called something that only the caller can carry out.</summary>
+    public Func<bool> HasCallsForCaller { get; init; } = () => false;
 
     /// <summary>The session took the prompt.</summary>
     public bool Delivered { get; private set; }
@@ -39,7 +43,7 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
     public async IAsyncEnumerable<AgentResponseUpdate> ReadAsync(ChannelReader<IEvent> events,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        while (!Finished)
+        while (!Finished && !_waitsForCaller)
         {
             IReadOnlyList<AgentResponseUpdate> updates;
             try
@@ -122,6 +126,8 @@ internal sealed class TurnReader(RunPrompt prompt, TurnEventMapper mapper, Permi
         }
         if (current is SessionStepStarted stepStarted) { tags.Step(stepStarted.Data.Model); }
         if (ends) { EndTurn(current); }
+        // The step's other tools have ended, too. So nothing of them is lost.
+        if (current is SessionStepEnded) { _waitsForCaller = HasCallsForCaller(); }
         _update[0] = mapper.Map(current);
         return _update;
     }

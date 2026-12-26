@@ -35,14 +35,22 @@ internal sealed class AgentTools
     /// <summary>The function that takes the run's answer, when the caller asked for a form.</summary>
     public StructuredAnswer? Answer { get; private init; }
 
-    /// <summary>The functions of a run whose answer has a form.</summary>
-    public AgentTools With(StructuredAnswer answer) => new([.. _functions.Values, answer]) { Answer = answer };
+    /// <summary>The functions of a run that has more than the agent.</summary>
+    /// <exception cref="ArgumentException">Two of them have the same name.</exception>
+    public AgentTools With(params IReadOnlyList<AIFunction> functions) => new([.. _functions.Values, .. functions]) { Answer = functions.OfType<StructuredAnswer>().FirstOrDefault(), Agent = Agent ?? this };
 
-    /// <summary>The rule that the run needs only for its answer. After a crash it is still there.</summary>
-    public static PermissionRule AnswerRule(string sessionId, StructuredAnswer answer) => Rule(OfferedName(sessionId, answer.Name), PermissionEffect.Allow);
+    /// <summary>The agent's own functions, when these are the ones of a run that has more.</summary>
+    public AgentTools? Agent { get; private init; }
 
-    /// <summary>Whether this is what OpenCode calls the function that takes the answer.</summary>
-    public bool IsAnswer(string sessionId, string offeredName) => Answer is { } answer && offeredName == OfferedName(sessionId, answer.Name);
+    /// <summary>The rules that are in the session only for this run. After a crash they are still there.</summary>
+    public IReadOnlyList<PermissionRule> RunRules { get; set; } = [];
+
+    public IEnumerable<FunctionCallContent> CallsForCaller => _functions.Values.OfType<CallerFunction>().SelectMany(function => function.Calls);
+
+    public bool IsRunFunction(string name) => _functions.TryGetValue(Normalize(name), out var function) && function is RunFunction && function.Name == name;
+
+    /// <summary>Whether this is what OpenCode calls a function of the run itself.</summary>
+    public bool IsRunFunction(string sessionId, string offeredName) => DisplayName(sessionId, offeredName) is var name && name != offeredName && IsRunFunction(name);
 
     /// <summary>
     /// Names the connection of a session's functions. OpenCode puts the name before each function's own name and offers
@@ -76,7 +84,7 @@ internal sealed class AgentTools
     public string NameToDecideBy(string sessionId, string offeredName, ILogger logger, string outcome = "was refused")
     {
         var name = DisplayName(sessionId, offeredName);
-        if (name != offeredName || !_functions.TryGetValue(Normalize(offeredName), out var function) || function == Answer) { return name; }
+        if (name != offeredName || !_functions.TryGetValue(Normalize(offeredName), out var function) || function is RunFunction) { return name; }
         logger.NameTaken(offeredName, outcome, function.Name);
         throw new OpenCodeToolException($"'{offeredName}' {outcome}, because the application has a function of its own with this name.");
     }
@@ -113,8 +121,8 @@ internal sealed class AgentTools
         List<PermissionRule> rules = [.. existing];
         if (_functions.Count == 0) { return rules; }
         // Nobody else can offer a function of this name, so the rule opens nothing else. It goes when the run has ended.
-        if (Answer is { } answer && IsDenied(existing, OfferedName(sessionId, answer.Name))) { rules.Add(AnswerRule(sessionId, answer)); }
-        if (_functions.Count == (Answer is null ? 0 : 1)) { return rules; }
+        rules.AddRange(_functions.Where(item => item.Value is RunFunction && IsDenied(existing, OfferedName(sessionId, item.Key))).Select(item => Rule(OfferedName(sessionId, item.Key), PermissionEffect.Allow)));
+        if (_functions.Values.All(function => function is StructuredAnswer)) { return rules; }
         // Without this rule the model gets no tool with the function's name. It writes a script for one tool, `execute`, that calls the function.
         if (DecidingRule(existing, CodeModeAction) is null) { rules.Add(Rule(CodeModeAction, PermissionEffect.Deny)); }
 

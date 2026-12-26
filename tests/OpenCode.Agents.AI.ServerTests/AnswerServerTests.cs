@@ -167,7 +167,7 @@ public sealed class AnswerServerTests(OpenCodeFixture fixture)
         var response = await agent.RunAsync<Node>(Script.Of([Script.Subagent([Answer(Leaf)])], [Answer(Tree)]));
 
         await Assert.That(response.Text).IsEqualTo(Tree);
-        await Assert.That(fixture.ModelRequests.Any(request => request.Contains("Only the agent that started you gives the answer", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(fixture.ModelRequests.Any(request => request.Contains("Only the agent that started you can call this tool", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]

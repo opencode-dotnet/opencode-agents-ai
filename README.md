@@ -147,6 +147,8 @@ This agent has no rules of its own, so OpenCode's rules hold. To be asked before
 | I want to | Go to |
 |---|---|
 | Combine OpenCode with other agents and .NET code | [Use the agent in a workflow](docs/guide/workflows-and-limits.md#use-the-agent-in-a-workflow), [sample](playground/workflow/README.md) |
+| Let agents hand their work over to each other | [Hand over to another agent](docs/guide/workflows-and-limits.md#let-agents-hand-over-to-each-other) |
+| Give the agent a function or an instruction for one run only | [Run options](docs/guide/workflows-and-limits.md#run-options) |
 | Ask a person before the agent acts | [Answer permission requests](docs/guide/permissions-and-hooks.md#answer-permission-requests), [sample](playground/permission-prompt/README.md) |
 | Say what the agent may do at all | [Write a rule](docs/guide/permissions-and-hooks.md#write-a-rule) |
 | Look at or change each tool call ¹ | [Combine rules and hooks](docs/guide/permissions-and-hooks.md#combine-rules-and-hooks) |
@@ -199,9 +201,8 @@ The [playground](playground/README.md) has the workflow with its page and two co
 
 These limits can affect your design:
 
-- **An OpenCode agent cannot hand off to another agent.** Another agent can hand off to it, and it can use another agent as a function.
 - **There are no background responses,** so a run returns only the complete answer. Subagents and shells that OpenCode starts in the background still work: the run waits for them.
-- **Of the run options, only `ResponseFormat` counts.** Set the model, the functions and the instructions when you create the agent.
+- **One run cannot change the model.** Set it when you create the agent. Functions, instructions and the form of the answer can change from run to run.
 - **System messages are sent as user text.** Put text that the model must trust into `instructions`.
 - **Function middleware does not work,** because OpenCode runs the tools. Use hooks instead. Agent middleware works.
 
