@@ -80,7 +80,6 @@ await foreach (var happened in run.WatchStreamAsync())
 ```
 
 - **The `description` tells the other agent whom it can hand over to.**
-
 - **Say in the agent's instructions when it hands over,** for example "When you have changed something, hand over to the reviewer." Without such a sentence, a model often
   just ends its answer.
 - **The reason becomes part of the answer.** The model gives one with each handover, and the next agent and your users read it as text.
