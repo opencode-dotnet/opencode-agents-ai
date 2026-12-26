@@ -21,8 +21,8 @@ internal static class SessionRules
         var rules = tools.CompleteRules(sessionId, merged, logger);
         if (tools.Agent?.CompleteRules(sessionId, merged, NullLogger.Instance) is { } forAgent)
         {
-            // A crash can have left the rule of such a function in the session.
-            tools.RunRules = [.. rules.Where(rule => !forAgent.Contains(rule) || (rule.Effect == PermissionEffect.Allow && tools.IsRunFunction(sessionId, rule.Action)))];
+            // A second turn of the run finds the rules of the first one in the session. A crash can have left the one of such a function, too.
+            tools.RunRules = [.. tools.RunRules, .. rules.Where(rule => !forAgent.Contains(rule) || (rule.Effect == PermissionEffect.Allow && tools.IsRunFunction(sessionId, rule.Action)))];
         }
 
         if (wanted is { Count: > 0 }) { rules = WithoutRepetition(rules); }

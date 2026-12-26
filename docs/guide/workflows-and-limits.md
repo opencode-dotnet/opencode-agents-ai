@@ -75,7 +75,8 @@ var answer = await agent.RunAsync("Which warehouse has the most crates?", sessio
 ```
 
 - **A function without code,** from `AsDeclarationOnly()`, ends the run when the model calls it, and the call is the last content of the answer. Run it yourself and pass
-  its `FunctionResultContent` to the next run in the same session.
+  its `FunctionResultContent` to the next run in the same session. The model gets the whole result: text as it is, anything else as JSON. With native AOT, pass text or a
+  `JsonElement`.
 - **The other settings have no effect,** such as `ModelId` or `Temperature`. The log names each of them once. A tool that runs at the model's provider, such as
   `HostedWebSearchTool`, and a `ConversationId` of another session fail the run.
 - **There are no background responses.** With `AllowBackgroundResponses`, a run still returns the complete answer. The agent never returns a `ContinuationToken` and rejects one

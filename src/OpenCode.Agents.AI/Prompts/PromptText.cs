@@ -1,12 +1,13 @@
 using System.Globalization;
 using Microsoft.Extensions.AI;
+using OpenCode.Agents.AI.Tools;
 
 namespace OpenCode.Agents.AI.Prompts;
 
 /// <summary>Maps the messages of a caller to the text of an OpenCode prompt, which has no authors.</summary>
 internal static class PromptText
 {
-    /// <summary>How much of a tool call's input or result another agent gets. It can read the files itself.</summary>
+    /// <summary>How much an agent gets of the input or the result of another one's tool. It can read the files itself.</summary>
     private const int Most = 500;
 
     /// <summary>
@@ -30,7 +31,12 @@ internal static class PromptText
             yield return $"[{author} used {call.Name}] {Cut(string.Join(", ", (call.Arguments ?? new Dictionary<string, object?>(StringComparer.Ordinal)).Select(item => $"{item.Key}: {item.Value}")))}";
         }
 
-        foreach (var result in results) { yield return $"[Result of {(names.TryGetValue(result.CallId, out var name) ? name : result.CallId)}] {Cut(result.Result?.ToString() ?? "")}"; }
+        foreach (var result in results)
+        {
+            var written = FunctionResult.Text(result.Result, AIJsonUtilities.DefaultOptions);
+            // Without its call it is the caller's own, and the model finds it nowhere else.
+            yield return names.TryGetValue(result.CallId, out var name) ? $"[Result of {name}] {Cut(written)}" : $"[Result of {result.CallId}] {written}";
+        }
     }
 
     private static string Cut(string text)

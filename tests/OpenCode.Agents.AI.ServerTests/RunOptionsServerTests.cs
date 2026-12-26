@@ -13,6 +13,8 @@ namespace OpenCode.Agents.AI.ServerTests;
 [ParallelLimiter<FewDirectories>]
 public sealed class RunOptionsServerTests(OpenCodeFixture fixture)
 {
+    internal sealed record Verdict(bool Good);
+
     private static readonly PermissionRule DenyAll = new() { Action = "*", Resource = "*", Effect = PermissionEffect.Deny };
 
     /// <summary>
@@ -86,6 +88,26 @@ public sealed class RunOptionsServerTests(OpenCodeFixture fixture)
 
         await Assert.That(second.Text).IsEqualTo("done");
         await Assert.That(fixture.ModelRequests.Any(request => request.Contains($"[Result of {call.CallId}] NORTH {mark}", StringComparison.Ordinal))).IsTrue();
+    }
+
+    /// <summary>The model forgets the answer, so the run has a second turn, which finds the rules of the first one in the session.</summary>
+    [Test]
+    public async Task A_Run_With_A_Second_Turn_Should_Take_All_Its_Rules_Back()
+    {
+        using var client = fixture.Server.CreateClient();
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks: null, more: options => options.Permissions = null);
+        var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
+        await agent.RunAsync("Hello", session);
+        var before = await RulesAsync();
+        var options = Options("ONCE", new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => 7, "get_stock")));
+        options.ResponseFormat = ChatResponseFormat.ForJsonSchema<Verdict>();
+
+        var response = await agent.RunAsync(Script.Of([], [new Step("structured_output", new { good = true })]), session, options);
+
+        await Assert.That(response.Text).IsEqualTo("""{"good":true}""");
+        await Assert.That(await RulesAsync()).IsEquivalentTo(before);
+
+        async Task<IReadOnlyList<PermissionRule>> RulesAsync() => (await client.Sessions.GetSessionClient(session.SessionId!).GetAsync()).Session.Permissions ?? []; // It has run.
     }
 
     /// <summary>The function beside the handover cancels the run before the step has ended.</summary>

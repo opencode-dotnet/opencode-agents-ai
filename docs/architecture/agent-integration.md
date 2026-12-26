@@ -82,7 +82,8 @@ framework's own agent do. The names are a help and no protection: any text can i
 
 A message without an author, or with the agent's own name, is only its text; its tool calls are in the session already. The
 one exception is a result whose call is not among the messages: it answers a call that [an earlier run](#what-counts-for-one-run-only)
-has left to the caller. Without any text the prompt is empty, as in Microsoft's provider: the
+has left to the caller. It is never cut, whoever brings it, because the model finds it nowhere else. A result that is no text
+becomes JSON, as that of a function of the application. Without any text the prompt is empty, as in Microsoft's provider: the
 model goes on with what the session holds. A new session holds nothing, and the run fails when the model's
 provider refuses that.
 

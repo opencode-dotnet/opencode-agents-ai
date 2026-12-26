@@ -26,10 +26,11 @@ internal static class FunctionResult
     };
 #pragma warning restore OPENCODE001
 
-    private static string Text(object? result, JsonSerializerOptions options) => result switch
+    public static string Text(object? result, JsonSerializerOptions options) => result switch
     {
         null => "",
         string text => text,
+        TextContent content => content.Text,
         JsonElement { ValueKind: JsonValueKind.String } element => element.GetString()!, // The kind proves that it is a string.
         JsonElement element => element.GetRawText(),
         _ => JsonSerializer.Serialize(result, options.GetTypeInfo(result.GetType())),
