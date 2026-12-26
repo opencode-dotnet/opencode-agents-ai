@@ -1,6 +1,6 @@
 # Agent Integration Architecture
 
-Date: 2026-12-25
+Date: 2026-12-26
 
 How `OpenCodeAgent` meets the features in `feature-parity.md`: what a run sends to OpenCode, when it
 ends, and what the caller gets. Projects, packages and dependencies live in
@@ -74,8 +74,15 @@ no web link and has no hosted files; an OpenCode plugin, which runs inside the s
 this package has none. Microsoft's provider sends only `DataContent` and leaves every other attachment out
 without an error.
 
-Content that records an agent's work, such as a tool call or its result, is not sent: a workflow passes it on
-with every earlier agent's messages. Without any text the prompt is empty, as in Microsoft's provider: the
+A message whose `AuthorName` is another agent, or a person, begins with that name in brackets: OpenCode's prompt has no
+authors, and an agent that takes over has to know who did what. So the tool calls of that agent go along, too, each with its
+name, its input and its result. Input and result are cut after 500 characters, with a note, because the model can read
+the files itself and pays for all of it. The answers of this agent have its name as `AuthorName`, as those of the
+framework's own agent do. The names are a help and no protection: any text can imitate them.
+
+A message without an author, or with the agent's own name, is only its text; its tool calls are in the session already. The
+one exception is a result whose call is not among the messages: it answers a call that [an earlier run](#what-counts-for-one-run-only)
+has left to the caller. Without any text the prompt is empty, as in Microsoft's provider: the
 model goes on with what the session holds. A new session holds nothing, and the run fails when the model's
 provider refuses that.
 
@@ -348,7 +355,8 @@ client-hosted MCP connection, which each run opens and closes.
 - A function that throws returns `Error: Function failed.`, and the exception goes to the log: its text can
   hold what the model must not see. A run that ends cancels the functions that still run.
 - `tools` takes `AIFunction`, where Microsoft's provider takes `AIFunctionDeclaration`. OpenCode runs the tool
-  loop and waits for the function's result, so a declaration without code would have nothing to run.
+  loop and waits for the function's result, so a declaration without code would have nothing to run. The options of
+  one run take a declaration, because it [ends the run](#what-counts-for-one-run-only).
 
 ### Rules in the session
 
@@ -797,12 +805,41 @@ renames or ends one; MAF's `OpenTelemetryAgent` owns the invocation's span.
 
 There are no paths, URLs, host names or contents in the tags.
 
-## Not supported
+## What counts for one run only
 
-`AgentRunOptions` is ignored, as in Microsoft's provider, with two exceptions. `ResponseFormat` gives [an answer in a
-form](#an-answer-in-a-form). And a `ContinuationToken` is refused with an exception before the run changes anything.
-This agent never gives one, so the token belongs to another agent. With `AllowBackgroundResponses` the run still
-returns the complete answer and no token.
+`AgentRunOptions` and the `ChatOptions` in `ChatClientAgentRunOptions` can give a run more than the agent has. Microsoft's Copilot
+provider ignores them. Here they mean what they mean for the framework's own agent:
+
+- **Functions** come beside the agent's own. The same name twice is an error.
+- **Instructions** follow the agent's own. They name the functions as the caller does, but OpenCode puts the connection's name before
+  each one, so one more line tells the model that name.
+- **`ResponseFormat`** gives [an answer in a form](#an-answer-in-a-form). The one of the run wins over the one of the chat.
+- **Afterwards** the session has the agent's own instructions again, and no rule that it got only for these functions. After a
+  crash they stay: the instructions until the next run that has some, the rules until somebody removes them.
+
+**A function that only the caller can carry out** has a declaration and no code. The framework hands over in this way, and a user
+interface can have such functions, too.
+
+1. OpenCode waits for a result, so the package gives one at once: the application has the call, and the model shall end its turn.
+2. The run ends with that step of the model. Its other tools have ended then, too, and their results and the tokens have arrived.
+   OpenCode begins the next request in the same moment, and the run [stops it](#when-a-run-stops-early), together with everything in the
+   background. OpenCode stores no tokens for that request. It can end a turn after a tool itself, but only for an
+   agent that one of its scripts started (`core/src/session/runner/llm.ts` 348–351, 410); other ways were not looked for.
+3. The caller gets the call as the last content, without a result. The package's own call is left out, as that of the typed answer.
+4. The next run in the session brings the result as `FunctionResultContent`.
+
+Like the function of the typed answer, it does nothing in the application. So no rule hides it, nobody is asked about it, and a
+subagent cannot call it. Without functions of the application's own code the run still switches Code Mode off for it: a model
+needed two more steps to find the function and to write a script (tried 2026-12-26).
+
+**The reason for a handover** is an argument of the call, and the framework's workflow takes the call out of the conversation before
+the next agent reads it. So the run writes the reason as text before the call, unless the model has just written the same.
+
+**What does not count:** a `ContinuationToken` is refused with an exception before the run changes anything. This agent never
+gives one, so the token belongs to another agent. A tool that runs at the model's provider is refused, and so is a `ConversationId`
+that is not the run's session. With `AllowBackgroundResponses` the run still returns the complete answer and no token. The
+model, its settings and whatever changes the framework's own client have no effect, and the log names each of them once
+for an agent. `AllowMultipleToolCalls` is not among them, because every handover sets it.
 
 ## Behaviour copied from OpenCode
 

@@ -11,14 +11,13 @@ namespace OpenCode.Agents.AI.Answers;
 /// The answer of one run in the form that its caller asked for. The model gives it by calling this function, as OpenCode does it for the agents
 /// that a script starts with a schema.
 /// </summary>
-internal sealed class StructuredAnswer : AIFunction
+internal sealed class StructuredAnswer : RunFunction
 {
     private const string DefaultName = "structured_output";
     private const int MostProblems = 5;
     private const int MostText = 200;
 
     private readonly AnswerSchema _schema;
-    private readonly HashSet<string> _calls = [with(StringComparer.Ordinal)];
     private readonly StringBuilder _text = new();
 
     /// <param name="format">The form. Without a schema the answer is any object.</param>
@@ -34,9 +33,6 @@ internal sealed class StructuredAnswer : AIFunction
 
     /// <summary>The answer, once the model has given one that fits.</summary>
     public string? Json { get; private set; }
-
-    /// <summary>Whether the session has a rule that allows this function. Only a run like this one adds it.</summary>
-    public bool HasRule { get; set; }
 
     public override string Name { get; }
 
@@ -58,27 +54,14 @@ internal sealed class StructuredAnswer : AIFunction
             : $"\nWhen your work is done, call {call} exactly once with the final answer. Its input schema is the form of the answer. Do not write the answer as text.";
     }
 
-    /// <summary>
-    /// The framework reads the answer from all text of the response together, so nothing but the answer may be text. The call of this function
-    /// is the package's own way to get it, and no tool of the application.
-    /// </summary>
+    /// <summary>The framework reads the answer from all text of the response together, so nothing but the answer may be text.</summary>
     public AgentResponseUpdate WithoutText(AgentResponseUpdate update)
     {
         for (var index = 0; index < update.Contents.Count; index++)
         {
-            var content = update.Contents[index];
-            if (content is TextContent text) { _text.Append(text.Text); }
-            if (content is FunctionCallContent call && call.Name == Name) { _calls.Add(call.CallId); }
-            var replacement = content switch
-            {
-                TextContent written => new TextReasoningContent(written.Text),
-                FunctionCallContent { CallId: var id } when _calls.Contains(id) => new AIContent(),
-                FunctionResultContent { CallId: var id } when _calls.Contains(id) => new AIContent(),
-                _ => null,
-            };
-            if (replacement is null) { continue; }
-            replacement.RawRepresentation = content.RawRepresentation;
-            update.Contents[index] = replacement;
+            if (update.Contents[index] is not TextContent text) { continue; }
+            _text.Append(text.Text);
+            update.Contents[index] = new TextReasoningContent(text.Text) { RawRepresentation = text.RawRepresentation };
         }
 
         return update;

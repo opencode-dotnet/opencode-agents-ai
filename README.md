@@ -199,9 +199,8 @@ The [playground](playground/README.md) has the workflow with its page and two co
 
 These limits can affect your design:
 
-- **An OpenCode agent cannot hand off to another agent.** Another agent can hand off to it, and it can use another agent as a function.
 - **There are no background responses,** so a run returns only the complete answer. Subagents and shells that OpenCode starts in the background still work: the run waits for them.
-- **Of the run options, only `ResponseFormat` counts.** Set the model, the functions and the instructions when you create the agent.
+- **For a single run, you can add functions, instructions and the form of the answer.** Set the model and everything else when you create the agent.
 - **System messages are sent as user text.** Put text that the model must trust into `instructions`.
 - **Function middleware does not work,** because OpenCode runs the tools. Use hooks instead. Agent middleware works.
 

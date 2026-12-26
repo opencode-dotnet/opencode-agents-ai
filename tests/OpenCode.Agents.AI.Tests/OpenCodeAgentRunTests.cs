@@ -552,21 +552,44 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(request.Text).IsEqualTo("first\nsecond");
     }
 
+    /// <summary>Without the refusal the run would do something else than the caller wants, and nobody would tell them.</summary>
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RunAsync_Should_Refuse_A_Continuation_Token(bool streaming)
+    [Arguments("token", "never gives a continuation token")]
+    [Arguments("token of the chat", "never gives a continuation token")]
+    [Arguments("tool of the provider", "cannot use the tool 'web_search'")]
+    [Arguments("another conversation", "Pass the session that CreateSessionAsync(\"ses_other\") gives")]
+    public async Task RunAsync_Should_Refuse_Options_That_Lead_Somewhere_Else(string kind, string expected)
     {
         await using var agent = new OpenCodeAgent(_fake.Client);
 #pragma warning disable MEAI001 // MAF marks its continuation tokens as experimental.
-        var options = new AgentRunOptions { ContinuationToken = ResponseContinuationToken.FromBytes(new byte[] { 1 }) };
+        var token = ResponseContinuationToken.FromBytes(new byte[] { 1 });
+        AgentRunOptions options = kind switch
+        {
+            "token" => new() { ContinuationToken = token },
+            "token of the chat" => new ChatClientAgentRunOptions(new ChatOptions { ContinuationToken = token }),
+            "tool of the provider" => new ChatClientAgentRunOptions(new ChatOptions { Tools = [new HostedWebSearchTool()] }),
+            _ => new ChatClientAgentRunOptions(new ChatOptions { ConversationId = "ses_other" }),
+        };
 #pragma warning restore MEAI001
 
-        var error = await Assert.ThrowsAsync<NotSupportedException>(async () =>
-            _ = streaming ? await agent.RunStreamingAsync(options: options).ToAgentResponseAsync() : await agent.RunAsync(options: options));
+        var error = await Assert.ThrowsAsync<Exception>(async () => await agent.RunAsync("hello", await agent.CreateSessionAsync(FakeOpenCode.SessionId), options));
 
-        await Assert.That(error?.Message).Contains("never gives a continuation token");
+        await Assert.That(error?.Message).Contains(expected, StringComparison.Ordinal);
         await Assert.That(_fake.Sessions.ReceivedCalls()).IsEmpty();
+    }
+
+    /// <summary>Every handover sets the one about parallel calls.</summary>
+    [Test]
+    public async Task RunAsync_Should_Warn_Once_About_Each_Option_Without_An_Effect()
+    {
+        using var logger = new RecordingLogger();
+        await using var agent = new OpenCodeAgent(_fake.Client, loggerFactory: logger);
+
+        await agent.RunAsync("hello", options: new ChatClientAgentRunOptions(new ChatOptions { Temperature = 0, AllowMultipleToolCalls = false }));
+        _fake.Emit(TurnEvents.Connected());
+        await agent.RunAsync("hello", options: new ChatClientAgentRunOptions(new ChatOptions { Temperature = 1, ModelId = "m", ToolMode = ChatToolMode.Auto }));
+
+        await Assert.That(logger.Entries.Select(entry => entry.Message.Split('.')[0])).IsEquivalentTo(["These run options have no effect on an OpenCode agent: Temperature", "These run options have no effect on an OpenCode agent: ModelId"]);
     }
 
     [Test]

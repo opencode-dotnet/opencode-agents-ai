@@ -57,15 +57,11 @@ public sealed class StructuredAnswerTests
     {
         var answer = Answer(ChatResponseFormat.Json);
         var raw = new object();
-        AIContent[] contents =
-        [
-            new TextContent("so far") { RawRepresentation = raw }, new FunctionCallContent("1", "structured_output"), new FunctionResultContent("1", "taken"),
-            new FunctionCallContent("2", "write"), new FunctionResultContent("2", "written"),
-        ];
+        AIContent[] contents = [new TextContent("so far") { RawRepresentation = raw }, new FunctionCallContent("2", "write"), new FunctionResultContent("2", "written")];
 
         var left = contents.SelectMany(content => answer.WithoutText(new AgentResponseUpdate(ChatRole.Assistant, [content])).Contents).ToArray();
 
-        await Assert.That(left.Select(content => content.GetType())).IsEquivalentTo([typeof(TextReasoningContent), typeof(AIContent), typeof(AIContent), typeof(FunctionCallContent), typeof(FunctionResultContent)], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(left.Select(content => content.GetType())).IsEquivalentTo([typeof(TextReasoningContent), typeof(FunctionCallContent), typeof(FunctionResultContent)], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(left[0].RawRepresentation).IsSameReferenceAs(raw);
     }
 
