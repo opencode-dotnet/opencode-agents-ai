@@ -96,7 +96,10 @@ Until the answer is complete, `response.Text` is what the agent has written so f
   the callback has answered before stay answered. Without a callback, the call refuses the question, so let your `Permissions` decide as much as possible.
 - **If OpenCode restarts,** a managed service goes on with the work. A question that waited is gone then, and the agent usually asks again. A plain `opencode serve`
   does not go on, and the call fails with an `InvalidOperationException`. The files that the agent has changed stay changed, and you can continue the session.
-- **Cancelling the call does not stop the work.** To stop it, call `client.Sessions.GetSessionClient(sessionId).InterruptAsync()`.
+- **Cancelling the call does not stop the work.** `client.Sessions.GetSessionClient(sessionId).InterruptAsync()` stops what the agent itself does, and the next call with the
+  token returns what it has written. Shells and subagents that it has started in the background go on. To end them as well, list them with
+  `client.Experimental.ListJobsAsync` and end each one with `CancelJobAsync`. A subagent then reports that it was cancelled, and the agent answers that once more, unless
+  you interrupt it again.
 - **Some agents wait for the complete answer as before,** and the log says why: those with functions, hooks, model endpoints, skills, agents or MCP servers for one session,
   and runs with functions, instructions or a response format of their own. These live in your app, and OpenCode would not reach them. A stream does not work in
   the background either.

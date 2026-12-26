@@ -811,6 +811,9 @@ when OpenCode took it. OpenCode keeps everything else, and works without a clien
 - **The end** is the same as that of a run, with one difference: a subagent that works again after its report is known only from the job list, because nobody has followed
   the events.
 - **Cancelling** the later run does not stop the work, and neither does a failure on this side. A prompt that still waits when the call fails is taken back.
+  An application stops the work with the SDK. One interrupt ends only the session's turn: a shell and a subagent go on, also when the turn was still open (tried
+  2026-12-26). Their jobs have to be cancelled, and the report of a cancelled subagent wakes the session once more. An ordinary run does
+  [all these steps](#when-a-run-stops-early) itself.
 - **The usage** comes with the whole answer only, and the cost goes to the activity of that run. Otherwise each look would count the same tokens again.
 - **A stream** ignores the wish and refuses a token. The framework wants a stream to go on exactly where it broke off, and nothing here keeps that place.
 

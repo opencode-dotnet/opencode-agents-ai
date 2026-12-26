@@ -131,7 +131,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     protected override async Task<Microsoft.Agents.AI.AgentResponse> RunCoreAsync(IEnumerable<ChatMessage> messages, AgentSession? session = null, AgentRunOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(messages);
-        var settings = RunSettings.From(options, (session as OpenCodeAgentSession)?.SessionId);
+        var settings = ReadOptions(options, session);
         if (settings.Fetches is { } prompt) { return await FetchAsync(messages, session, prompt, cancellationToken).ConfigureAwait(false); }
         if (settings.InBackground && FindInApplication(settings).ToArray() is var reasons)
         {
@@ -146,6 +146,14 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         }
 
         return await RunCoreStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private RunSettings ReadOptions(AgentRunOptions? options, AgentSession? session)
+    {
+        var settings = RunSettings.From(options, (session as OpenCodeAgentSession)?.SessionId);
+        var unused = settings.Unused.Where(name => _named.TryAdd(name, true)).ToArray();
+        if (unused.Length != 0) { _logger.RunOptionsUnused(string.Join(", ", unused)); }
+        return settings;
     }
 
     /// <summary>What OpenCode cannot reach while no run of the application is there.</summary>
@@ -182,10 +190,8 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(messages);
-        var settings = RunSettings.From(options, (session as OpenCodeAgentSession)?.SessionId);
+        var settings = ReadOptions(options, session);
         if (settings.Fetches is not null) { throw new NotSupportedException("An OpenCode agent fetches an answer with RunAsync. A stream does not go on from a continuation token."); }
-        var unused = settings.Unused.Where(name => _named.TryAdd(name, true)).ToArray();
-        if (unused.Length != 0) { _logger.RunOptionsUnused(string.Join(", ", unused)); }
         return settings.IsEmpty
             ? RunTurnAsync(messages, session, new TurnSetup(_tools, settings), cancellationToken)
             : RunWithSettingsAsync(messages, session, settings, cancellationToken);

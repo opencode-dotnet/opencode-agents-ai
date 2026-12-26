@@ -615,16 +615,18 @@ public sealed class OpenCodeAgentRunTests
         await Assert.That(logger.Entries.Single().Message).Contains("hooks, functions, instructions or a form of the answer for one run.", StringComparison.Ordinal);
     }
 
-    /// <summary>Every handover sets the one about parallel calls.</summary>
+    /// <summary>Every handover sets the one about parallel calls. A run whose answer comes later must not lose the warning.</summary>
     [Test]
-    public async Task RunAsync_Should_Warn_Once_About_Each_Option_Without_An_Effect()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunAsync_Should_Warn_Once_About_Each_Option_Without_An_Effect(bool inBackground)
     {
         using var logger = new RecordingLogger();
         await using var agent = new OpenCodeAgent(_fake.Client, loggerFactory: logger);
 
-        await agent.RunAsync("hello", options: new ChatClientAgentRunOptions(new ChatOptions { Temperature = 0, AllowMultipleToolCalls = false }));
+        await agent.RunAsync("hello", options: new ChatClientAgentRunOptions(new ChatOptions { Temperature = 0, AllowMultipleToolCalls = false, AllowBackgroundResponses = inBackground }));
         _fake.Emit(TurnEvents.Connected());
-        await agent.RunAsync("hello", options: new ChatClientAgentRunOptions(new ChatOptions { Temperature = 1, ModelId = "m", ToolMode = ChatToolMode.Auto }));
+        await agent.RunAsync("hello", options: new ChatClientAgentRunOptions(new ChatOptions { Temperature = 1, ModelId = "m", ToolMode = ChatToolMode.Auto, AllowBackgroundResponses = inBackground }));
 
         await Assert.That(logger.Entries.Select(entry => entry.Message.Split('.')[0])).IsEquivalentTo(["These run options have no effect on an OpenCode agent: Temperature", "These run options have no effect on an OpenCode agent: ModelId"]);
     }
