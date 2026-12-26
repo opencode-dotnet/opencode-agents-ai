@@ -41,16 +41,45 @@ internal sealed class TestStep() : ChatProtocolExecutor("Test")
 
 ## Let agents hand over to each other
 
-With Agent Framework's handoff workflow, an OpenCode agent decides by itself who goes on:
+With Agent Framework's handoff workflow, an OpenCode agent decides by itself who goes on. In this example, one agent repairs a bug and hands over to a second one, which reviews the
+repair and hands back if something is still wrong. It needs the package `Microsoft.Agents.AI.Workflows` and the `client` from [your first agent](../../README.md#-your-first-agent):
 
 ```csharp
+using System;
+using Microsoft.Agents.AI.Workflows;
+using Microsoft.Extensions.AI;
+using OpenCode.Agents.AI;
+using OpenCode.Sdk.Models;
+
+const string shop = "/path/to/your/shop";
+var fixer = client.AsAIAgent(new OpenCodeAgentOptions
+{
+    Directory = shop,
+    Instructions = "You repair bugs in a shop. When you have changed something, hand over to the reviewer.",
+}, name: "Fixer", description: "Repairs bugs.");
+var reviewer = client.AsAIAgent(new OpenCodeAgentOptions
+{
+    Directory = shop,
+    Instructions = "You review repairs. If something is wrong, hand back to the fixer and say what.",
+    Permissions = [new PermissionRule { Action = "edit", Resource = "*", Effect = PermissionEffect.Deny }],
+}, name: "Reviewer", description: "Reviews repairs.");
+
 #pragma warning disable MAAIW001 // Microsoft marks its handoff workflow as experimental.
 var team = AgentWorkflowBuilder.CreateHandoffBuilderWith(fixer)
     .WithHandoff(fixer, reviewer)
     .WithHandoff(reviewer, fixer)
     .Build();
 #pragma warning restore MAAIW001
+
+await using var run = await InProcessExecution.RunStreamingAsync(team, new ChatMessage(ChatRole.User, "A cart of 200 should cost 180, but the shop asks for 160."));
+await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
+await foreach (var happened in run.WatchStreamAsync())
+{
+    if (happened is AgentResponseUpdateEvent { Update: var update }) { Console.Write(update.Text); }
+}
 ```
+
+- **The `description` tells the other agent whom it can hand over to.**
 
 - **Say in the agent's instructions when it hands over,** for example "When you have changed something, hand over to the reviewer." Without such a sentence, a model often
   just ends its answer.
