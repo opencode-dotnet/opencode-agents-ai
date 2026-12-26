@@ -5,6 +5,10 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
+- Raised `Microsoft.Extensions.Logging.Abstractions` from 10.0.13 to 11.0.1 on every target. With it, an application on .NET 10 also gets
+  `Microsoft.Extensions.DependencyInjection.Abstractions` and `System.Diagnostics.DiagnosticSource` in version 11. All three support .NET 10.
+- Raised `System.Diagnostics.DiagnosticSource` from 10.0.13 and `System.Threading.Channels` from 10.0.16 to 11.0.1 on .NET Framework and `netstandard2.0`.
+
 ## [0.1.0-preview.1] - 2026-12-26
 
 The first package.
