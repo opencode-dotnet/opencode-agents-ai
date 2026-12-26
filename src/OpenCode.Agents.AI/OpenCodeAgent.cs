@@ -128,8 +128,53 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         new(OpenCodeAgentSession.Deserialize(serializedState, jsonSerializerOptions));
 
     /// <inheritdoc/>
-    protected override Task<Microsoft.Agents.AI.AgentResponse> RunCoreAsync(IEnumerable<ChatMessage> messages, AgentSession? session = null, AgentRunOptions? options = null, CancellationToken cancellationToken = default) =>
-        RunCoreStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken);
+    protected override async Task<Microsoft.Agents.AI.AgentResponse> RunCoreAsync(IEnumerable<ChatMessage> messages, AgentSession? session = null, AgentRunOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        var settings = RunSettings.From(options, (session as OpenCodeAgentSession)?.SessionId);
+        if (settings.Fetches is { } prompt) { return await FetchAsync(messages, session, prompt, cancellationToken).ConfigureAwait(false); }
+        if (settings.InBackground && FindInApplication(settings).ToArray() is var reasons)
+        {
+            if (reasons.Length == 0)
+            {
+                RunPrompt? sent = null;
+                await foreach (var update in RunTurnAsync(messages, session, new TurnSetup(_tools, settings) { OnlySends = true }, cancellationToken).ConfigureAwait(false)) { sent = (RunPrompt?)update.RawRepresentation; }
+                return BackgroundAnswer.SoFar(sent!, Id, []); // The setup asks for it.
+            }
+
+            if (_named.TryAdd(nameof(options.AllowBackgroundResponses), true)) { _logger.NotInBackground(string.Join(", ", reasons)); }
+        }
+
+        return await RunCoreStreamingAsync(messages, session, options, cancellationToken).ToAgentResponseAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>What OpenCode cannot reach while no run of the application is there.</summary>
+    private IEnumerable<string> FindInApplication(RunSettings settings)
+    {
+        if (_tools.Functions.Count != 0) { yield return "functions"; }
+        if (_options.Hooks is not null) { yield return "hooks"; }
+        if (_options.Providers is { Count: > 0 }) { yield return "model endpoints"; }
+        if (_options.Skills is { Count: > 0 }) { yield return "skills"; }
+        if (_options.Agents is { Count: > 0 }) { yield return "agents"; }
+        if (_options is { McpServersPerSession: true, McpServers.Count: > 0 }) { yield return "MCP servers for one session"; }
+        if (!settings.IsEmpty) { yield return "functions, instructions or a form of the answer for one run"; }
+    }
+
+    private async Task<Microsoft.Agents.AI.AgentResponse> FetchAsync(IEnumerable<ChatMessage> messages, AgentSession? session, RunPrompt prompt, CancellationToken cancellationToken)
+    {
+        if (messages.Any()) { throw new InvalidOperationException("A run with a continuation token only fetches an answer, so it takes no messages. Send them in a run of their own."); }
+        if (session is not null && (session as OpenCodeAgentSession)?.SessionId != prompt.SessionId) { throw new InvalidOperationException("The continuation token belongs to another session. Pass the one in which the work began."); }
+        var tags = new RunTags(Activity.Current);
+        tags.Session(prompt.SessionId);
+        var ownership = new SessionOwnership(_client.Sessions, prompt.SessionId);
+        var callback = new CallerCallback(StopLimit, _logger, leavesOpen: true);
+        var permissions = new PermissionResponder(_client.Sessions, prompt.SessionId, ownership, _options.OnPermissionRequest, callback, nameToDecideBy: name => _tools.NameToDecideBy(prompt.SessionId, name, _logger));
+        var forms = new FormResponder(_client, prompt.SessionId, ownership, new FormOrigin(_client, prompt.SessionId, ownership, _logger), _options.OnFormRequest, callback, _logger);
+        var mapper = new TurnEventMapper(Id, prompt.Id, name => _tools.DisplayName(prompt.SessionId, name)) { AuthorName = Name };
+        var jobs = new BackgroundJobs(_client, prompt, InboxGrace, LifeLimit, _logger, cancellationToken);
+        await using var jobsLifetime = jobs.ConfigureAwait(false);
+        return await new BackgroundAnswer(_client, prompt, new TurnRefresh(_client, prompt, permissions, forms, mapper), jobs, tags, _logger).ReadAsync(Id, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <inheritdoc/>
     protected override IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
@@ -138,6 +183,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(messages);
         var settings = RunSettings.From(options, (session as OpenCodeAgentSession)?.SessionId);
+        if (settings.Fetches is not null) { throw new NotSupportedException("An OpenCode agent fetches an answer with RunAsync. A stream does not go on from a continuation token."); }
         var unused = settings.Unused.Where(name => _named.TryAdd(name, true)).ToArray();
         if (unused.Length != 0) { _logger.RunOptionsUnused(string.Join(", ", unused)); }
         return settings.IsEmpty
@@ -236,6 +282,12 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             Skills = hooks.Proof,
             Delivery = SessionInboxDelivery.Queue,
         }, cancellationToken).ConfigureAwait(false);
+        if (setup.OnlySends)
+        {
+            yield return new AgentResponseUpdate { RawRepresentation = prompt };
+            yield break;
+        }
+
         var ownership = new SessionOwnership(_client.Sessions, sessionId);
         var callback = new CallerCallback(StopLimit, _logger);
         var permissions = new PermissionResponder(_client.Sessions, sessionId, ownership, _options.OnPermissionRequest, callback, name => functions.IsRunFunction(sessionId, name), name => functions.NameToDecideBy(sessionId, name, _logger));

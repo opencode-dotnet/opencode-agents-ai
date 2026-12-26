@@ -792,6 +792,28 @@ Limit: a server that goes away during one of the run's own requests. That reques
 event stream lives on, no reconnect comes, and the run would not end
 ([issue 51](https://github.com/opencode-dotnet/opencode-agents-ai/issues/51)).
 
+## An answer that is fetched later
+
+With `AllowBackgroundResponses`, `RunAsync` ends when OpenCode has the prompt. The token has the ID of the session, the ID of the prompt and the time
+when OpenCode took it. OpenCode keeps everything else, and works without a client. A later run with the token does once what a run does after
+[a lost connection](#a-lost-connection): it answers what waits, reads the inbox and the stored messages, and checks what is left.
+
+- **Which agents.** Functions, hooks, model endpoints, skills, agents and MCP servers for one session live in the application, and so does everything that counts for
+  one run only. While no run is there, OpenCode would reach none of it. Such a run waits for the whole answer, and the log names the reason once for an agent.
+- **A question waits.** OpenCode has no time limit for one, and it does not close the directory of a session that waits (`core/src/permission.ts`,
+  `core/src/location-activity.ts` 107–127). In an ordinary run a callback that fails declines the question, because the run ends. Here the work goes on, so the
+  question stays open, and the caller gets the callback's own exception.
+- **After a restart,** a managed service settles the open call as interrupted, and the model goes on. The old question is gone, and a new one can come (tried
+  2026-12-26). A plain `opencode serve` does nothing, but lists shells and subagents as running for ever.
+- **Alive or dead.** An active session is a sign of life, and the answer so far comes at once. Without one, the messages are read once more, because the turn can have ended in
+  between. Then the search for signs of life begins that a run makes after a reconnect. A turn without one fails the call. A job without one gives a warning, and the
+  answer is complete without it.
+- **The end** is the same as that of a run, with one difference: a subagent that works again after its report is known only from the job list, because nobody has followed
+  the events.
+- **Cancelling** the later run does not stop the work, and neither does a failure on this side. A prompt that still waits when the call fails is taken back.
+- **The usage** comes with the whole answer only, and the cost goes to the activity of that run. Otherwise each look would count the same tokens again.
+- **A stream** ignores the wish and refuses a token. The framework wants a stream to go on exactly where it broke off, and nothing here keeps that place.
+
 ## Run activity
 
 The run adds OpenCode's facts to the `Activity` that is current at its first pull. It never creates,
@@ -836,9 +858,8 @@ needed two more steps to find the function and to write a script (tried 2026-12-
 **The reason for a handover** is an argument of the call, and the framework's workflow takes the call out of the conversation before
 the next agent reads it. So the run writes the reason as text before the call, unless the model has just written the same.
 
-**What does not count:** a `ContinuationToken` is refused with an exception before the run changes anything. This agent never
-gives one, so the token belongs to another agent. A tool that runs at the model's provider is refused, and so is a `ConversationId`
-that is not the run's session. With `AllowBackgroundResponses` the run still returns the complete answer and no token. The
+**What does not count:** a `ContinuationToken` of another agent is refused with an exception before the run changes anything. A tool
+that runs at the model's provider is refused, and so is a `ConversationId` that is not the run's session. The
 model, its settings and whatever changes the framework's own client have no effect, and the log names each of them once
 for an agent. `AllowMultipleToolCalls` is not among them, because every handover sets it.
 

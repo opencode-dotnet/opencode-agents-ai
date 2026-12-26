@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
+using Microsoft.Agents.AI;
 using OpenCode.Agents.AI.ServerTests.Support;
 using OpenCode.Agents.AI.Tests.Support;
 using OpenCode.Sdk;
@@ -33,6 +34,46 @@ public sealed class CrashServerTests(OpenCodeFixture fixture)
 
         await Assert.That((await run.WaitAsync(OpenCodeFixture.HangGuard)).Text).IsEqualTo("done");
         await Assert.That(logger.Entries.Single().Message).Contains("does not go on with the subagent");
+    }
+
+    /// <summary>Nobody follows the events, so only a look at the server can tell. The turn died, or only a shell that its model had started.</summary>
+    [Test]
+    [Arguments("turn")]
+    [Arguments("shell")]
+    public async Task An_Answer_Should_Not_Be_Awaited_For_Ever_When_Its_Work_Died_With_The_Server(string died)
+    {
+        await using var server = await fixture.StartAnotherAsync("later-" + died);
+        using var connection = new MovingConnection { InnerHandler = new HttpClientHandler { MaxConnectionsPerServer = 100 }, Server = server };
+        using var client = new OpenCodeClient(new OpenCodeClientOptions { Endpoint = server.Endpoint, HttpHandler = connection });
+        using var logger = new RecordingLogger();
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks: null, loggerFactory: logger);
+        var session = await agent.CreateSessionAsync();
+        var silent = fixture.SilentRequests;
+        var response = await agent.RunAsync(Script.Of([died == "turn" ? Script.Silence : Script.BackgroundShell("sleep 20")]), session, new AgentRunOptions { AllowBackgroundResponses = true });
+#pragma warning disable MEAI001 // The framework marks its continuation tokens as experimental.
+        var poll = () => agent.RunAsync(session, new AgentRunOptions { ContinuationToken = response.ContinuationToken });
+        for (var clock = Stopwatch.StartNew(); died == "turn" ? fixture.SilentRequests == silent : response.Text != "done"; response = await poll())
+        {
+            if (clock.Elapsed > OpenCodeFixture.HangGuard) { throw new TimeoutException("The work never came so far."); }
+        }
+
+        using (var process = Process.GetProcessById(server.ProcessId)) { process.Kill(); }
+        await using var next = await fixture.StartAnotherAsync("later-" + died);
+        connection.Server = next;
+
+        if (died == "turn")
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(poll);
+            await Assert.That(failure?.Message).Contains("The work has stopped").And.Contains("the conversation is still there");
+            await Assert.That((await agent.RunAsync(Script.Of([Script.Write("file.txt")]), session)).Text).IsEqualTo("done");
+            return;
+        }
+
+        response = await poll();
+        await Assert.That(response.ContinuationToken).IsNull();
+#pragma warning restore MEAI001
+        await Assert.That(response.Text).IsEqualTo("done");
+        await Assert.That(logger.Entries.Single().Message).Contains("does not go on with the shell");
     }
 
     /// <summary>Leads to the server of the moment, like a fixed address.</summary>

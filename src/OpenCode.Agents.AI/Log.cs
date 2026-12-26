@@ -60,4 +60,7 @@ internal static partial class Log
 
     [LoggerMessage(19, LogLevel.Warning, "The instructions of a run could not be taken back from the session '{Session}'. They hold there until the next run that has instructions.")]
     public static partial void InstructionsLeft(this ILogger logger, Exception error, string session);
+
+    [LoggerMessage(20, LogLevel.Warning, "The agent waits for the whole answer instead of working in the background, because this lives in the application and OpenCode would not reach it there: {Reasons}. The log says so only once for an agent.")]
+    public static partial void NotInBackground(this ILogger logger, string reasons);
 }

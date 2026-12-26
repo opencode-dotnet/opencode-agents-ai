@@ -554,28 +554,65 @@ public sealed class OpenCodeAgentRunTests
 
     /// <summary>Without the refusal the run would do something else than the caller wants, and nobody would tell them.</summary>
     [Test]
-    [Arguments("token", "never gives a continuation token")]
-    [Arguments("token of the chat", "never gives a continuation token")]
+    [Arguments("token", "belongs to another agent")]
+    [Arguments("token of the chat", "belongs to another agent")]
+    [Arguments("token of another session", "belongs to another session")]
+    [Arguments("token with messages", "takes no messages")]
     [Arguments("tool of the provider", "cannot use the tool 'web_search'")]
     [Arguments("another conversation", "Pass the session that CreateSessionAsync(\"ses_other\") gives")]
     public async Task RunAsync_Should_Refuse_Options_That_Lead_Somewhere_Else(string kind, string expected)
     {
         await using var agent = new OpenCodeAgent(_fake.Client);
 #pragma warning disable MEAI001 // MAF marks its continuation tokens as experimental.
-        var token = ResponseContinuationToken.FromBytes(new byte[] { 1 });
+        var token = ResponseContinuationToken.FromBytes(JsonSerializer.SerializeToUtf8Bytes(new { type = "chatClientAgentContinuationToken" }));
+        var own = BackgroundToken.For(new RunPrompt(kind == "token with messages" ? FakeOpenCode.SessionId : "ses_other", "msg_1", 1));
         AgentRunOptions options = kind switch
         {
             "token" => new() { ContinuationToken = token },
             "token of the chat" => new ChatClientAgentRunOptions(new ChatOptions { ContinuationToken = token }),
+            "token of another session" or "token with messages" => new() { ContinuationToken = own },
             "tool of the provider" => new ChatClientAgentRunOptions(new ChatOptions { Tools = [new HostedWebSearchTool()] }),
             _ => new ChatClientAgentRunOptions(new ChatOptions { ConversationId = "ses_other" }),
         };
 #pragma warning restore MEAI001
 
-        var error = await Assert.ThrowsAsync<Exception>(async () => await agent.RunAsync("hello", await agent.CreateSessionAsync(FakeOpenCode.SessionId), options));
+        var error = await Assert.ThrowsAsync<Exception>(async () => await agent.RunAsync(kind == "token of another session" ? [] : [new ChatMessage(ChatRole.User, "hello")], await agent.CreateSessionAsync(FakeOpenCode.SessionId), options));
 
         await Assert.That(error?.Message).Contains(expected, StringComparison.Ordinal);
         await Assert.That(_fake.Sessions.ReceivedCalls()).IsEmpty();
+    }
+
+    [Test]
+    public async Task RunStreamingAsync_Should_Refuse_A_Token()
+    {
+        await using var agent = new OpenCodeAgent(_fake.Client);
+#pragma warning disable MEAI001 // MAF marks its continuation tokens as experimental.
+        var options = new AgentRunOptions { ContinuationToken = BackgroundToken.For(new RunPrompt(FakeOpenCode.SessionId, "msg_1", 1)) };
+#pragma warning restore MEAI001
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => agent.RunStreamingAsync(options: options).ToAgentResponseAsync());
+
+        await Assert.That(error?.Message).Contains("with RunAsync", StringComparison.Ordinal);
+    }
+
+    /// <summary>While no run is there, OpenCode would call a function or ask a hook of nobody.</summary>
+    [Test]
+    public async Task RunAsync_Should_Wait_For_The_Answer_When_Something_Lives_In_The_Application()
+    {
+        using var logger = new RecordingLogger();
+        _fake.OnPrompt(prompt => [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Text("answer"), TurnEvents.Succeeded()]);
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Hooks = new OpenCodeHooks() }, loggerFactory: logger);
+        var options = new ChatClientAgentRunOptions(new ChatOptions { AllowBackgroundResponses = true, Instructions = "ONCE" });
+
+        var response = await agent.RunAsync("hello", options: options);
+        _fake.Emit(TurnEvents.Connected());
+        await agent.RunAsync("hello", options: options);
+
+        await Assert.That(response.Text).IsEqualTo("answer");
+#pragma warning disable MEAI001 // MAF marks its continuation tokens as experimental.
+        await Assert.That(response.ContinuationToken).IsNull();
+#pragma warning restore MEAI001
+        await Assert.That(logger.Entries.Single().Message).Contains("hooks, functions, instructions or a form of the answer for one run.", StringComparison.Ordinal);
     }
 
     /// <summary>Every handover sets the one about parallel calls.</summary>

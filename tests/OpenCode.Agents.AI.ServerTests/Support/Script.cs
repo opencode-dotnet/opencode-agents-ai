@@ -19,6 +19,8 @@ internal static class Script
 
     public static Step Read(string path) => new("read", new { path });
 
+    public static Step BackgroundShell(string command) => new("shell", new { command, background = true });
+
     public static Step Code(string code) => new("execute", new { code });
 
     public static Step Subagent(params Step[][] turns) => new("subagent", new { agent = "general", description = "a part", prompt = Of(turns) });

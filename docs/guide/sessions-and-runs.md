@@ -1,8 +1,8 @@
 # Sessions and runs
 
-Date: 2026-12-25
+Date: 2026-12-26
 
-How to connect to a server, keep a conversation, send files, and plan for timeouts, reconnects and costs.
+How to connect to a server, keep a conversation, fetch a long answer later, send files, and plan for timeouts, reconnects and costs.
 
 ## Connect to an existing server
 
@@ -61,6 +61,46 @@ second one: a permission request can reach the wrong callback. Wait for the firs
 A continued session stays where it is unless `Directory` belongs to another project: another repository, or a directory
 outside one. In the same project it does not move, even if you set another subdirectory, because the model can move its
 session into a worktree. A move is permanent.
+
+## Fetch a long answer later
+
+**OpenCode has to run on its own for this.** A server that your app starts with `OpenCodeServer.StartAsync()` ends together with your app, and the work ends with it.
+
+A web request does not have to wait for a task that takes minutes. With `AllowBackgroundResponses`, the run returns as soon as OpenCode has the prompt, with a
+continuation token instead of an answer. Ask again with that token until there is none:
+
+```csharp
+#pragma warning disable MEAI001 // Microsoft marks continuation tokens as experimental.
+var response = await agent.RunAsync("Repair the discount.", session, new AgentRunOptions { AllowBackgroundResponses = true });
+
+while (response.ContinuationToken is { } token)
+{
+    // Store both as JSON. Another process can go on from here.
+    var savedSession = await agent.SerializeSessionAsync(session);
+    var savedToken = JsonSerializer.Serialize(token, AgentAbstractionsJsonUtilities.DefaultOptions);
+
+    await Task.Delay(TimeSpan.FromSeconds(10));
+    response = await agent.RunAsync(session, new AgentRunOptions { ContinuationToken = token });
+}
+#pragma warning restore MEAI001
+
+Console.WriteLine(response.Text);
+```
+
+Until the answer is complete, `response.Text` is what the agent has written so far. The usage comes with the complete answer only.
+
+- **How long asking takes:** usually a moment, about two seconds if only a shell still works, and up to 15 seconds after a restart of OpenCode.
+- **If the agent asks for a permission while nobody is there,** the question waits, without a time limit. The next call with the token passes it to
+  `OnPermissionRequest`. If nobody can decide yet, throw an exception in the callback: the call ends with that exception, and the question stays open.
+  Any exception does this, also one from a fault in your callback, so nothing is allowed or refused by accident. The same goes for forms. Questions that
+  the callback has answered before stay answered. Without a callback, the call refuses the question, so let your `Permissions` decide as much as possible.
+- **If OpenCode restarts,** a managed service goes on with the work. A question that waited is gone then, and the agent usually asks again. A plain `opencode serve`
+  does not go on, and the call fails with an `InvalidOperationException`. The files that the agent has changed stay changed, and you can continue the session.
+- **Cancelling the call does not stop the work.** To stop it, call `client.Sessions.GetSessionClient(sessionId).InterruptAsync()`.
+- **Some agents wait for the complete answer as before,** and the log says why: those with functions, hooks, model endpoints, skills, agents or MCP servers for one session,
+  and runs with functions, instructions or a response format of their own. These live in your app, and OpenCode would not reach them. A stream does not work in
+  the background either.
+- **Check whose token it is.** It contains only IDs and a time, but whoever can use it with your agent can read the answer.
 
 ## Serve several users with one agent
 
