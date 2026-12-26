@@ -78,7 +78,7 @@ public sealed class OpenCodeFixture : IAsyncInitializer, IAsyncDisposable
     internal int SilentRequests => _model.Silent;
 
     /// <summary>One more server for a test that ends it. The next one of the same name goes on with its data.</summary>
-    internal Task<OpenCodeServer> StartAnotherAsync(string name = "another") => StartAsync(Program, name, options => options);
+    internal Task<OpenCodeServer> StartAnotherAsync(string name) => StartAsync(Program, name, options => options);
 
     /// <summary>A new directory for one test.</summary>
     internal string NewDirectory() => FileSystem.Directory.CreateDirectory(FileSystem.Path.Combine(_root, "work", Guid.NewGuid().ToString("N"))).FullName;
