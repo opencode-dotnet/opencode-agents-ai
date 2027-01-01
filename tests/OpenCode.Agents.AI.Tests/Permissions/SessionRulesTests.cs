@@ -104,6 +104,7 @@ public sealed class SessionRulesTests
     [Arguments("subagent=allowhelper subagent=ask", "", "subagent=ask subagent=allowhelper read=deny", "subagent=allowhelper subagent=ask read=deny")]
     [Arguments("shell=ask", "", "read=deny shell=ask subagent=allowhelper", "read=deny shell=ask")]
     [Arguments("subagent=allowhelper subagent=ask", "", "read=deny subagent=ask subagent=allowhelper", "subagent=allowhelper read=deny subagent=ask")]
+    [Arguments("subagent=allowhelper", "", "read=deny", "read=deny")]
     public async Task A_Run_Should_Take_Back_The_Rules_For_Its_Additions_Before_The_Bridge_Releases_Them(string existing, string wanted, string meanwhile, string expected)
     {
         await using var agent = Agent(Rules(wanted), out var bridge);

@@ -54,7 +54,7 @@ internal static class SessionRules
     {
         var now = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session.Permissions ?? [];
         var during = applied.Session.Permissions ?? [];
-        PermissionRule[] left = now.Take(during.Count).SequenceEqual(during) ? [.. applied.Lasting, .. now.Skip(during.Count)] : [.. applied.Additions.Where(applied.Before.Contains), .. now.Where(rule => !applied.Additions.Contains(rule))];
+        PermissionRule[] left = now.Take(during.Count).SequenceEqual(during) ? [.. applied.Lasting, .. now.Skip(during.Count)] : [.. now.Where(rule => applied.Additions.Contains(rule) && applied.Before.Contains(rule)), .. now.Where(rule => !applied.Additions.Contains(rule))];
         if (!left.SequenceEqual(now)) { await session.UpdateAsync(new SessionUpdateRequest { Permissions = left }, cancellationToken: cancellationToken).ConfigureAwait(false); }
     }
 
