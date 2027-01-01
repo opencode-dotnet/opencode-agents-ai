@@ -5,12 +5,15 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
-## [0.1.0-preview.2] - 2026-12-27
+## [0.1.0-preview.2] - 2027-01-02
 
 Agents can hand over to each other, and an application can fetch a long answer later. No public name changed.
 
 - **If you set `AllowBackgroundResponses` already:** `0.1.0-preview.1` ignored it. Now `RunAsync` can return before the answer is
   complete. Read the continuation token, or remove the option.
+- **Known problem:** with `McpServersPerSession`, `Skills` or `Agents`, the permission rules that the agent adds for them stay in the session after the run.
+  If that session later finds another MCP server, skill or subagent of the same name, OpenCode uses it without asking, even if the user's own rule says `ask`.
+  It is the same in `0.1.0-preview.1`. The guide says [what you can do](docs/guide/permissions-and-hooks.md#permissions-that-stay-after-a-run).
 - An agent can hand over to another one in Agent Framework's handoff workflow. The reason that the model gives is part of the answer.
 - `ChatClientAgentRunOptions` gives a run functions and instructions of its own, and its `ResponseFormat` counts, too. A function
   without code ends the run, and the caller gets the call. The log names the options that have no effect. A tool that runs at

@@ -1,6 +1,6 @@
 # Functions, models and MCP servers
 
-Date: 2026-12-26
+Date: 2027-01-01
 
 ## Add your own functions and instructions
 
@@ -92,7 +92,7 @@ This needs the [bridge](permissions-and-hooks.md#load-the-bridge).
   to the constructor of `OpenCodeAgent`. If all your users may share one account, set `OAuth`, for example to
   `McpRemoteConfigOAuth.FromMcpOAuthConfig(new McpOAuthConfig())`. All sessions share an `Identity`, too. Servers without `McpServersPerSession` share a sign-in, too, if they have one.
 - **The rules stay in the session.** After the run, OpenCode uses a person's own server of the same name in that session without
-  asking, even if their rules say `ask`.
+  asking, even if their rules say `ask`. This is a known problem: [what you can do](permissions-and-hooks.md#permissions-that-stay-after-a-run).
 
 ## Answer questions and forms
 

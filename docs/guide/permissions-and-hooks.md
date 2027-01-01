@@ -1,6 +1,6 @@
 # Permissions and hooks
 
-Date: 2026-12-25
+Date: 2027-01-01
 
 `Permissions` limits what the agent may do. `OnPermissionRequest` lets your app answer when OpenCode has to ask. `Hooks` runs your code
 before and after a tool, for prompts and for requests to a model.
@@ -32,6 +32,26 @@ A rule has an `Action`, a `Resource` and an `Effect`. The last rule that matches
 - **Write the full path** of a directory outside the project. OpenCode replaces `~` only in its own configuration.
 
 OpenCode's documentation has the [complete list](https://opencode.ai/docs/permissions).
+
+## Permissions that stay after a run
+
+**This is a known problem.** With `McpServersPerSession`, `Skills` or `Agents`, the agent adds rules to the session that allow your MCP servers, skills and
+agents. These rules stay in the session after the run. If that session later finds another MCP server, skill or subagent of the same name, for example
+one that a user has added to the project, OpenCode uses it without asking, even if the user's own rule says `ask`.
+
+**Use a session only for such runs,** and start a new one for other work. If you have to continue the session, remove the rules after the run:
+
+```csharp
+using System.Linq;
+using OpenCode.Sdk.Models;
+
+var stored = client.Sessions.GetSessionClient(session.SessionId!);
+var rules = (await stored.GetAsync()).Session.Permissions ?? [];
+await stored.UpdateAsync(new SessionUpdateRequest { Permissions = rules.Where(rule => rule.Effect != PermissionEffect.Allow).ToList() });
+```
+
+This removes every rule of the session that allows something. Your next run adds yours again. It does not change the sessions of subagents that the run
+has started: they keep a copy of the rules, and the model can continue them. So a new session is the safer way.
 
 ## Answer permission requests
 
