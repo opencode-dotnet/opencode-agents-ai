@@ -103,12 +103,10 @@ public sealed class SessionRulesTests
     [Arguments("shell=ask", "subagent=allowhelper", "", "shell=ask subagent=allowhelper")]
     [Arguments("subagent=allowhelper subagent=ask", "", "subagent=ask subagent=allowhelper read=deny", "subagent=allowhelper subagent=ask read=deny")]
     [Arguments("shell=ask", "", "read=deny shell=ask subagent=allowhelper", "read=deny shell=ask")]
-    [Arguments("subagent=allowhelper subagent=ask", "", "read=deny subagent=ask subagent=allowhelper", "read=deny subagent=ask subagent=allowhelper")]
+    [Arguments("subagent=allowhelper subagent=ask", "", "read=deny subagent=ask subagent=allowhelper", "subagent=allowhelper read=deny subagent=ask")]
     public async Task A_Run_Should_Take_Back_The_Rules_For_Its_Additions_Before_The_Bridge_Releases_Them(string existing, string wanted, string meanwhile, string expected)
     {
-        var bridge = new FakeBridge();
-        _fake.Client.Rpc.Returns(bridge.Rpc);
-        _fake.Client.Plugins.Returns(bridge.Plugins);
+        await using var agent = Agent(Rules(wanted), out var bridge);
         _written.Add(existing);
         var released = "never";
         bridge.Before = (call, _) => released = call == "unregister" ? _written[^1] : released;
@@ -117,7 +115,6 @@ public sealed class SessionRulesTests
             if (meanwhile is { Length: > 0 }) { _written.Add(meanwhile); } // Another client can change the rules during the run.
             return [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()];
         });
-        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["helper"] = new() }, Permissions = Rules(wanted) });
 
         await agent.RunAsync("hello");
 
@@ -125,9 +122,47 @@ public sealed class SessionRulesTests
         await Assert.That(released).IsEqualTo(expected);
     }
 
-    private Task<AppliedRules?> ApplyAsync(string? wanted, bool withFunction = false) => SessionRules.ApplyAsync(_fake.Client, FakeOpenCode.SessionId, [],
-        wanted is null ? null : Rules(wanted), new AgentTools(withFunction ? [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => 1, "f"))] : null),
-        NullLogger.Instance, CancellationToken.None);
+    /// <summary>OpenCode can have stored the rules although its answer was lost. Only the removal itself can leave one, and the caller still gets the answer of the run.</summary>
+    [Test]
+    [Arguments("write", "shell=ask", false)]
+    [Arguments("prompt", "shell=ask", true)]
+    [Arguments("removal", "shell=ask subagent=allowhelper", true)]
+    public async Task A_Lost_Answer_Should_Not_Keep_A_Rule_Or_The_Registration(string lost, string left, bool registered)
+    {
+        await using var agent = Agent([], out var bridge);
+        _written.Add("shell=ask");
+        _fake.Session.UpdateAsync(Arg.Any<SessionUpdateRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var fails = lost == (_written.Count == 1 ? "write" : "removal");
+            if (lost != "removal" || !fails) { _written.Add(Text(call.Arg<SessionUpdateRequest>().Permissions.Value!)); }
+            return fails ? Task.FromException<SessionUpdateResponse>(new OpenCodeTransportException(lost)) : Task.FromResult(new SessionUpdateResponse { Status = 204 });
+        });
+        _fake.OnPromptAnswer();
+        if (lost == "prompt") { _fake.Session.PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<SessionPromptResponse>(new OpenCodeTransportException(lost))); }
+
+        if (lost == "removal") { await Assert.That((await agent.RunAsync("hello")).Text).IsEqualTo("original"); }
+        else { await Assert.That(() => agent.RunAsync("hello")).Throws<OpenCodeTransportException>().WithMessage(lost, StringComparison.Ordinal); }
+
+        await Assert.That(_written[^1]).IsEqualTo(left);
+        await Assert.That(bridge.Calls.Contains("unregister", StringComparer.Ordinal)).IsEqualTo(registered);
+    }
+
+    /// <summary>An agent that adds the subagent <c>helper</c>.</summary>
+    private OpenCodeAgent Agent(PermissionRule[] rules, out FakeBridge bridge)
+    {
+        bridge = new FakeBridge();
+        _fake.Client.Rpc.Returns(bridge.Rpc);
+        _fake.Client.Plugins.Returns(bridge.Plugins);
+        return new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["helper"] = new() }, Permissions = rules });
+    }
+
+    private async Task<AppliedRules?> ApplyAsync(string? wanted, bool withFunction = false)
+    {
+        var applied = await SessionRules.PlanAsync(_fake.Client, FakeOpenCode.SessionId, [], wanted is null ? null : Rules(wanted),
+            new AgentTools(withFunction ? [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => 1, "f"))] : null), NullLogger.Instance, CancellationToken.None);
+        await SessionRules.WriteAsync(_fake.Client, applied, CancellationToken.None);
+        return applied;
+    }
 
     private static string Function => AgentTools.OfferedName(FakeOpenCode.SessionId, "f");
 
