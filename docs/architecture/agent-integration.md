@@ -685,7 +685,7 @@ count. So they last only as long as the run.
 - **The order.** The run stops what still works, takes the rules back, and then lets the bridge release the names. Until then a name is taken: another
   run is refused, and the bridge denies an entry that appears with it. In the other order the rule would be there for a moment while the name is free.
 - **What the session has afterwards** are the rules that it would have without the additions. An equal rule that it had before, or that is in
-  `Permissions`, stays in its place. When another client has changed the rules during the run, only those for the additions go.
+  `Permissions`, stays in its place. Rules that another client has added during the run stay, too.
 - **Where they stay.** In the session of a run whose application crashed or lost the server: a later run cannot tell them from the user's own. And in the
   sessions that have copied them, those of subagents and forks. OpenCode copies the rules when it creates a subagent's session and never again
   (`core/src/session.ts` 351), so without its copy, a subagent that the next run continues could not use the application's skills and servers.

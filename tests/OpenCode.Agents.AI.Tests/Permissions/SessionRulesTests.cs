@@ -101,8 +101,9 @@ public sealed class SessionRulesTests
     [Arguments("", "", "", "")]
     [Arguments("subagent=allowhelper subagent=ask", "", "", "subagent=allowhelper subagent=ask")]
     [Arguments("shell=ask", "subagent=allowhelper", "", "shell=ask subagent=allowhelper")]
-    [Arguments("subagent=askhelper", "", "read=deny", "subagent=askhelper read=deny")]
-    [Arguments("", "subagent=allowhelper", "read=deny", "subagent=allowhelper read=deny")]
+    [Arguments("subagent=allowhelper subagent=ask", "", "subagent=ask subagent=allowhelper read=deny", "subagent=allowhelper subagent=ask read=deny")]
+    [Arguments("shell=ask", "", "read=deny shell=ask subagent=allowhelper", "read=deny shell=ask")]
+    [Arguments("subagent=allowhelper subagent=ask", "", "read=deny subagent=ask subagent=allowhelper", "read=deny subagent=ask subagent=allowhelper")]
     public async Task A_Run_Should_Take_Back_The_Rules_For_Its_Additions_Before_The_Bridge_Releases_Them(string existing, string wanted, string meanwhile, string expected)
     {
         var bridge = new FakeBridge();
@@ -113,7 +114,7 @@ public sealed class SessionRulesTests
         bridge.Before = (call, _) => released = call == "unregister" ? _written[^1] : released;
         _fake.OnPrompt(prompt =>
         {
-            _written.Add($"{_written[^1]} {meanwhile}".Trim()); // Another client can change the rules during the run.
+            if (meanwhile is { Length: > 0 }) { _written.Add(meanwhile); } // Another client can change the rules during the run.
             return [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()];
         });
         await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["helper"] = new() }, Permissions = Rules(wanted) });

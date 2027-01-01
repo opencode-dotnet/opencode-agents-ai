@@ -46,14 +46,15 @@ internal static class SessionRules
     }
 
     /// <summary>
-    /// Takes back the rules for the run's additions. Without them the session is as if the run had none, unless somebody has changed the rules
-    /// meanwhile: then only these rules go, and not one that the session or the application has itself.
+    /// Takes back the rules for the run's additions. The session is then as if the run had none, also with rules that somebody has added behind them.
+    /// When somebody has changed the run's own rules, only those for the additions go, and not one that the session or the application has itself.
     /// </summary>
     public static async Task WithdrawAdditionsAsync(SessionClient session, AppliedRules applied, CancellationToken cancellationToken)
     {
         var now = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session.Permissions ?? [];
-        var left = now.SequenceEqual(applied.Session.Permissions ?? []) ? applied.Lasting : [.. now.Where(rule => !applied.Additions.Contains(rule))];
-        if (!left.SequenceEqual(now)) { await session.UpdateAsync(new SessionUpdateRequest { Permissions = left.ToList() }, cancellationToken: cancellationToken).ConfigureAwait(false); }
+        var during = applied.Session.Permissions ?? [];
+        PermissionRule[] left = now.Take(during.Count).SequenceEqual(during) ? [.. applied.Lasting, .. now.Skip(during.Count)] : [.. now.Where(rule => !applied.Additions.Contains(rule))];
+        if (!left.SequenceEqual(now)) { await session.UpdateAsync(new SessionUpdateRequest { Permissions = left }, cancellationToken: cancellationToken).ConfigureAwait(false); }
     }
 
     /// <summary>Takes back the rules that only a run needed.</summary>
