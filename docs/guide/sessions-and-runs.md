@@ -1,6 +1,6 @@
 # Sessions and runs
 
-Date: 2026-12-26
+Date: 2027-01-02
 
 How to connect to a server, keep a conversation, fetch a long answer later, send files, and plan for timeouts, reconnects and costs.
 
@@ -55,8 +55,12 @@ Console.WriteLine(followUp.Text);
 Agent Framework's way to save a session works too: `SerializeSessionAsync` returns JSON that you can store, and `DeserializeSessionAsync` restores the session from it, also in another process and with a new agent.
 The JSON contains the session's ID and its `StateBag`. The conversation itself stays on the OpenCode server.
 
-**Start only one run at a time in a session.** Two runs at the same time share their functions, instructions and callbacks, and nothing refuses the
-second one: a permission request can reach the wrong callback. Wait for the first run, or give the second one its own session.
+**Only one run at a time works in a session.** Two runs at the same time would share their functions, instructions and callbacks, and a permission request could
+reach the wrong callback. So the second one fails with an `InvalidOperationException` before it sends anything. Wait for the first run, or give the second one its
+own session. A stream that you stop reading keeps its session until you dispose of it; `await foreach` does that by itself.
+
+Your app can still send a prompt while a [task in the background](#fetch-a-long-answer-later) works: it waits its turn. Runs of two `OpenCodeClient` objects or of two processes do not
+notice each other, so use one client for a session.
 
 A continued session stays where it is unless `Directory` belongs to another project: another repository, or a directory
 outside one. In the same project it does not move, even if you set another subdirectory, because the model can move its

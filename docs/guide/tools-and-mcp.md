@@ -37,8 +37,7 @@ the options instead.
 - **The prompt gets longer.** With your functions, the model gets every tool directly, including those of all MCP servers in
   OpenCode's configuration. In our measurement, the prompt of a step had about 9,000 tokens instead of 5,000, mostly cached. To keep
   OpenCode's Code Mode, in which the model writes scripts that call the tools, add a rule that allows `execute` to `Permissions`.
-- **One run at a time:** two agents that use the same session at the same time share their functions, instructions and callbacks.
-  Give each agent its own session.
+- **One run at a time:** two agents [cannot use the same session at the same time](sessions-and-runs.md#continue-a-conversation). Give each agent its own session.
 - **The session keeps the rules.** The agent adds permission rules for your functions to the OpenCode session, so they also apply
   when another client continues it.
 

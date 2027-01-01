@@ -29,6 +29,9 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     private const string InstructionsKey = "agent-framework";
     private const string DefaultDescription = "An AI agent powered by OpenCode";
 
+    /// <summary>The sessions in which a run is under way.</summary>
+    private static readonly List<(OpenCodeClient Client, AgentSession Session)> Running = [];
+
     private readonly OpenCodeClient _client;
     private readonly string? _id;
     private readonly string _name;
@@ -138,7 +141,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
             if (reasons.Length == 0)
             {
                 RunPrompt? sent = null;
-                await foreach (var update in RunTurnAsync(messages, session, new TurnSetup(_tools, settings) { OnlySends = true }, cancellationToken).ConfigureAwait(false)) { sent = (RunPrompt?)update.RawRepresentation; }
+                await foreach (var update in RunAloneAsync(messages, session, settings, onlySends: true, cancellationToken).ConfigureAwait(false)) { sent = (RunPrompt?)update.RawRepresentation; }
                 return BackgroundAnswer.SoFar(sent!, Id, []); // The setup asks for it.
             }
 
@@ -192,23 +195,44 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(messages);
         var settings = ReadOptions(options, session);
         if (settings.Fetches is not null) { throw new NotSupportedException("An OpenCode agent fetches an answer with RunAsync. A stream does not go on from a continuation token."); }
-        return settings.IsEmpty
-            ? RunTurnAsync(messages, session, new TurnSetup(_tools, settings), cancellationToken)
-            : RunWithSettingsAsync(messages, session, settings, cancellationToken);
+        return RunAloneAsync(messages, session, settings, onlySends: false, cancellationToken);
+    }
+
+    /// <summary>Two runs in one session would share its functions, instructions and callbacks. So the second one is refused before it sends anything.</summary>
+    private async IAsyncEnumerable<AgentResponseUpdate> RunAloneAsync(IEnumerable<ChatMessage> messages, AgentSession? session, RunSettings settings, bool onlySends,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        session ??= await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+        var id = (session as OpenCodeAgentSession)?.SessionId;
+        lock (Running)
+        {
+            // A new session gets its ID during the run.
+            if (Running.Exists(run => run.Client == _client && (run.Session == session || (id is not null && (run.Session as OpenCodeAgentSession)?.SessionId == id)))) { throw new InvalidOperationException($"The OpenCode session '{id ?? "(new)"}' is in use by another run of this client. Wait until that run has ended, or use another session. A stream ends when it is read to its end or disposed of."); }
+            Running.Add((_client, session));
+        }
+
+        try
+        {
+            var updates = onlySends || settings.IsEmpty ? RunTurnAsync(messages, session, new TurnSetup(_tools, settings) { OnlySends = onlySends }, cancellationToken) : RunWithSettingsAsync(messages, session, settings, cancellationToken);
+            await foreach (var update in updates.WithCancellation(cancellationToken).ConfigureAwait(false)) { yield return update; }
+        }
+        finally
+        {
+            lock (Running) { Running.Remove((_client, session)); }
+        }
     }
 
     /// <summary>
     /// A run that has more than the agent. OpenCode's API takes no form for an answer, so the model gives it by calling a function, and is asked
     /// once more when its turn ends without it.
     /// </summary>
-    private async IAsyncEnumerable<AgentResponseUpdate> RunWithSettingsAsync(IEnumerable<ChatMessage> messages, AgentSession? session, RunSettings settings,
+    private async IAsyncEnumerable<AgentResponseUpdate> RunWithSettingsAsync(IEnumerable<ChatMessage> messages, AgentSession session, RunSettings settings,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var tools = _tools.With(settings.Functions);
         var answer = settings.Format is { } format ? new StructuredAnswer(format, tools) : null;
         if (answer is not null) { tools = tools.With(answer); }
         var calls = new RunCalls(tools);
-        session ??= await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
         AgentResponseUpdate? last = null;
         try
         {
@@ -239,7 +263,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
     }
 
     private async IAsyncEnumerable<AgentResponseUpdate> RunTurnAsync(
-        IEnumerable<ChatMessage> messages, AgentSession? session, TurnSetup setup,
+        IEnumerable<ChatMessage> messages, AgentSession session, TurnSetup setup,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var activity = Activity.Current;
@@ -247,7 +271,6 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var input = messages.ToArray();
         var texts = PromptText.Of(input, Name);
         var files = PromptFiles.From(input);
-        session ??= await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
         if (session is not OpenCodeAgentSession typedSession)
         {
             throw new InvalidOperationException($"The provided session type '{session.GetType().Name}' is not compatible with this agent. Only sessions of type '{nameof(OpenCodeAgentSession)}' can be used by this agent.");

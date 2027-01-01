@@ -58,7 +58,7 @@ run it yet.
 | G | Functions, instructions and settings for one run | Works in another way | `RunOptionsServerTests`: functions, also ones that only the caller can run, and instructions. The model and its settings do not change (`RunAsync_Should_Warn_Once_About_Each_Option_Without_An_Effect`) |
 | H | A long answer in the background, with a continuation token | Works in another way | `BackgroundServerTests`: fetched by another application, with a question that waited. `CrashServerTests`: after a restart of the server. Not for a stream, and not for an agent with [something that lives in the application](agent-integration.md#an-answer-that-is-fetched-later) |
 | I | Approvals as MAF's own content, which a workflow and a user interface can show | Does not work | A callback answers while the run waits ([ADR 0002](../adr/0002-permission-requests-go-to-a-caller-callback.md)) |
-| J | Two runs in one session at the same time | Does not work | They [share the functions, instructions and callbacks](agent-integration.md#the-applications-functions). Nothing refuses the second one |
+| J | Two runs in one session at the same time | Does not work | They would [share the functions, instructions and callbacks](agent-integration.md#one-run-at-a-time-in-a-session), so the second one is refused. Runs of two clients or two processes do not notice each other |
 | K | Agent middleware | Works | Real server 2026-12-22, for both kinds of run |
 | L | Function middleware | Does not work | MAF refuses an agent without its own tool loop. Real server 2026-12-22. [Hooks](../guide/permissions-and-hooks.md) take its place |
 | M | Middleware around the model's client | Does not work | OpenCode calls the model. `OnSessionModelRequest` and `OnSessionContext` see each request |

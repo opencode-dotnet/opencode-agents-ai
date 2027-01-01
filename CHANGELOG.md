@@ -5,6 +5,8 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
+- **A change of behavior:** a second run in a session in which another run of the same client is under way now fails with an `InvalidOperationException`. Before,
+  its prompt waited and got its own answer, and it shared the functions, hooks and callbacks of the first run. Wait for the first run, or use another session.
 - The rules that allow what `McpServersPerSession`, `Skills` and `Agents` bring go out of the session when the run ends. So OpenCode asks again before it uses
   the user's own server, skill or subagent of the same name. After a crash of the application, in the sessions of subagents, and in forks,
   [they stay](docs/guide/permissions-and-hooks.md#permissions-that-stay-after-a-run).

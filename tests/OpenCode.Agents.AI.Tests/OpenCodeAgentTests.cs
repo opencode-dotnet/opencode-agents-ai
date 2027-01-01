@@ -31,6 +31,28 @@ public sealed class OpenCodeAgentTests
         await Assert.That(metadata?.ProviderName).IsEqualTo("opencode");
     }
 
+    /// <summary>A new session gets its ID during its first run, so the second run must also notice the same object.</summary>
+    [Test]
+    [Arguments(null)]
+    [Arguments(FakeOpenCode.SessionId)]
+    public async Task A_Second_Run_In_A_Session_Should_Be_Refused_Until_The_First_One_Has_Ended(string? id)
+    {
+        var fake = new FakeOpenCode();
+        await using var agent = new OpenCodeAgent(fake.Client);
+        await using var other = new OpenCodeAgent(fake.Client);
+        var session = id is null ? await agent.CreateSessionAsync() : await agent.CreateSessionAsync(id);
+        var first = agent.RunStreamingAsync("first", session).GetAsyncEnumerator();
+        await first.MoveNextAsync();
+
+        await Assert.That(() => other.RunAsync("second", session)).Throws<InvalidOperationException>().WithMessageContaining($"The OpenCode session '{FakeOpenCode.SessionId}' is in use by another run", StringComparison.Ordinal);
+        await Assert.That(async () => await other.RunAsync("second", await other.CreateSessionAsync(FakeOpenCode.SessionId))).Throws<InvalidOperationException>();
+        await fake.Session.Received(1).PromptAsync(Arg.Any<SessionPromptRequest>(), Arg.Any<OpenCodeRequestOptions>(), Arg.Any<CancellationToken>());
+
+        await first.DisposeAsync();
+        fake.Emit(TurnEvents.Connected());
+        await other.RunAsync("second", session);
+    }
+
     [Test]
     public async Task DisposeAsync_Should_Dispose_The_Client_Only_When_Owned()
     {
