@@ -12,7 +12,7 @@ as GitHub Issues in this repository, on the family's
 
 **`0.1.0-preview.1`, the first package, is on [NuGet.org](https://www.nuget.org/packages/OpenCodeDotNet.Agents.AI).**
 
-`OpenCodeAgent` supports regular and streaming runs, answers as an object of a type, session reuse, permission callbacks, hooks before
+`OpenCodeAgent` supports regular and streaming runs, answers as an object of a type, handing over to another agent, answers that the application fetches later, session reuse, permission callbacks, hooks before
 and after a tool, for a permission, a prompt, each step and each request to a model, the application's own model endpoint,
 skills, agents and MCP servers for one session, reconnect recovery and activity tags. The [README](../README.md) and its guides cover usage and limits.
 

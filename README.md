@@ -44,7 +44,7 @@ provider once: run `opencode`, enter `/connect`, sign in, and close it again.
 In a console app for .NET 10 or later, add the package:
 
 ```bash
-dotnet add package OpenCodeDotNet.Agents.AI --version 0.1.0-preview.1
+dotnet add package OpenCodeDotNet.Agents.AI --version 0.1.0-preview.2
 ```
 
 The package is `OpenCodeDotNet.Agents.AI`. The namespace is `OpenCode.Agents.AI`.
