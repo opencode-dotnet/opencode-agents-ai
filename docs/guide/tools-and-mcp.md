@@ -1,6 +1,6 @@
 # Functions, models and MCP servers
 
-Date: 2027-01-01
+Date: 2027-01-02
 
 ## Add your own functions and instructions
 
@@ -32,7 +32,7 @@ the options instead.
   agent refuses that tool wherever it would ask your callback or a hook, and logs a warning. If you only set `OnToolExecuteAfter`,
   that tool still runs, but the model does not get its result.
 - **What the model gets:** text, JSON and images. If a function throws, the model gets a general error message and your logger gets
-  the exception. Pass an `ILoggerFactory` to the `OpenCodeAgent` constructor to see it.
+  the exception. Pass an `ILoggerFactory` to `AsAIAgent` or to the `OpenCodeAgent` constructor to see it.
 - **Who can call it:** only the run's session and its subagents, and only during the run. OpenCode gives a function ten minutes.
 - **The prompt gets longer.** With your functions, the model gets every tool directly, including those of all MCP servers in
   OpenCode's configuration. In our measurement, the prompt of a step had about 9,000 tokens instead of 5,000, mostly cached. To keep
@@ -89,7 +89,7 @@ This needs the [bridge](permissions-and-hooks.md#load-the-bridge).
   instructions. If nobody else may have access to any of this, give the agent its own OpenCode server.
 - **Put the token of each user into `Headers`.** OpenCode stores a sign-in for the name and the address of a server, not for a user, so the next session with both would work with the same account. The agent
   therefore switches OpenCode's sign-in off for these servers. If a server refuses the requests when a run starts, the run continues without its tools and logs a warning; if it begins to refuse later, there is none. To see the log, pass an `ILoggerFactory`
-  to the constructor of `OpenCodeAgent`. If all your users may share one account, set `OAuth`, for example to
+  to `AsAIAgent` or to the constructor of `OpenCodeAgent`. If all your users may share one account, set `OAuth`, for example to
   `McpRemoteConfigOAuth.FromMcpOAuthConfig(new McpOAuthConfig())`. All sessions share an `Identity`, too. Servers without `McpServersPerSession` share a sign-in, too, if they have one.
 - **The rules stay in the session.** After the run, OpenCode uses a person's own server of the same name in that session without
   asking, even if their rules say `ask`. This is a known problem: [what you can do](permissions-and-hooks.md#permissions-that-stay-after-a-run).
