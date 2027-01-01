@@ -1,6 +1,6 @@
 # Platform and Packaging Architecture
 
-Date: 2026-12-26
+Date: 2027-01-02
 
 Canonical current rules for product identity, projects, the build toolchain, dependencies,
 versioning, NuGet packaging, and licensing. The agent boundary lives in `agent-integration.md`.

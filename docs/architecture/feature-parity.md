@@ -1,6 +1,6 @@
 # Feature Parity
 
-Date: 2026-12-26
+Date: 2027-01-02
 
 The definition of done for this package (`../VISION.md`), in two lists. The first one is the floor: what
 Microsoft's Copilot provider (`Microsoft.Agents.AI.Copilot`, MAF 1.29.0) offers, and the proof that this
