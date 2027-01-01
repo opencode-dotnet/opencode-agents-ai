@@ -280,7 +280,7 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         var promptId = $"msg_{Guid.NewGuid():N}";
         var hooks = await OrRulesAsBeforeAsync(applied, () => HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsRunFunction(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld"), answerRequest is null ? null : (promptId, answerRequest)), additions, pump.Fail, _logger, cancellationToken)).ConfigureAwait(false);
         await using var hooksLifetime = hooks.ConfigureAwait(false);
-        if (applied is { IsTemporary: true }) { hooks.BeforeRelease = () => WithdrawAdditionsAsync(applied); }
+        if (applied is { Additions.Count: > 0 }) { hooks.BeforeRelease = () => WithdrawAdditionsAsync(applied); }
         var prompt = await SendAsync(sessionId, applied, hooks, new SessionPromptRequest
         {
             Id = promptId,
