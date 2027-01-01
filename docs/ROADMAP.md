@@ -1,6 +1,6 @@
 # Roadmap
 
-Date: 2026-12-26
+Date: 2027-01-02
 
 Operational state: what exists today, what is queued next, what is still open, and what is known to
 be incomplete. This file is a summary and shrinks as work lands. `../AGENTS.md` routes to the
@@ -10,7 +10,7 @@ as GitHub Issues in this repository, on the family's
 
 ## Status
 
-**`0.1.0-preview.1`, the first package, is on [NuGet.org](https://www.nuget.org/packages/OpenCodeDotNet.Agents.AI).**
+**`0.1.0-preview.2`, the second preview, is on [NuGet.org](https://www.nuget.org/packages/OpenCodeDotNet.Agents.AI).**
 
 `OpenCodeAgent` supports regular and streaming runs, answers as an object of a type, handing over to another agent, answers that the application fetches later, session reuse, permission callbacks, hooks before
 and after a tool, for a permission, a prompt, each step and each request to a model, the application's own model endpoint,
