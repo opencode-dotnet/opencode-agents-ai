@@ -119,6 +119,12 @@ internal sealed class HookConnection : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// What has to go while the bridge still has the names of what it added, and refuses them to everybody else: the rules that allow these names.
+    /// Afterwards they would hold for somebody else's server, skill or agent of the same name.
+    /// </summary>
+    public Func<Task> BeforeRelease { get; set; } = () => Task.CompletedTask;
+
     /// <summary>The run could not stop its work on the server. Its tools are refused after the run, too.</summary>
     public void RefuseFromNowOn() => _refuse = true;
 
@@ -128,6 +134,8 @@ internal sealed class HookConnection : IAsyncDisposable
         {
             if (!IsOpen) { return; }
             await CancelCallbacksAsync().ConfigureAwait(false);
+            // Before the open call ends: without one, the bridge releases everything by itself after ten seconds.
+            await BeforeRelease().ConfigureAwait(false);
             await _lifetime.CancelOnWorkerAsync().ConfigureAwait(false);
             await _pumpEnded.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             await Task.WhenAll(_answering.Values).ConfigureAwait(false);

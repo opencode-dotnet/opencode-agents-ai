@@ -1,6 +1,6 @@
 # Your own models, skills and agents
 
-Date: 2027-01-01
+Date: 2027-01-02
 
 Your app can bring its own model endpoint, skills and agents to a session. OpenCode's configuration does not need to know them. All of this
 needs the [bridge](permissions-and-hooks.md#load-the-bridge).
@@ -98,9 +98,7 @@ var lead = client.AsAIAgent(new OpenCodeAgentOptions
 - **`Agents`** are available to the model as subagents if their `Mode` is `Subagent` or `All`. To use one for the whole session, name it in `Agent`. The
   permission rules in OpenCode's configuration apply to them too, and their own rules come after those.
 - **Only your session uses them,** with its subagents, and only during a run. The model of another session cannot use them. It only learns about them if that
-  session has its own rule that allows everything, is a fork of yours, or belongs to an earlier run that had a skill or an agent with the same ID.
-- **The rules stay in the session.** After the run, OpenCode uses a person's own skill or subagent of the same ID in that session without
-  asking, even if their rules say `ask`. This is a known problem: [what you can do](permissions-and-hooks.md#permissions-that-stay-after-a-run).
+  session has its own rule that allows everything, is a fork of yours, or still has [the rules of an earlier run](permissions-and-hooks.md#permissions-that-stay-after-a-run) for the same ID.
 - **Other people can see them.** During the run, OpenCode's lists and API show their complete definitions to everybody who works in the same directory, and
   a person can select one. A model that knows an agent's name can start a new session with it (`opencode_session_create`). Do not put a secret into
   `System` or a skill. New sessions of other people start with the same agent as before, if there is one to start with and `default_agent` in OpenCode's

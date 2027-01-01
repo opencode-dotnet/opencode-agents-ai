@@ -10,28 +10,50 @@ namespace OpenCode.Agents.AI.Permissions;
 internal static class SessionRules
 {
     /// <summary>Returns the rules that count for the run and those of before, or null when the application asks for none.</summary>
-    public static async Task<AppliedRules?> ApplyAsync(OpenCodeClient client, string sessionId, IReadOnlyList<PermissionRule>? wanted,
+    /// <param name="client">The client of the run.</param>
+    /// <param name="sessionId">The run's session.</param>
+    /// <param name="additions">What only the run needs, for the servers, skills and agents that the bridge adds.</param>
+    /// <param name="wanted">The application's own rules. They come after <paramref name="additions"/>, so they win.</param>
+    /// <param name="tools">The application's functions.</param>
+    /// <param name="logger">Gets a rule that lets a function run without its approval.</param>
+    /// <param name="cancellationToken">The run's token.</param>
+    public static async Task<AppliedRules?> ApplyAsync(OpenCodeClient client, string sessionId, IReadOnlyList<PermissionRule> additions, IReadOnlyList<PermissionRule>? wanted,
         AgentTools tools, ILogger logger, CancellationToken cancellationToken)
     {
-        if (wanted is not { Count: > 0 } && tools.Functions.Count == 0) { return null; }
+        var own = wanted ?? [];
+        if (additions.Count + own.Count + tools.Functions.Count == 0) { return null; }
         var session = client.Sessions.GetSessionClient(sessionId);
         var info = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session;
         var existing = info.Permissions ?? [];
-        var merged = wanted is { Count: > 0 } ? Merge(existing, wanted, sessionId, tools) : existing;
-        var rules = tools.CompleteRules(sessionId, merged, logger);
-        if (tools.Agent?.CompleteRules(sessionId, merged, NullLogger.Instance) is { } forAgent)
+        PermissionRule[] all = [.. additions, .. own];
+        var rules = Complete(all, logger);
+        if (tools.Agent?.CompleteRules(sessionId, With(all), NullLogger.Instance) is { } forAgent)
         {
             // A second turn of the run finds the rules of the first one in the session. A crash can have left the one of such a function, too.
             tools.RunRules = [.. tools.RunRules, .. rules.Where(rule => !forAgent.Contains(rule) || (rule.Effect == PermissionEffect.Allow && tools.IsRunFunction(sessionId, rule.Action)))];
         }
 
-        if (wanted is { Count: > 0 }) { rules = WithoutRepetition(rules); }
         if (!rules.SequenceEqual(existing))
         {
             await session.UpdateAsync(new SessionUpdateRequest { Permissions = rules }, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        return new AppliedRules(info with { Permissions = rules }, existing);
+        return new AppliedRules(info with { Permissions = rules }, existing, additions.Count == 0 ? rules : Complete(own, NullLogger.Instance));
+
+        // Without rules to add, the session's own stay exactly as they are.
+        IReadOnlyList<PermissionRule> With(IReadOnlyList<PermissionRule> added) => added.Count == 0 ? existing : Merge(existing, added, sessionId, tools);
+        List<PermissionRule> Complete(IReadOnlyList<PermissionRule> added, ILogger log) => tools.CompleteRules(sessionId, With(added), log) is var complete && added.Count == 0 ? complete : WithoutRepetition(complete);
+    }
+
+    /// <summary>
+    /// Takes back the rules for the run's additions. Without them the session is as if the run had none, unless somebody has changed the rules
+    /// meanwhile: then only these rules go, and not one that the session or the application has itself.
+    /// </summary>
+    public static async Task WithdrawAdditionsAsync(SessionClient session, AppliedRules applied, CancellationToken cancellationToken)
+    {
+        var now = (await session.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Session.Permissions ?? [];
+        var left = now.SequenceEqual(applied.Session.Permissions ?? []) ? applied.Lasting : [.. now.Where(rule => !applied.Additions.Contains(rule))];
+        if (!left.SequenceEqual(now)) { await session.UpdateAsync(new SessionUpdateRequest { Permissions = left.ToList() }, cancellationToken: cancellationToken).ConfigureAwait(false); }
     }
 
     /// <summary>Takes back the rules that only a run needed.</summary>

@@ -96,7 +96,35 @@ public sealed class SessionRulesTests
         await Assert.That(_written[^1]).IsEqualTo("app=ask shell=deny");
     }
 
-    private Task<AppliedRules?> ApplyAsync(string? wanted, bool withFunction = false) => SessionRules.ApplyAsync(_fake.Client, FakeOpenCode.SessionId,
+    /// <summary>The bridge still has the agent's name when its rule goes: afterwards the rule would hold for somebody else's agent.</summary>
+    [Test]
+    [Arguments("", "", "", "")]
+    [Arguments("subagent=allowhelper subagent=ask", "", "", "subagent=allowhelper subagent=ask")]
+    [Arguments("shell=ask", "subagent=allowhelper", "", "shell=ask subagent=allowhelper")]
+    [Arguments("subagent=askhelper", "", "read=deny", "subagent=askhelper read=deny")]
+    [Arguments("", "subagent=allowhelper", "read=deny", "subagent=allowhelper read=deny")]
+    public async Task A_Run_Should_Take_Back_The_Rules_For_Its_Additions_Before_The_Bridge_Releases_Them(string existing, string wanted, string meanwhile, string expected)
+    {
+        var bridge = new FakeBridge();
+        _fake.Client.Rpc.Returns(bridge.Rpc);
+        _fake.Client.Plugins.Returns(bridge.Plugins);
+        _written.Add(existing);
+        var released = "never";
+        bridge.Before = (call, _) => released = call == "unregister" ? _written[^1] : released;
+        _fake.OnPrompt(prompt =>
+        {
+            _written.Add($"{_written[^1]} {meanwhile}".Trim()); // Another client can change the rules during the run.
+            return [TurnEvents.Delivered(prompt.Id.Value!), TurnEvents.Succeeded()];
+        });
+        await using var agent = new OpenCodeAgent(_fake.Client, new OpenCodeAgentOptions { Agents = new Dictionary<string, ConfigAgent>(StringComparer.Ordinal) { ["helper"] = new() }, Permissions = Rules(wanted) });
+
+        await agent.RunAsync("hello");
+
+        await Assert.That(_written.Any(rules => rules.Contains("subagent=allowhelper", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(released).IsEqualTo(expected);
+    }
+
+    private Task<AppliedRules?> ApplyAsync(string? wanted, bool withFunction = false) => SessionRules.ApplyAsync(_fake.Client, FakeOpenCode.SessionId, [],
         wanted is null ? null : Rules(wanted), new AgentTools(withFunction ? [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => 1, "f"))] : null),
         NullLogger.Instance, CancellationToken.None);
 
@@ -106,10 +134,10 @@ public sealed class SessionRulesTests
     private static string Text(IEnumerable<PermissionRule> rules) => string.Join(' ', rules.Select(rule =>
         $"{(rule.Action == Function ? "app" : rule.Action)}={rule.Effect}{(rule.Resource == "*" ? "" : rule.Resource)}"));
 
-    private static PermissionRule[] Rules(string text) => [.. text.Split(' ').Where(item => item.Length != 0).Select(item => item.Split('=')).Select(part => new PermissionRule
+    private static PermissionRule[] Rules(string? text) => [.. (text ?? "").Split(' ').Where(item => item.Length != 0).Select(item => item.Split('=')).Select(part =>
     {
-        Action = part[0] == "app" ? Function : part[0],
-        Resource = part[1][^1] == '?' ? "?" : "*",
-        Effect = part[1].TrimEnd('?') switch { "allow" => PermissionEffect.Allow, "ask" => PermissionEffect.Ask, _ => PermissionEffect.Deny },
+        var effect = new[] { PermissionEffect.Allow, PermissionEffect.Ask, PermissionEffect.Deny }.Single(known => part[1].StartsWith($"{known}", StringComparison.Ordinal));
+        var resource = part[1][$"{effect}".Length..];
+        return new PermissionRule { Action = part[0] == "app" ? Function : part[0], Resource = resource.Length == 0 ? "*" : resource, Effect = effect };
     })];
 }

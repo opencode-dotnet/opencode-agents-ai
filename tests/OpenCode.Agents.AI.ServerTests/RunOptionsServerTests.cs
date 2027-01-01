@@ -66,10 +66,13 @@ public sealed class RunOptionsServerTests(OpenCodeFixture fixture)
         using var client = fixture.Server.CreateClient();
         var mark = Guid.NewGuid().ToString("N");
         PermissionRule[] rules = [.. deniesAll ? [DenyAll] : Array.Empty<PermissionRule>(), new PermissionRule { Action = "*_get_stock", Resource = "*", Effect = PermissionEffect.Allow }];
+        var skills = fixture.NewDirectory();
+        await OpenCodeFixture.WriteAsync(skills, "guide/SKILL.md", "---\ndescription: guide\n---\n");
         await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks: null, more: options =>
         {
             options.Instructions = own;
             options.Permissions = rules;
+            options.Skills = [skills];
         });
         var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
         var place = AIFunctionFactory.Create((string city) => 0, "get_place").AsDeclarationOnly();
@@ -90,22 +93,24 @@ public sealed class RunOptionsServerTests(OpenCodeFixture fixture)
         await Assert.That(fixture.ModelRequests.Any(request => request.Contains($"[Result of {call.CallId}] NORTH {mark}", StringComparison.Ordinal))).IsTrue();
     }
 
-    /// <summary>The model forgets the answer, so the run has a second turn, which finds the rules of the first one in the session.</summary>
+    /// <summary>The model forgets the answer, so the run has a second turn, which finds the rules of the first one in the session, and adds the skill again.</summary>
     [Test]
     public async Task A_Run_With_A_Second_Turn_Should_Take_All_Its_Rules_Back()
     {
         using var client = fixture.Server.CreateClient();
-        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks: null, more: options => options.Permissions = null);
+        var skills = fixture.NewDirectory();
+        await OpenCodeFixture.WriteAsync(skills, "guide/SKILL.md", "---\ndescription: guide\n---\n");
+        await using var agent = OpenCodeFixture.Agent(client, fixture.NewDirectory(), hooks: null, more: options => (options.Permissions, options.Skills) = (null, [skills]));
         var session = (OpenCodeAgentSession)await agent.CreateSessionAsync();
         await agent.RunAsync("Hello", session);
-        var before = await RulesAsync();
+        await Assert.That(await RulesAsync()).IsEmpty();
         var options = Options("ONCE", new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => 7, "get_stock")));
         options.ResponseFormat = ChatResponseFormat.ForJsonSchema<Verdict>();
 
         var response = await agent.RunAsync(Script.Of([], [new Step("structured_output", new { good = true })]), session, options);
 
         await Assert.That(response.Text).IsEqualTo("""{"good":true}""");
-        await Assert.That(await RulesAsync()).IsEquivalentTo(before);
+        await Assert.That(await RulesAsync()).IsEmpty();
 
         async Task<IReadOnlyList<PermissionRule>> RulesAsync() => (await client.Sessions.GetSessionClient(session.SessionId!).GetAsync()).Session.Permissions ?? []; // It has run.
     }
