@@ -5,6 +5,9 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
+- `AsAIAgent` takes an `ILoggerFactory`, so an agent that is made this way can log its warnings. An application that was compiled against an older version has to be
+  compiled again.
+
 ## [0.1.0-preview.2] - 2027-01-02
 
 Agents can hand over to each other, and an application can fetch a long answer later. No public name changed.

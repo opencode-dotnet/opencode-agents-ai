@@ -104,7 +104,7 @@ closing it would take. None is known today.
   are owned by `agent-integration.md`. `Microsoft.Agents.AI` has `ChatClientAgentRunOptions`, in which the framework gives
   an agent the functions for a handover. An application with one of the framework's workflows has that package already. For
   one without, it is about 4 MB more on .NET 10, and other packages, among them a tokenizer and Protobuf.
-- `Microsoft.Extensions.Logging.Abstractions` serves the constructors' `ILoggerFactory`, as in
+- `Microsoft.Extensions.Logging.Abstractions` serves the `ILoggerFactory` of the constructors and of `AsAIAgent`, as in
   Microsoft's Copilot provider.
 - Two npm packages serve the checks, each pinned exactly with its own `bun.lock`: the clone detector in
   `tools/jscpd/package.json`, and the OpenCode executables of the server tests and the package consumers in `tools/opencode/package.json`.
