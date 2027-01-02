@@ -44,8 +44,7 @@ Microsoft's provider sends, and it leaves the others out without an error. This 
 
 ## What a user of the framework expects
 
-The agent itself is in the first list. This one has what an application builds with it. "Not tried" stands where nobody has
-run it yet.
+The agent itself is in the first list. This one has what an application builds with it. Tries without a real model used a scripted one.
 
 | | Expectation | State | Proof, or what happens instead |
 |---|---|---|---|
@@ -67,11 +66,14 @@ run it yet.
 | P | Telemetry with `UseOpenTelemetry` | Works | `OpenCodeAgentTelemetryTests`, `WorkflowServerTests`: one trace for a workflow, and for each agent a span with session, model and cost |
 | Q | `GetService` | Works in another way | It gives the agent and its metadata (`GetService_Should_Return_Provider_Metadata_Named_Opencode`), not the `OpenCodeClient` |
 | R | This agent as a function of another one, and the other way round, with `AsAIFunction` | Works | `WorkflowServerTests`: called by another OpenCode agent. Real server 2026-12-25: also by the application |
-| S | Context providers with `UseAIContextProviders` | Not tried | |
-| T | Dependency injection, MAF's hosting, DevUI, A2A and AG-UI | Not tried | |
-| U | Evaluation with `EvaluateAsync` | Not tried | |
+| S | Context providers with `UseAIContextProviders` | Works in another way | Tried 2027-01-02 on OpenCode 2.6.7 with `Microsoft.Agents.AI` 1.29.0, in a run and in a stream. The provider sees the whole answer with its tool calls, and its state is stored with the session. What it adds becomes part of the prompt, so it stays in the conversation in OpenCode, once for each run |
+| T | Dependency injection and MAF's hosting | Works | Tried 2027-01-02 on OpenCode 2.6.7 with `Microsoft.Agents.AI.Hosting` 1.29.0-preview.261207.1: `AddAIAgent`, and a session store that goes on with the conversation. Of two requests at once in one stored conversation, the second one is refused (row J), and the next one works |
+| U | Evaluation with `EvaluateAsync` | Works | Tried 2027-01-02 on OpenCode 2.6.7 with `Microsoft.Agents.AI` 1.29.0 and its `LocalEvaluator`: checks of the text, of the tool calls by the names of the application, and of their arguments. Not tried with a model as the judge |
 | V | Declarative agents and workflows | Does not work | MAF needs a factory for each kind of agent, and this package has none |
 | W | One agent for many users at the same time | Works | `SessionServerTests`: functions and permission requests reach their own user. In one directory, the bridge hides the functions of the others (`McpServerTests`) |
+| X | The agent as an A2A server | Works in another way | Tried 2027-01-02 on OpenCode 2.6.7 with `Microsoft.Agents.AI.Hosting.A2A.AspNetCore` 1.29.0-preview.261207.1 and the framework's own client: an answer, a conversation that goes on, and an error. The package returns each answer as one message, also to a client that streams or wants to fetch it later. Its mode with tasks is not public |
+| Y | The agent behind AG-UI | Works | Tried 2027-01-02 on OpenCode 2.6.7 with `Microsoft.Agents.AI.Hosting.AGUI.AspNetCore` 1.29.0-preview.261207.1: text, tool calls with their results, the end and an error come in the right order. A client sends the whole conversation each time. With a session store the model reads the earlier messages again in each turn, and so it does with an agent of the framework. Without one, each message starts a new session in OpenCode |
+| Z | DevUI | Works | Tried 2027-01-02 on OpenCode 2.6.7 with `Microsoft.Agents.AI.DevUI` 1.29.0-preview.261207.1, through the addresses that its page calls: it finds the agent, and an answer comes with its tool calls. With a session store the conversation stays in one session, without one each message starts a new one. The page itself was not used in a browser |
 
 ## Rules
 
