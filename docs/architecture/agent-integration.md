@@ -55,6 +55,18 @@ A run sends one prompt and returns every answer that the prompt leads to.
 6. When nothing of the run is left, the run reads the stored messages once and adds what the live
    events missed.
 
+### One run at a time in a session
+
+OpenCode takes a second prompt for a busy session and answers it later. Two runs would do more than wait: the functions, the instructions, the rules
+and the hooks belong to the session, so each run would get those of the other. So a run is refused while another one of the same client is under way in the session, also
+when its session object is another one with the same ID. That holds from before its first request until it has taken back what it added.
+
+- A run with `AllowBackgroundResponses` ends when OpenCode has the prompt. So the next prompt can wait behind its work, and fetching the answer is never refused.
+- The list belongs to the `OpenCodeClient`. Only the server could know of the runs of two clients or two processes.
+- A session that another client of OpenCode keeps busy is not refused. The prompt waits.
+
+### What a run returns
+
 Every update keeps its event or stored item as `RawRepresentation`, and every turn keeps its own
 message IDs. The text of a subagent's session is not part of the response.
 
