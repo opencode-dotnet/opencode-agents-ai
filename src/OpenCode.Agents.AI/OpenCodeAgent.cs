@@ -273,13 +273,14 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         if (setup.Settings.InstructionsAfter(_options.Instructions, sessionId) is { Length: > 0 } instructions) { await SetInstructionsAsync(sessionId, instructions, cancellationToken).ConfigureAwait(false); }
         await McpServerSetup.AddAsync(_client, sessionId, _options.McpServersPerSession ? null : _options.McpServers, _logger, cancellationToken).ConfigureAwait(false);
         var additions = await BridgeAdditions.FromAsync(_options, cancellationToken).ConfigureAwait(false);
-        var applied = await SessionRules.ApplyAsync(_client, sessionId, [.. additions.AllowForSession(), .. _options.Permissions ?? []], functions, _logger, cancellationToken).ConfigureAwait(false);
-        var tools = await OrRulesAsBeforeAsync(applied, () => ToolConnection.OpenAsync(_client, functions, sessionId, applied?.Session, ConnectTools, PreviousRunLimit, _logger, cancellationToken)).ConfigureAwait(false);
+        var applied = await SessionRules.PlanAsync(_client, sessionId, [.. additions.AllowForSession()], _options.Permissions, functions, _logger, cancellationToken).ConfigureAwait(false);
+        var tools = await OrRulesAsBeforeAsync(applied, () => OpenToolsAsync(sessionId, applied, functions, cancellationToken)).ConfigureAwait(false);
         await using var toolsLifetime = tools.ConfigureAwait(false);
         var answerRequest = functions.Answer?.Request(sessionId, AgentTools.UsesCodeMode(applied?.Session.Permissions ?? []), setup.Again);
         var promptId = $"msg_{Guid.NewGuid():N}";
         var hooks = await OrRulesAsBeforeAsync(applied, () => HookConnection.OpenAsync(new BridgeSetup(_client, _options.InstallBridge, BridgeSetup.LoadLimit), sessionId, new HookCallbacks(_options.Hooks ?? new OpenCodeHooks(), _options.Providers ?? new Dictionary<string, OpenCodeProvider>(StringComparer.Ordinal), name => functions.NameToDecideBy(sessionId, name, _logger), name => functions.ModelName(sessionId, name), name => functions.IsRunFunction(sessionId, name), (name, failed) => functions.NameToDecideBy(sessionId, name, _logger, failed ? "failed, and its error is withheld" : "has run, but its result is withheld"), answerRequest is null ? null : (promptId, answerRequest)), additions, pump.Fail, _logger, cancellationToken)).ConfigureAwait(false);
         await using var hooksLifetime = hooks.ConfigureAwait(false);
+        if (applied is { Additions.Count: > 0 }) { hooks.BeforeRelease = () => WithdrawAdditionsAsync(applied); }
         var prompt = await SendAsync(sessionId, applied, hooks, new SessionPromptRequest
         {
             Id = promptId,
@@ -342,6 +343,25 @@ public sealed class OpenCodeAgent : AIAgent, IAsyncDisposable
         catch (Exception error) when (error is OpenCodeException or OperationCanceledException)
         {
             _logger.InstructionsLeft(error, sessionId);
+        }
+    }
+
+    private async Task<ToolConnection> OpenToolsAsync(string sessionId, AppliedRules? applied, AgentTools functions, CancellationToken cancellationToken)
+    {
+        await SessionRules.WriteAsync(_client, applied, cancellationToken).ConfigureAwait(false);
+        return await ToolConnection.OpenAsync(_client, functions, sessionId, applied?.Session, ConnectTools, PreviousRunLimit, _logger, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task WithdrawAdditionsAsync(AppliedRules applied)
+    {
+        using var limit = new CancellationTokenSource(StopLimit);
+        try
+        {
+            await SessionRules.WithdrawAdditionsAsync(_client.Sessions.GetSessionClient(applied.Session.Id), applied, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is OpenCodeException or OperationCanceledException or ObjectDisposedException)
+        {
+            _logger.RunRuleLeft(error, applied.Session.Id, string.Join(", ", applied.Additions.Select(rule => $"{rule.Action} {rule.Resource}")));
         }
     }
 

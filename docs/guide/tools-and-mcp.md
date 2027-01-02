@@ -85,14 +85,12 @@ This needs the [bridge](permissions-and-hooks.md#load-the-bridge).
 - **OpenCode does not ask before such a server is used,** even if your own configuration says that it should. If you want to be
   asked, add a rule with `PermissionEffect.Ask` to `Permissions`, as in the example above.
 - **What others can still do during the run:** everybody in the directory can start the server's prompts, which are commands in
-  OpenCode, and attach its skills to a prompt. A session from an earlier run with a server of the same name also gets the new server's
-  instructions. If nobody else may have access to any of this, give the agent its own OpenCode server.
+  OpenCode, and attach its skills to a prompt. A session in which [the rules of an earlier run have stayed](permissions-and-hooks.md#permissions-that-stay-after-a-run) also gets the
+  instructions of a new server with the same name. If nobody else may have access to any of this, give the agent its own OpenCode server.
 - **Put the token of each user into `Headers`.** OpenCode stores a sign-in for the name and the address of a server, not for a user, so the next session with both would work with the same account. The agent
   therefore switches OpenCode's sign-in off for these servers. If a server refuses the requests when a run starts, the run continues without its tools and logs a warning; if it begins to refuse later, there is none. To see the log, pass an `ILoggerFactory`
   to `AsAIAgent` or to the constructor of `OpenCodeAgent`. If all your users may share one account, set `OAuth`, for example to
   `McpRemoteConfigOAuth.FromMcpOAuthConfig(new McpOAuthConfig())`. All sessions share an `Identity`, too. Servers without `McpServersPerSession` share a sign-in, too, if they have one.
-- **The rules stay in the session.** After the run, OpenCode uses a person's own server of the same name in that session without
-  asking, even if their rules say `ask`. This is a known problem: [what you can do](permissions-and-hooks.md#permissions-that-stay-after-a-run).
 
 ## Answer questions and forms
 

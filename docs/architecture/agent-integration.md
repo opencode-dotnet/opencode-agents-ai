@@ -1,6 +1,6 @@
 # Agent Integration Architecture
 
-Date: 2026-12-26
+Date: 2027-01-02
 
 How `OpenCodeAgent` meets the features in `feature-parity.md`: what a run sends to OpenCode, when it
 ends, and what the caller gets. Projects, packages and dependencies live in
@@ -603,9 +603,9 @@ OpenCode has one list of skills and one of agents for a directory. So the bridge
 
 - **Rules.** Every agent of the directory gets a rule that denies the application's skills and subagents, and the
   run's session gets one that allows them. A subagent has the rules of its session too. OpenCode leaves a denied skill
-  out of the list that the model reads, and refuses a call by name. As all rules of the package, the session's stay in
-  it. So the model of another session can get to know them while the run lasts, but not use them, when that session has a rule of its own to allow
-  everything, is a fork of the run's session, or belongs to an earlier run that had one of the same ID. The bridge refuses each use by a session that does
+  out of the list that the model reads, and refuses a call by name. The session's rule goes
+  [when the run ends](#the-rules-for-what-a-run-adds). The model of another session can get to know them while the run lasts, but not use them, when that session has a rule of its own to allow
+  everything, is a fork of the run's session, or still has the rule of an earlier run for the same ID. The bridge refuses each use by a session that does
   not belong to the run. It looks at the session only when an action names something that a run has added; without that it answers at once.
 - **The list of subagents.** OpenCode writes the subagents into the description of its tool `subagent`, and looks only at
   the agent's rules for that. So the bridge adds the lines for the run's session itself, in OpenCode's own form: no
@@ -630,7 +630,7 @@ What an application can expect of them:
   the same one, on every system.
 - **A taken ID.** When the directory has a skill or an agent of that ID, the run fails before the prompt and names it. The
   session then has the rules of before the run, because the application's would open the other one. The
-  same holds for one that the policy forbids. When only the answer to the prompt is lost, the run's rules stay: OpenCode can have the prompt, and its
+  same holds for one that the policy forbids. When only the answer to the prompt is lost, the application's own rules stay: OpenCode can have the prompt, and its
   turn must not go on without them. The bridge asks again before each step, and compares what OpenCode has with
   what it has added. So when somebody adds a skill or an agent of that ID during the run, theirs counts from then on, and
   the run fails. Two runs in one directory can use the same ID at the same time only
@@ -663,8 +663,7 @@ names and descriptions of their tools and the instructions of the servers, but n
   before the server starts and go after it has ended, also after a crash of the application.
 - **The user's rules.** The rules that allow a server are the session's, which come after those of the agent. So OpenCode does not ask before a tool of
   the server runs, a resource is read or a skill is loaded, also when its configuration says `ask` for everything. The application's own `Permissions` come
-  later still: with `Ask` for `shop_*`, OpenCode asks again before each tool of `shop` (tried on 2.6.7). The rules stay in the session after the run, also when it has failed because the name was
-  taken. So in that session OpenCode does not ask before it uses the user's own server of that name either.
+  later still: with `Ask` for `shop_*`, OpenCode asks again before each tool of `shop` (tried on 2.6.7).
 - **A sign-in.** OpenCode registers a remote server for OAuth unless it says `oauth: false`, and keeps the token in the server's store, under the name and the address
   (`core/src/mcp/index.ts` 594–615). The next server with both uses it, also in the run of another user (tried on 2.6.7). So the run sends `oauth: false` when the application sets
   neither `OAuth` nor `Identity`. Then nothing is stored and nothing stored is used, and a server that answers 401 gives a warning. With `OAuth`, all sessions share the account.
@@ -677,6 +676,22 @@ names and descriptions of their tools and the instructions of the servers, but n
   Until then the bridge refuses each use, also by a script that goes on: it looks each time whether OpenCode still has what the run has added. Only a call that OpenCode sends in the moment after that look reaches the other server. The same look holds for skills and agents (tried on 2.6.7).
 - **When OpenCode loads its plugins again** during a run, the server ends and starts anew with the run's next step. OpenCode has read the list of
   tools before that, so in this one step the model does not have the server's tools: a call fails with "No tool named", and the next step has them.
+
+## The rules for what a run adds
+
+The session's rules that allow the run's servers, skills and agents would also hold for the user's own of the same name, and the user's `ask` would not
+count. So they last only as long as the run.
+
+- **The order.** The run stops what still works, takes the rules back, and then lets the bridge release the names. Until then a name is taken: another
+  run is refused when it adds something else under it, and the bridge denies an entry that appears with it. In the other order the rule would be there for a moment while the name is free.
+- **What the session has afterwards** are the rules that it would have without the additions. An equal rule that it had before, or that is in
+  `Permissions`, stays. So do rules that another client has added during the run. When that client has changed the order, an equal rule from before goes to the front,
+  where it beats no other one.
+- **Another client at the same moment.** OpenCode takes the whole list and has no way to change one rule. So a rule that another client writes between the run's
+  read and its write is lost.
+- **Where they stay.** In the session of a run whose application crashed or lost the server: a later run cannot tell them from the user's own. And in the
+  sessions that have copied them, those of subagents and forks. OpenCode copies the rules when it creates a subagent's session and never again
+  (`core/src/session.ts` 351), so without its copy, a subagent that the next run continues could not use the application's skills and servers.
 
 ## An answer in a form
 

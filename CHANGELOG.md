@@ -5,6 +5,9 @@ Each released version links straight to its GitHub Release tag.
 
 ## [Unreleased]
 
+- The rules that allow what `McpServersPerSession`, `Skills` and `Agents` bring go out of the session when the run ends. So OpenCode asks again before it uses
+  the user's own server, skill or subagent of the same name. After a crash of the application, in the sessions of subagents, and in forks,
+  [they stay](docs/guide/permissions-and-hooks.md#permissions-that-stay-after-a-run).
 - `AsAIAgent` takes an `ILoggerFactory`, so an agent that is made this way can log its warnings. An application that was compiled against an older version has to be
   compiled again.
 

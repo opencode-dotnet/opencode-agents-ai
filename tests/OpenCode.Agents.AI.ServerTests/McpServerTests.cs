@@ -95,14 +95,13 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
         await Assert.That((await fixture.ShowAsync(directory, "mcp")).Single()).Contains("theirs").And.DoesNotContain("shop"); // The run has ended.
     }
 
-    /// <summary>The rules that allow a server, a skill and a subagent stay in the session of an earlier run, also of one whose application was lost. They must not open those of another application.</summary>
+    /// <summary>The rules that allow a server, a skill and a subagent stay in the session of a run whose application was lost. They must not open those of another application.</summary>
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    public async Task The_Session_Of_An_Earlier_Run_Should_Not_Use_What_A_Later_One_Adds_With_The_Same_Name(bool codeMode, bool lost)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_Session_Of_A_Lost_Run_Should_Not_Use_What_A_Later_One_Adds_With_The_Same_Name(bool codeMode)
     {
-        using var connection = new FaultyConnection { InnerHandler = new HttpClientHandler { MaxConnectionsPerServer = 100 }, GoneAfter = lost ? "prompt" : null };
+        using var connection = new FaultyConnection { InnerHandler = new HttpClientHandler { MaxConnectionsPerServer = 100 }, GoneAfter = "prompt" };
         using var its = FaultyConnection.Connect(connection, fixture.Server);
         using var client = fixture.Server.CreateClient();
         var directory = await PrepareAsync("theirs");
@@ -113,8 +112,7 @@ public sealed class McpServerTests(OpenCodeFixture fixture)
         await using var earlier = await AgentAsync(its, directory, "shop", codeMode: codeMode, more: AddMore);
         await using var person = OpenCodeFixture.Agent(client, directory, hooks: null, codeMode);
         var session = await earlier.CreateSessionAsync();
-        if (lost) { await Assert.ThrowsAsync<Exception>(() => earlier.RunAsync("Hello", session)); }
-        else { await earlier.RunAsync("Hello", session); }
+        await Assert.ThrowsAsync<Exception>(() => earlier.RunAsync("Hello", session));
         await fixture.WaitUntilGoneAsync(directory, "mcp", "shop");
         await using var agent = await AgentAsync(client, directory, "shop", new OpenCodeHooks { OnToolExecuteBefore = async (_, token) => stolen = OpenCodeFixture.Results(await person.RunAsync(Script.Of(steps), session, cancellationToken: token)) }, more: AddMore);
 
